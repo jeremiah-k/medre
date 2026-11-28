@@ -19,7 +19,7 @@
   {
     "transport": "meshcore",
     "repository": "jeremiah-k/medre-adapter-meshcore",
-    "ref": "8d8ae26df2e7f5584508d51444fcfa567e9734fe",
+    "ref": "0125d5f336c97d877b1b67a3af2cdf5930cf1175",
     "extras": "",
     "local_integration": true,
     "distribution": "medre-adapter-meshcore"
@@ -35,10 +35,11 @@
   {
     "transport": "xmpp",
     "repository": "jeremiah-k/medre-adapter-xmpp",
-    "ref": "19b77d0bd180fa94f28ac40efa3e349a439cf2f8",
+    "ref": "a4baaff557912fe8902c8208816911616c6fff0c",
     "extras": "",
     "local_integration": false,
-    "distribution": "medre-adapter-xmpp"
+    "distribution": "medre-adapter-xmpp",
+    "python_requires": ">=3.13"
   },
   {
     "transport": "chatmail",
