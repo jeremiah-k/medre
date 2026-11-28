@@ -246,18 +246,15 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
 
     dev_p = sub.add_parser(
         "dev",
-        help="Synchronize or test a source checkout without sibling path assumptions",
+        help="Synchronize, check, or test a source checkout",
     )
     dev_sub = dev_p.add_subparsers(dest="dev_command", required=True)
-    for action in ("sync", "test"):
-        dev_action = dev_sub.add_parser(
-            action,
-            help=(
-                "Sync locked core and selected adapters"
-                if action == "sync"
-                else "Run an editable adapter's own pytest suite"
-            ),
-        )
+    for action, description in (
+        ("sync", "Sync locked core and selected adapters"),
+        ("check", "Verify the current checkout and adapter providers before testing"),
+        ("test", "Run an editable adapter's own pytest suite"),
+    ):
+        dev_action = dev_sub.add_parser(action, help=description)
         dev_action.add_argument(
             "--project",
             help="MEDRE checkout (default: discover from working directory)",
@@ -276,24 +273,30 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
             metavar="ALIAS=PATH",
             help="Use an adapter checkout at any location",
         )
-        dev_action.add_argument(
-            "--sdk",
-            action=argparse.BooleanOptionalAction,
-            default=None,
-            help="Install native SDKs (default: SDK-free)",
-        )
-        dev_action.add_argument(
-            "--dry-run",
-            action="store_true",
-            help="Print commands without changing packages",
-        )
-        if action == "sync":
+        if action != "check":
+            dev_action.add_argument(
+                "--sdk",
+                action=argparse.BooleanOptionalAction,
+                default=None,
+                help="Install native SDKs (default: SDK-free)",
+            )
+            dev_action.add_argument(
+                "--dry-run",
+                action="store_true",
+                help="Print commands without changing packages",
+            )
+        else:
+            dev_action.set_defaults(sdk=None)
+        if action != "test":
             dev_action.add_argument(
                 "adapters",
                 nargs="*",
                 help="Source aliases, optionally with extras; default: profile or compatibility snapshot",
             )
-            dev_action.add_argument("--python", help="Python request passed to uv sync")
+            if action == "sync":
+                dev_action.add_argument(
+                    "--python", help="Override the inferred Python request"
+                )
         else:
             dev_action.add_argument(
                 "--evidence-dir",

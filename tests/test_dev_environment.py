@@ -116,6 +116,274 @@ def test_sdk_mode_constrains_resolution_to_exported_core_lock(checkout):
     assert "--no-deps" not in install
 
 
+def test_sync_infers_python_from_the_selected_sources(checkout, tmp_path):
+    manifest = checkout / ".github/adapter-compatibility.json"
+    entries = json.loads(manifest.read_text())
+    entries[0]["python_requires"] = ">=3.13"
+    manifest.write_text(json.dumps(entries))
+    env = DevEnvironment.inspect(arguments(checkout, adapters=["matrix[e2e]"]))
+    assert env.sync_commands()[0][-2:] == ["--python", ">=3.13"]
+    assert env.sync_commands(python="3.14")[0][-2:] == ["--python", "3.14"]
+    with pytest.raises(
+        ToolManagementError, match="selected adapters require Python 3.13"
+    ):
+        env.sync_commands(python="3.12.10")
+
+    meshcore = DevEnvironment.inspect(arguments(checkout, adapters=["meshcore"]))
+    assert "--python" not in meshcore.sync_commands()[0]
+    catalog = tmp_path / "sources.yml"
+    catalog.write_text("adapters:\n  matrix: medre-adapter-matrix==0.2.0\n")
+    custom = DevEnvironment.inspect(
+        arguments(checkout, adapters=["matrix"], sources=str(catalog))
+    )
+    assert "--python" not in custom.sync_commands()[0]
+
+    adapter = adapter_checkout(tmp_path)
+    metadata = adapter / "pyproject.toml"
+    metadata.write_text(
+        metadata.read_text().replace(
+            "[project]", '[project]\nrequires-python = ">=3.12"'
+        )
+    )
+    editable = DevEnvironment.inspect(
+        arguments(checkout, adapters=["matrix"], editable=[f"matrix={adapter}"])
+    )
+    assert editable.sync_commands()[0][-2:] == ["--python", ">=3.12"]
+
+
+@pytest.mark.parametrize("lock_status", [0, 1])
+def test_dev_check_targets_checkout_and_preserves_failure_status(
+    checkout, capsys, monkeypatch, lock_status
+):
+    env = DevEnvironment.inspect(arguments(checkout))
+    env.python.parent.mkdir(parents=True)
+    env.python.touch()
+    monkeypatch.setenv("PYTHONPATH", "/foreign")
+
+    calls = []
+
+    def run(command, *, cwd, env, check):
+        calls.append(command)
+        assert cwd == checkout
+        assert "PYTHONPATH" not in env
+        if command[0] == "/test-tools/uv":
+            assert {"--check", "--locked", "--offline", "--inexact"} <= set(command)
+            return subprocess.CompletedProcess(command, lock_status)
+        assert command[1:5] == ["-I", "-B", "-m", "medre.dev_environment"]
+        assert list(json.loads(command[-1])) == ["medre-adapter-matrix"]
+        return subprocess.CompletedProcess(command, 2)
+
+    monkeypatch.setattr("medre.cli.dev_commands.subprocess.run", run)
+    with pytest.raises(SystemExit) as exc:
+        main(["dev", "check", "--project", str(checkout), "matrix"])
+    assert exc.value.code == (lock_status or 2)
+    assert len(calls) == (1 if lock_status else 2)
+    output = capsys.readouterr()
+    assert "Checkout ready" not in output.out
+    assert "Run medre dev sync with the same checkout" in output.err
+
+
+@pytest.mark.parametrize("installed_commit", ["a" * 40, "b" * 40, None])
+def test_dev_check_reads_installed_snapshot_and_provider(
+    checkout, capsys, monkeypatch, installed_commit
+):
+    import medre
+    from medre import adapter_registry, dev_environment
+
+    library = checkout / "src/medre/__init__.py"
+    monkeypatch.setattr(medre, "__file__", str(library))
+    monkeypatch.setattr(dev_environment.sys, "prefix", str(checkout / ".venv"))
+    monkeypatch.setattr(adapter_registry, "registered_transports", lambda: ("matrix",))
+    url = "https://github.com/owner/matrix.git"
+    distributions = {
+        "medre": SimpleNamespace(
+            read_text=lambda _: json.dumps(
+                {"url": checkout.as_uri(), "dir_info": {"editable": True}}
+            )
+        ),
+    }
+    if installed_commit is not None:
+        distributions["medre-adapter-matrix"] = SimpleNamespace(
+            read_text=lambda _: json.dumps(
+                {"url": url, "vcs_info": {"vcs": "git", "commit_id": installed_commit}}
+            ),
+            entry_points=[SimpleNamespace(group="medre.adapters", name="matrix")],
+        )
+    monkeypatch.setattr(
+        dev_environment, "_installed_distributions", lambda _: distributions
+    )
+    expected = {
+        "medre-adapter-matrix": {"editable": None, "snapshot": f"{url}@{'a' * 40}"}
+    }
+
+    if installed_commit == "a" * 40:
+        dev_environment._check_environment(checkout.as_uri(), 0, expected)
+        assert "with 1 adapter provider" in capsys.readouterr().out
+    else:
+        with pytest.raises(SystemExit) as exc:
+            dev_environment._check_environment(checkout.as_uri(), 0, expected)
+        assert exc.value.code == 2
+        assert "medre-adapter-matrix" in capsys.readouterr().err
+
+
+def test_snapshot_match_accepts_catalog_without_whitespace(checkout, tmp_path):
+    manifest = checkout / ".github/adapter-compatibility.json"
+    entries = json.loads(manifest.read_text())
+    entries[0]["python_requires"] = ">= 3.13"
+    manifest.write_text(json.dumps(entries))
+    catalog = tmp_path / "sources.yaml"
+    reference = "a" * 40
+    catalog.write_text(
+        "adapters:\n"
+        f"  matrix: medre-adapter-matrix@git+https://github.com/owner/matrix.git@{reference}\n"
+    )
+    env = DevEnvironment.inspect(
+        arguments(checkout, adapters=["matrix"], sources=str(catalog))
+    )
+    assert env.sync_commands()[0][-2:] == ["--python", ">=3.13"]
+    env.python.parent.mkdir(parents=True)
+    env.python.touch()
+    expected = json.loads(env.check_commands()[-1][-1])
+    assert (
+        expected["medre-adapter-matrix"]["snapshot"]
+        == f"https://github.com/owner/matrix.git@{reference}"
+    )
+
+
+def test_snapshot_python_requires_null_does_not_force_an_interpreter(checkout):
+    manifest = checkout / ".github/adapter-compatibility.json"
+    entries = json.loads(manifest.read_text())
+    entries[0]["python_requires"] = None
+    manifest.write_text(json.dumps(entries))
+    env = DevEnvironment.inspect(arguments(checkout, adapters=["matrix"]))
+    assert "--python" not in env.sync_commands()[0]
+
+
+def test_inactive_requirement_marker_is_skipped(checkout, tmp_path):
+    manifest = checkout / ".github/adapter-compatibility.json"
+    entries = json.loads(manifest.read_text())
+    entries[0]["python_requires"] = ">=3.13"
+    manifest.write_text(json.dumps(entries))
+    reference = "a" * 40
+    catalog = tmp_path / "sources.yaml"
+    catalog.write_text(
+        "adapters:\n"
+        "  matrix: 'medre-adapter-matrix @ "
+        f"git+https://github.com/owner/matrix.git@{reference} ; "
+        'sys_platform == "plan9"\'\n'
+    )
+    env = DevEnvironment.inspect(
+        arguments(checkout, adapters=["matrix"], sources=str(catalog))
+    )
+    assert "--python" not in env.sync_commands()[0]
+    env.python.parent.mkdir(parents=True)
+    env.python.touch()
+    expected = json.loads(env.check_commands()[-1][-1])
+    assert expected["medre-adapter-matrix"]["marker"] == 'sys_platform == "plan9"'
+
+    adapter = adapter_checkout(tmp_path)
+    editable = DevEnvironment.inspect(
+        arguments(
+            checkout,
+            adapters=["matrix"],
+            sources=str(catalog),
+            editable=[f"matrix={adapter}"],
+        )
+    )
+    assert adapter.as_uri() in editable.sync_commands()[-1]
+    editable_expected = json.loads(editable.check_commands()[-1][-1])
+    assert editable_expected["medre-adapter-matrix"]["marker"] is None
+
+
+def test_dev_check_skips_inactive_marker_and_installed_provider(
+    checkout, capsys, monkeypatch
+):
+    import medre
+    from medre import adapter_registry, dev_environment
+
+    library = checkout / "src/medre/__init__.py"
+    monkeypatch.setattr(medre, "__file__", str(library))
+    monkeypatch.setattr(dev_environment.sys, "prefix", str(checkout / ".venv"))
+    distributions = {
+        "medre": SimpleNamespace(
+            read_text=lambda _: json.dumps(
+                {"url": checkout.as_uri(), "dir_info": {"editable": True}}
+            )
+        ),
+        "medre-adapter-matrix": SimpleNamespace(
+            read_text=lambda _: json.dumps({"url": "https://example.invalid"}),
+            entry_points=[SimpleNamespace(group="medre.adapters", name="matrix")],
+        ),
+    }
+    monkeypatch.setattr(
+        dev_environment, "_installed_distributions", lambda _: distributions
+    )
+    monkeypatch.setattr(adapter_registry, "registered_transports", lambda: ("matrix",))
+    expected = {
+        "medre-adapter-matrix": {
+            "editable": None,
+            "snapshot": None,
+            "marker": 'sys_platform == "plan9"',
+        }
+    }
+    dev_environment._check_environment(checkout.as_uri(), 0, expected)
+    assert "with 1 adapter provider" in capsys.readouterr().out
+
+
+def test_snapshot_check_rechecks_head_after_status(tmp_path, monkeypatch):
+    from medre import dev_environment as dev
+
+    checkout = tmp_path / "adapter"
+    (checkout / ".git").mkdir(parents=True)
+    direct = {"url": checkout.as_uri(), "dir_info": {"editable": True}}
+    pin = "a" * 40
+    heads = iter([pin, "b" * 40])
+    monkeypatch.setattr(dev, "_git_head", lambda _: next(heads))
+    calls = []
+
+    def status(command, **kwargs):
+        calls.append(command)
+        return SimpleNamespace(returncode=0, stdout="")
+
+    monkeypatch.setattr(dev.subprocess, "run", status)
+    assert not dev._matches_snapshot(direct, f"https://example.com/repo.git@{pin}")
+    assert calls and "--untracked-files=all" in calls[0]
+
+
+def test_installed_distributions_deduplicates_physical_site_paths(monkeypatch):
+    from medre import dev_environment as dev
+
+    path = Path("/site-packages/matrix.dist-info")
+    distributions = [
+        SimpleNamespace(metadata={"Name": "medre-adapter-matrix"}, _path=path),
+        SimpleNamespace(metadata={"Name": "medre-adapter-matrix"}, _path=path),
+    ]
+    monkeypatch.setattr(dev.metadata, "distributions", lambda **kwargs: distributions)
+    installed = dev._installed_distributions({"medre-adapter-matrix"})
+    assert "medre-adapter-matrix" in installed
+
+    other = Path("/other-site-packages/matrix.dist-info")
+    distributions.append(
+        SimpleNamespace(metadata={"Name": "medre-adapter-matrix"}, _path=other)
+    )
+    with pytest.raises(ToolManagementError, match="Multiple installations"):
+        dev._installed_distributions({"medre-adapter-matrix"})
+
+
+def test_site_package_paths_deduplicates_symlinked_roots(tmp_path, monkeypatch):
+    from medre import dev_environment as dev
+
+    real = tmp_path / "lib"
+    real.mkdir()
+    alias = tmp_path / "lib64"
+    try:
+        alias.symlink_to(real, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlink creation unavailable")
+    monkeypatch.setattr(dev.site, "getsitepackages", lambda: [str(alias), str(real)])
+    assert dev._site_package_paths() == [str(real.resolve())]
+
+
 def test_local_profile_and_relative_paths_are_independent_of_cwd(
     checkout, tmp_path, monkeypatch
 ):
@@ -511,9 +779,13 @@ def test_adapter_evidence_records_the_profile_checkout_not_the_core(
     assert (
         evidence / "adapter-working-tree.patch"
     ).read_bytes() == b"recorded diff --binary HEAD\n\xff\n"
+    assert any(
+        command[3:] == ["status", "--short", "--untracked-files=all"]
+        for command in calls
+    )
     assert (
         evidence / "adapter-working-tree-status.txt"
-    ).read_text() == "recorded status --short\n"
+    ).read_text() == "recorded status --short --untracked-files=all\n"
     with pytest.raises(FileExistsError):
         env.record_adapter_evidence("matrix", evidence)
 

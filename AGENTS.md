@@ -25,6 +25,9 @@ Docs are split into `docs/spec`, `docs/ops`, `docs/dev`, `docs/schemas`, and
   then fix and check before committing.
 - `uv sync --locked --extra dev`: install the editable package with pytest and dev
   dependencies.
+- Before compatibility tests, run `uv run --no-sync medre dev check` in the
+  checkout under test. Restore failures with `medre dev sync` using the same
+  selection. See [worktree setup](docs/dev/environment.md#install-external-adapters-for-development).
 - `uv run --no-sync pytest -q`: run the default suite; service, hardware, optional
   SDK, local integration, and soak tiers are deselected by default.
 - `uv run --no-sync pytest tests/test_pipeline_delivery.py -v`: run a targeted

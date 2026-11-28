@@ -7,17 +7,25 @@ and command-line overrides select experiments without editing release metadata.
 from __future__ import annotations
 
 import argparse
+import importlib.metadata as metadata
 import json
 import os
 import re
 import shutil
+import site
 import subprocess
 import sys
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
+from typing import NamedTuple, cast
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
+
+from packaging.markers import Marker
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.utils import canonicalize_name
 
 from medre.config._yaml import StrictYAMLError, parse_yaml_config
 from medre.tool_management import (
@@ -69,7 +77,36 @@ def _local_path(value: str, relative_to: Path) -> Path:
     return (relative_to / path).resolve() if not path.is_absolute() else path.resolve()
 
 
-def _snapshot_sources(root: Path) -> dict[str, str]:
+_SELECTION_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def _selection_alias(selection: str) -> str:
+    """Return the source alias, independent of extras or a version pin."""
+    match = _SELECTION_NAME.match(selection)
+    if match is None:
+        raise ToolManagementError(f"Invalid adapter selection: {selection!r}.")
+    return match[0]
+
+
+def _parse_requirement(requirement: str) -> Requirement:
+    try:
+        return Requirement(requirement)
+    except InvalidRequirement as exc:
+        raise ToolManagementError(
+            "The selected adapter requirement is not valid PEP 508 syntax."
+        ) from exc
+
+
+def _marker_active(requirement: Requirement) -> bool:
+    return requirement.marker is None or requirement.marker.evaluate()
+
+
+class SnapshotSource(NamedTuple):
+    requirement: str
+    python_minor: int
+
+
+def _snapshot_sources(root: Path) -> dict[str, SnapshotSource]:
     entries = json.loads((root / ".github/adapter-compatibility.json").read_text())
     if not isinstance(entries, list) or not entries:
         raise ToolManagementError("The compatibility snapshot must contain adapters.")
@@ -113,7 +150,15 @@ def _snapshot_sources(root: Path) -> dict[str, str]:
                 "repository slugs and bare distribution names must also be valid."
             )
         package_name(distribution)
-        result[alias] = f"{distribution} @ git+https://github.com/{repo}.git@{ref}"
+        floor = entry.get("python_requires") or ">=3.0"
+        match = re.fullmatch(r">=\s*3\.(0|[1-9][0-9]*)", floor)
+        if match is None:
+            raise ToolManagementError(
+                "Compatibility snapshot python_requires must be a minimum minor such as >=3.13."
+            )
+        result[alias] = SnapshotSource(
+            f"{distribution} @ git+https://github.com/{repo}.git@{ref}", int(match[1])
+        )
     if not result:
         raise ToolManagementError("The compatibility snapshot must contain adapters.")
     return result
@@ -128,6 +173,8 @@ class DevEnvironment:
     adapters: list[str]
     editable: dict[str, Path]
     sdk: bool
+    snapshot: dict[str, SnapshotSource]
+    editable_python: dict[str, int]
 
     @property
     def python(self) -> Path:
@@ -171,7 +218,8 @@ class DevEnvironment:
             raise ToolManagementError("Profile sdk must be true or false.")
         if args.sdk is not None:
             sdk = args.sdk
-        sources = _snapshot_sources(root)
+        snapshot = _snapshot_sources(root)
+        sources = {alias: source.requirement for alias, source in snapshot.items()}
         catalog = args.sources or profile.get("sources")
         if catalog is not None:
             if not isinstance(catalog, str) or not catalog:
@@ -208,6 +256,7 @@ class DevEnvironment:
             overrides.add(alias)
             paths[alias] = _local_path(path, Path.cwd())
         # Validate all profile paths before the first environment mutation.
+        editable_python = {}
         for alias, path in paths.items():
             if "[" in alias or "]" in alias:
                 raise ToolManagementError(
@@ -224,6 +273,11 @@ class DevEnvironment:
                 raise ToolManagementError(
                     f"Editable checkout for {alias} has the wrong distribution or no medre.adapters entry point: {path}"
                 )
+            floor = re.fullmatch(
+                r">=\s*3\.(0|[1-9][0-9]*)", project.get("requires-python", "")
+            )
+            if floor:
+                editable_python[alias] = int(floor[1])
         seen = set()
         for selection in selections:
             name, _ = selected_source(selection, sources)
@@ -232,12 +286,47 @@ class DevEnvironment:
                     f"Duplicate adapter distribution selected: {name}"
                 )
             seen.add(name)
-        unused = overrides - {selection.split("[", 1)[0] for selection in selections}
+        unused = overrides - {_selection_alias(selection) for selection in selections}
         if unused:
             raise ToolManagementError(
                 f"Editable overrides must be selected: {', '.join(sorted(unused))}"
             )
-        return cls(root, sources, selections, paths, sdk)
+        return cls(root, sources, selections, paths, sdk, snapshot, editable_python)
+
+    def _snapshot_source(
+        self, alias: str, requirement: Requirement
+    ) -> SnapshotSource | None:
+        source = self.snapshot.get(alias)
+        if source is None:
+            return None
+        snapshot_requirement = _parse_requirement(source.requirement)
+        if canonicalize_name(requirement.name) != canonicalize_name(
+            snapshot_requirement.name
+        ):
+            return None
+        if (
+            requirement.url is None
+            or snapshot_requirement.url is None
+            or requirement.url != snapshot_requirement.url
+        ):
+            return None
+        return source
+
+    def _python_floor(self) -> int:
+        floor = 0
+        for selection in self.adapters:
+            alias = _selection_alias(selection)
+            _, requirement = selected_source(selection, self.sources)
+            parsed = _parse_requirement(requirement)
+            if alias in self.editable:
+                floor = max(floor, self.editable_python.get(alias, 0))
+                continue
+            if not _marker_active(parsed):
+                continue
+            source = self._snapshot_source(alias, parsed)
+            if source:
+                floor = max(floor, source.python_minor)
+        return floor
 
     def sync_commands(self, *, python: str | None = None) -> list[list[str]]:
         uv = shutil.which("uv")
@@ -246,6 +335,14 @@ class DevEnvironment:
                 "Install uv and put it on PATH before synchronizing a checkout."
             )
         sync = [uv, "sync", "--project", str(self.root), "--locked", "--extra", "dev"]
+        floor = self._python_floor()
+        if floor:
+            version = re.fullmatch(r"3\.(\d+)(?:\.\d+)?", python or "")
+            if version and int(version[1]) < floor:
+                raise ToolManagementError(
+                    f"The selected adapters require Python 3.{floor} or newer. Choose a compatible --python or a subset."
+                )
+            python = python or f">=3.{floor}"
         if python:
             sync += ["--python", python]
         commands = [sync]
@@ -277,7 +374,7 @@ class DevEnvironment:
         install += ["--editable", self.root.as_uri()]
         for selection in self.adapters:
             _, requirement = selected_source(selection, self.sources)
-            alias = selection.split("[", 1)[0]
+            alias = _selection_alias(selection)
             if alias in self.editable:
                 match = re.match(r"[A-Za-z0-9._-]+(\[[A-Za-z0-9,._-]+\])?", requirement)
                 assert match is not None
@@ -287,6 +384,68 @@ class DevEnvironment:
                 install.append(requirement)
         commands.append(install)
         return commands
+
+    def check_commands(self) -> list[list[str]]:
+        """Check the selection from its interpreter without caller overlays."""
+        if not self.python.is_file():
+            raise ToolManagementError(
+                "The checkout environment is missing. Run medre dev sync with this selection first."
+            )
+        uv = shutil.which("uv")
+        if uv is None:
+            raise ToolManagementError(
+                "Install uv and put it on PATH before checking a checkout."
+            )
+        expected = {}
+        for selection in self.adapters:
+            name, requirement = selected_source(selection, self.sources)
+            alias = _selection_alias(selection)
+            parsed = _parse_requirement(requirement)
+            source = self._snapshot_source(alias, parsed)
+            editable = self.editable.get(alias)
+            expected[name] = {
+                "editable": editable.as_uri() if editable else None,
+                "snapshot": (
+                    source.requirement.split(" @ git+", 1)[-1] if source else None
+                ),
+                "marker": (
+                    None
+                    if editable
+                    else (str(parsed.marker) if parsed.marker else None)
+                ),
+            }
+        return [
+            # The child checks core's editable origin. uv checks the rest of
+            # the locked developer graph and leaves the adapter overlay alone.
+            [
+                uv,
+                "--quiet",
+                "--offline",
+                "--no-cache",
+                "sync",
+                "--check",
+                "--project",
+                str(self.root),
+                "--python",
+                str(self.python),
+                "--locked",
+                "--extra",
+                "dev",
+                "--inexact",
+                "--no-install-project",
+            ],
+            [
+                str(self.python),
+                "-I",
+                "-B",
+                "-m",
+                "medre.dev_environment",
+                "--check",
+                self.root.as_uri(),
+                str(self._python_floor()),
+                json.dumps(expected),
+            ],
+        ]
 
     def test_command(self, alias: str, arguments: list[str]) -> tuple[list[str], Path]:
         name, _ = selected_source(alias, self.sources)
@@ -315,7 +474,10 @@ class DevEnvironment:
         for filename, arguments in (
             ("adapter-commit.txt", ["rev-parse", "HEAD"]),
             ("adapter-working-tree.patch", ["diff", "--binary", "HEAD"]),
-            ("adapter-working-tree-status.txt", ["status", "--short"]),
+            (
+                "adapter-working-tree-status.txt",
+                ["status", "--short", "--untracked-files=all"],
+            ),
         ):
             result = subprocess.run(
                 ["git", "-C", str(checkout), *arguments],
@@ -350,48 +512,221 @@ def development_process_environment() -> dict[str, str]:
     return environment
 
 
-def _test_installed_adapter(
-    name: str, expected: str, core_expected: str, arguments: list[str]
-) -> None:
-    """Verify target-environment metadata before launching pytest."""
-    import importlib.metadata
-    import site
-    from urllib.parse import unquote
+def _site_package_paths() -> list[str]:
+    """Return distinct physical site-package roots for this interpreter."""
+    paths = []
+    seen = set()
+    for value in site.getsitepackages():
+        resolved = Path(value).resolve()
+        if resolved in seen:
+            continue
+        seen.add(resolved)
+        paths.append(str(resolved))
+    return paths
 
+
+def _distribution_path(distribution: metadata.Distribution) -> Path | None:
+    raw = getattr(distribution, "_path", None)
+    if raw is None:
+        return None
+    try:
+        return Path(raw).resolve()
+    except (OSError, TypeError):
+        return None
+
+
+def _installed_distributions(names: Set[str]) -> dict[str, metadata.Distribution]:
     # The adapter cwd can contain build-generated egg-info without direct_url.
     # Restrict discovery to this interpreter's installed site-packages.
-    installed = {}
-    for distribution in importlib.metadata.distributions(path=site.getsitepackages()):
+    installed: dict[str, metadata.Distribution] = {}
+    for distribution in metadata.distributions(path=_site_package_paths()):
         # ``PackageMetadata`` is a message-style mapping at runtime but the
         # stdlib protocol types only ``__getitem__``; read through the
         # mapping view it actually implements.
-        metadata = cast(Mapping[str, str], distribution.metadata)
-        raw_name = metadata.get("Name")
+        fields = cast(Mapping[str, str], distribution.metadata)
+        raw_name = fields.get("Name")
         if not isinstance(raw_name, str):
             continue
         try:
             normalized = package_name(raw_name)
         except ToolManagementError:
             continue
-        if normalized not in ("medre", name):
+        if normalized not in names:
             continue
-        try:
-            direct = json.loads(distribution.read_text("direct_url.json") or "{}")
-        except (ValueError, OSError):
-            direct = {}
-        installed[normalized] = direct
+        if normalized in installed:
+            previous = _distribution_path(installed[normalized])
+            current = _distribution_path(distribution)
+            if previous is not None and previous == current:
+                continue
+            raise ToolManagementError(
+                f"Multiple installations of {normalized} in this environment."
+            )
+        installed[normalized] = distribution
+    return installed
+
+
+def _direct_url(distribution: metadata.Distribution | None) -> dict[str, object]:
+    try:
+        direct = (
+            json.loads(distribution.read_text("direct_url.json") or "{}")
+            if distribution
+            else {}
+        )
+    except (ValueError, OSError, UnicodeError):
+        direct = {}
+    return direct if isinstance(direct, dict) else {}
+
+
+def _file_path(url: object) -> Path | None:
+    if not isinstance(url, str):
+        return None
+    parsed = urlsplit(url)
+    if parsed.scheme != "file":
+        return None
+    path = f"//{parsed.netloc}{parsed.path}" if parsed.netloc else parsed.path
+    return Path(url2pathname(path)).resolve()
+
+
+def _editable_path(direct: dict[str, object]) -> Path | None:
+    info = direct.get("dir_info")
+    return (
+        _file_path(direct.get("url"))
+        if isinstance(info, dict) and info.get("editable") is True
+        else None
+    )
+
+
+def _git_head(path: Path) -> str | None:
+    head = subprocess.run(
+        ["git", "-C", str(path), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return head.stdout.strip() if head.returncode == 0 else None
+
+
+def _matches_snapshot(direct: dict[str, object], snapshot: str) -> bool:
+    url, _, pin = snapshot.rpartition("@")
+    info = direct.get("vcs_info")
+    if isinstance(info, dict):
+        return (
+            direct.get("url") == url
+            and info.get("vcs") == "git"
+            and info.get("commit_id") == pin
+        )
+    path = _editable_path(direct)
+    if path is None or not (path / ".git").exists():
+        return False
+    if _git_head(path) != pin:
+        return False
+    status = subprocess.run(
+        [
+            "git",
+            "--no-optional-locks",
+            "-C",
+            str(path),
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if status.returncode or status.stdout:
+        return False
+    # A concurrent checkout switch can leave the status result describing a
+    # different commit than the one accepted above.
+    return _git_head(path) == pin
+
+
+def _check_environment(
+    root_uri: str, floor: int, expected: dict[str, dict[str, str | None]]
+) -> None:
+    import medre
+    from medre.adapter_registry import registered_transports
+
+    failures = []
+    root = _file_path(root_uri)
+    if root is None:
+        raise ValueError("The checkout root must be a file URI.")
+    if Path(sys.prefix).resolve() != (root / ".venv").resolve():
+        failures.append("Python is not running from the checkout's .venv.")
+    if sys.version_info[:2] < (3, floor):
+        failures.append(
+            f"Python {sys.version_info.major}.{sys.version_info.minor} is below the selected adapters' minimum of 3.{floor}."
+        )
+    installed = _installed_distributions({"medre", *expected})
+    core = _editable_path(_direct_url(installed.get("medre")))
+    if (
+        core != root
+        or Path(medre.__file__).resolve().parent != (root / "src/medre").resolve()
+    ):
+        failures.append("MEDRE does not resolve to this editable core checkout.")
+    registered = set(registered_transports())
+    providers = set()
+    inactive = set()
+    for name, selection in expected.items():
+        marker = selection.get("marker")
+        if marker is not None and not Marker(marker).evaluate():
+            inactive.add(name)
+            continue
+        distribution = installed.get(name)
+        if distribution is None:
+            failures.append(f"{name} is missing.")
+            continue
+        direct = _direct_url(distribution)
+        if editable := selection["editable"]:
+            if _editable_path(direct) != _file_path(editable):
+                failures.append(
+                    f"{name} is not installed from the selected editable checkout."
+                )
+        elif snapshot := selection["snapshot"]:
+            if not _matches_snapshot(direct, snapshot):
+                failures.append(
+                    f"{name} does not match snapshot commit {snapshot.rpartition('@')[2]}."
+                )
+        entries = {
+            entry.name
+            for entry in distribution.entry_points
+            if entry.group == "medre.adapters"
+        }
+        if not entries or entries - registered:
+            failures.append(f"{name} has a missing or unusable provider.")
+        providers.update(entries)
+    for name in inactive:
+        distribution = installed.get(name)
+        if distribution is not None:
+            providers.update(
+                entry.name
+                for entry in distribution.entry_points
+                if entry.group == "medre.adapters"
+            )
+    unexpected = registered - providers
+    if unexpected:
+        failures.append(
+            f"Unexpected adapter providers: {', '.join(sorted(unexpected))}."
+        )
+    if failures:
+        print("\n".join(failures), file=sys.stderr)
+        raise SystemExit(2)
+    print(
+        f"Checkout ready on Python {sys.version.split()[0]} with {len(providers)} adapter providers."
+    )
+
+
+def _test_installed_adapter(
+    name: str, expected: str, core_expected: str, arguments: list[str]
+) -> None:
+    """Verify target-environment metadata before launching pytest."""
+    installed = _installed_distributions({"medre", name})
     for distribution_name, source, label in (
         ("medre", core_expected, "Core"),
         (name, expected, "Adapter"),
     ):
-        direct = installed.get(distribution_name, {})
-        if (
-            not isinstance(direct, dict)
-            or not isinstance(direct.get("dir_info"), dict)
-            or direct["dir_info"].get("editable") is not True
-            or not isinstance(direct.get("url"), str)
-            or unquote(direct["url"]).rstrip("/") != unquote(source).rstrip("/")
-        ):
+        direct = _direct_url(installed.get(distribution_name))
+        if _editable_path(direct) != _file_path(source):
             print(
                 f"{label} checkout does not match the installed editable distribution. Run medre dev sync with the same profile and overrides first.",
                 file=sys.stderr,
@@ -408,4 +743,10 @@ def _test_installed_adapter(
 if __name__ == "__main__":
     if len(sys.argv) < 4:
         raise SystemExit("Use medre dev test ALIAS -- PYTEST_ARGUMENTS.")
-    _test_installed_adapter(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:])
+    try:
+        if sys.argv[1] == "--check":
+            _check_environment(sys.argv[2], int(sys.argv[3]), json.loads(sys.argv[4]))
+        else:
+            _test_installed_adapter(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:])
+    except (ValueError, OSError) as exc:
+        raise SystemExit(f"Development error: {exc}") from None
