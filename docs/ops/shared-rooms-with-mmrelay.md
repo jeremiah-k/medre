@@ -118,9 +118,9 @@ MEDRE reports filtered room events through these counters and logs:
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | Room not in `room_allowlist`                            | `inbound_filtered_allowlist` diagnostic counter                                        |
 | Encrypted-room event under `encryption_mode: plaintext` | `inbound_filtered_encryption_policy` counter and a debug log line                      |
-| Self posts or a listed peer's echo naming this adapter | `inbound_suppressed_self` / `inbound_suppressed_envelope` counters and debug log lines |
-| Envelope from an unlisted sender                       | `inbound_filtered_untrusted_relay` counter and rate-limited warning                   |
-| Invalid envelope from a listed sender                  | `inbound_filtered_invalid_relay_envelope` counter and rate-limited warning            |
+| Self posts or a listed peer's echo naming this adapter  | `inbound_suppressed_self` / `inbound_suppressed_envelope` counters and debug log lines |
+| Envelope from an unlisted sender                        | `inbound_filtered_untrusted_relay` counter and rate-limited warning                    |
+| Invalid envelope from a listed sender                   | `inbound_filtered_invalid_relay_envelope` counter and rate-limited warning             |
 
 A rising `inbound_filtered_allowlist` usually means a room ID in the
 allowlist does not match the shared room, or the shared room is missing from

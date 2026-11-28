@@ -20,7 +20,7 @@ The adapter delegates all client lifecycle (creation, login, sync, teardown) to 
 | `device_id`                                | `str \| None`                                          | `None`         | Internal — discovered via `whoami()` when needed                                                                                                             |
 | `access_token`                             | `str`                                                  | `""`           | Access token for authentication; sidecar fallback supported                                                                                                  |
 | `room_allowlist`                           | `set[str] \| None`                                     | `None`         | Optional set of room IDs to accept; `None` = all rooms                                                                                                       |
-| `trusted_relays`                           | `tuple[str, ...]`                                      | `()`           | Exact peer Matrix user IDs permitted to carry coherent MEDRE envelopes; empty trusts no peer                                                                  |
+| `trusted_relays`                           | `tuple[str, ...]`                                      | `()`           | Exact peer Matrix user IDs permitted to carry coherent MEDRE envelopes; empty trusts no peer                                                                 |
 | `metadata_embedding_mode`                  | `str`                                                  | `"safe"`       | How metadata is embedded in messages                                                                                                                         |
 | `store_path`                               | `str \| None`                                          | `None`         | Internal — derived under `{state}/adapters/{id}/matrix/store`                                                                                                |
 | `sync_timeout_ms`                          | `int`                                                  | `30000`        | Long-polling sync timeout in milliseconds                                                                                                                    |
@@ -502,8 +502,8 @@ request limiter. Raw Megolm session IDs MUST NOT appear in logs or diagnostics.
 | `inbound_suppressed_envelope`              | `int`           | MEDRE-origin loop hint suppressions                    |
 | `inbound_filtered_allowlist`               | `int`           | Room allowlist rejections                              |
 | `trusted_relay_count`                      | `int`           | Number of configured trusted relay IDs                 |
-| `inbound_filtered_untrusted_relay`          | `int`           | Envelopes dropped from unlisted senders                 |
-| `inbound_filtered_invalid_relay_envelope`   | `int`           | Invalid envelopes dropped from listed senders          |
+| `inbound_filtered_untrusted_relay`         | `int`           | Envelopes dropped from unlisted senders                |
+| `inbound_filtered_invalid_relay_envelope`  | `int`           | Invalid envelopes dropped from listed senders          |
 | `inbound_filtered_encryption_policy`       | `int`           | Events dropped by `require_encrypted_rooms` policy     |
 | `inbound_suppressed_startup`               | `int`           | Backlog events before first live sync                  |
 | `inbound_suppressed_stale`                 | `int`           | Events older than the startup history cutoff           |
