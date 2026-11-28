@@ -20,6 +20,7 @@ The adapter delegates all client lifecycle (creation, login, sync, teardown) to 
 | `device_id`                                | `str \| None`                                          | `None`         | Internal — discovered via `whoami()` when needed                                                                                                             |
 | `access_token`                             | `str`                                                  | `""`           | Access token for authentication; sidecar fallback supported                                                                                                  |
 | `room_allowlist`                           | `set[str] \| None`                                     | `None`         | Optional set of room IDs to accept; `None` = all rooms                                                                                                       |
+| `trusted_relays`                           | `tuple[str, ...]`                                      | `()`           | Exact peer Matrix user IDs permitted to carry coherent MEDRE envelopes; empty trusts no peer                                                                  |
 | `metadata_embedding_mode`                  | `str`                                                  | `"safe"`       | How metadata is embedded in messages                                                                                                                         |
 | `store_path`                               | `str \| None`                                          | `None`         | Internal — derived under `{state}/adapters/{id}/matrix/store`                                                                                                |
 | `sync_timeout_ms`                          | `int`                                                  | `30000`        | Long-polling sync timeout in milliseconds                                                                                                                    |
@@ -198,8 +199,13 @@ all flat `meshtastic_*` keys rather than copying them into
 `native.interop.mmrelay` (which does not exist in the frozen schema).
 The sender's Matrix MXID/display name is Matrix-native metadata; the original
 radio node identity, native references, and relation hints are represented in
-generic MEDRE provenance and bounded `bridge_context`, subject to peer trust
-checks at the receiving application boundary.
+generic MEDRE provenance and bounded `bridge_context`, subject to the Matrix
+adapter's peer-relay gate. The gate checks every consumed MEDRE claim before
+decoding, including outer and replacement content of recognized edits. It
+rejects unlisted wire senders and malformed or unsupported envelopes from
+listed peers. Ordinary messages without the namespace remain subject to the
+normal ingress policy. The gate does not grant identity, relation-binding or
+mutation authority. See the adapter-owned [peer-relay contract](https://github.com/jeremiah-k/medre-adapter-matrix/blob/main/docs/spec/peer-relays.md).
 
 ### mmrelay Packet-ID Resolution
 
@@ -224,11 +230,11 @@ for the cross-transport policy.
 
 ---
 
-The Matrix codec (`MatrixCodec`) decodes three inbound categories:
-
-1. **True Matrix reactions** (`m.annotation` in `m.relates_to`) → `MESSAGE_REACTED` with a `reaction` relation targeting the annotated event.
-2. **MMRelay emote reactions** (`m.emote` with `meshtastic_replyId` and `meshtastic_emoji == 1`) → `MESSAGE_REACTED` with a canonical reaction relation carrying MMRelay metadata.
-3. **Regular messages** (including replies) → `MESSAGE_CREATED`. Reply fallback body is stripped.
+The Matrix codec (`MatrixCodec`) classifies native events and relations by the
+[Matrix event shape](../matrix-event-shape.md), not by embedded relay claims.
+A native reaction (`m.annotation` in `m.relates_to`) becomes `MESSAGE_REACTED`
+with a reaction relation. Ordinary emotes carrying historical `meshtastic_*`
+fields remain authored messages; the flat fields cannot classify a reaction.
 
 ---
 
@@ -495,6 +501,9 @@ request limiter. Raw Megolm session IDs MUST NOT appear in logs or diagnostics.
 | `inbound_suppressed_self`                  | `int`           | Self-message suppressions                              |
 | `inbound_suppressed_envelope`              | `int`           | MEDRE-origin loop hint suppressions                    |
 | `inbound_filtered_allowlist`               | `int`           | Room allowlist rejections                              |
+| `trusted_relay_count`                      | `int`           | Number of configured trusted relay IDs                 |
+| `inbound_filtered_untrusted_relay`          | `int`           | Envelopes dropped from unlisted senders                 |
+| `inbound_filtered_invalid_relay_envelope`   | `int`           | Invalid envelopes dropped from listed senders          |
 | `inbound_filtered_encryption_policy`       | `int`           | Events dropped by `require_encrypted_rooms` policy     |
 | `inbound_suppressed_startup`               | `int`           | Backlog events before first live sync                  |
 | `inbound_suppressed_stale`                 | `int`           | Events older than the startup history cutoff           |

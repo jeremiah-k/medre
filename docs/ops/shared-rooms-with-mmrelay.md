@@ -21,10 +21,9 @@ like any other bridged room:
 
 MEDRE recognizes its own posts and suppresses them as echoes. Posts from
 MMRelay carry MEDRE's event envelope under the reserved `content.medre`
-namespace, which lets a peer relay preserve sender names and match replies
-and reactions across the room. The authored body always stays the visible
-text: embedded metadata never replaces it, supplies identity, or authorizes
-mutations.
+namespace, which carries source and relation hints for peer relays. The
+authored body always stays the visible text: embedded metadata never replaces
+it, supplies identity, binds relations, or authorizes mutations in MEDRE.
 
 Attribution chains across the room. Neither relay rewrites the text it
 receives, so a message that crossed the room keeps the first relay's
@@ -56,12 +55,27 @@ unencrypted room, use the separate plaintext procedure in the
 Connect the room to your other transports with
 [guided configuration](guided-configuration.md) as for any other route.
 
-MEDRE has no peer-relay trust list. Every message in an allowlisted room is
-processed on its authored text, and embedded provenance — including a
-`content.medre` envelope posted by any sender — is stored as an untrusted
-claim that never authenticates the sender it names. This is why the loop
-rule above is the real defense, and why trusting a bot account in MMRelay
-does not vouch for the radio messages it forwards.
+Set `trusted_relays` on the MEDRE Matrix instance to the exact Matrix user IDs
+of peer relays whose envelopes it may accept. For example, add this field to
+an existing Matrix instance under `adapters.matrix`:
+
+```yaml
+trusted_relays: ["@mmrelay-bot:example.org"]
+```
+
+An empty list (the default) trusts no peer. **When upgrading to the 0.3.0
+Matrix adapter**, prepare a configuration listing the verified accounts of
+existing peer relays and activate it with the upgraded adapter; otherwise
+those relays' envelope-bearing messages will be dropped. Older adapters may
+reject the new field. Use exact full user IDs with no wildcards or case
+folding. Ordinary room messages without the reserved namespace still follow
+the normal ingress policy.
+
+Listed senders must also supply a coherent supported envelope. Both the outer
+content and consumed replacement content of edits are checked. Listing a
+relay grants passage through this gate only: provenance remains an untrusted
+claim that never authenticates the sender it names or authorizes relations
+or mutations. The one-bridge-per-mesh rule remains necessary.
 
 ## What the MMRelay operator sets
 
@@ -84,7 +98,8 @@ medre adapter matrix auth status
 
 ## Verify the room in both directions
 
-With `medre run` healthy and the room allowlisted:
+With `medre run` healthy, the room allowlisted and both relay trust lists
+configured:
 
 - **Mesh to room.** Send a test message from a node on the MMRelay mesh. It
   appears in the room as an MMRelay post, prefixed with the node and meshnet
@@ -97,17 +112,23 @@ With `medre run` healthy and the room allowlisted:
 
 ## What MEDRE ignores, and where it shows
 
-MEDRE drops room events silently when they are not needed:
+MEDRE reports filtered room events through these counters and logs:
 
 | Dropped event                                           | Where it shows                                                                         |
 | ------------------------------------------------------- | -------------------------------------------------------------------------------------- |
 | Room not in `room_allowlist`                            | `inbound_filtered_allowlist` diagnostic counter                                        |
 | Encrypted-room event under `encryption_mode: plaintext` | `inbound_filtered_encryption_policy` counter and a debug log line                      |
-| MEDRE's own posts (self-sender or own-envelope echoes)  | `inbound_suppressed_self` / `inbound_suppressed_envelope` counters and debug log lines |
+| Self posts or a listed peer's echo naming this adapter | `inbound_suppressed_self` / `inbound_suppressed_envelope` counters and debug log lines |
+| Envelope from an unlisted sender                       | `inbound_filtered_untrusted_relay` counter and rate-limited warning                   |
+| Invalid envelope from a listed sender                  | `inbound_filtered_invalid_relay_envelope` counter and rate-limited warning            |
 
 A rising `inbound_filtered_allowlist` usually means a room ID in the
 allowlist does not match the shared room, or the shared room is missing from
-it.
+it. For an untrusted relay warning, verify the wire sender account and add its
+exact user ID to the MEDRE instance's `trusted_relays` only if appropriate.
+For an invalid-envelope warning, check the peer relay's version and envelope
+format. Warnings are limited per sender and reason; counters still increment.
+`trusted_relay_count` reports the number configured, not their identities.
 
 ## Drops and warnings on the MMRelay side
 
@@ -159,8 +180,8 @@ databases between applications — move only the signing file.
 ## Limitations
 
 - Embedded provenance is a claim, never evidence: MEDRE cannot authenticate
-  the radio sender a relay names, and there is no peer-relay allowlist to
-  configure.
+  the radio sender a listed relay names. The relay allowlist does not establish
+  radio identity or device verification.
 - The shared-room qualification covered one room family across three meshes
   with two MMRelay instances and one MEDRE instance; a room family larger
   than that has the same one-relay-per-mesh requirement but has not been
