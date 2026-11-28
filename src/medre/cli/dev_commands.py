@@ -15,6 +15,21 @@ def _development(args: argparse.Namespace) -> None:
 
     try:
         environment = DevEnvironment.inspect(args)
+        if args.dev_command == "check":
+            for command in environment.check_commands():
+                result = subprocess.run(
+                    command,
+                    cwd=environment.root,
+                    env=development_process_environment(),
+                    check=False,
+                )
+                if result.returncode:
+                    print(
+                        "Run medre dev sync with the same checkout, profile and adapter selection, then rerun check.",
+                        file=sys.stderr,
+                    )
+                    raise SystemExit(max(1, result.returncode))
+            return
         if args.dev_command == "sync":
             commands = environment.sync_commands(python=args.python)
             cwd = environment.root

@@ -28,8 +28,8 @@ the compatibility snapshot, and selects only supported adapter/interpreter pairs
 Full cross-adapter tests use interpreters supported by every adapter in the
 snapshot. Individual adapters qualify the widest range their dependencies support.
 Package metadata governs actual installation. On Python 3.11, select a compatible
-subset with a command such as `medre dev sync meshtastic meshcore`. For the full
-development selection, choose a Python minor supported by all selected adapters.
+subset with a command such as `medre dev sync meshtastic meshcore`. The full
+development selection currently needs Python 3.13 or newer because of XMPP.
 
 MEDRE's `dev` dependencies are an optional extra, not a dependency group.
 Use `--extra dev`; `--dev` alone does not select those tools. This preserves the
@@ -83,6 +83,7 @@ After the initial core sync, use one command for the SDK-free compatibility set:
 
 ```bash
 uv run --no-sync medre dev sync
+uv run --no-sync medre dev check
 uv run --no-sync pytest -q
 uv run --no-sync medre smoke --json
 ```
@@ -96,6 +97,29 @@ is deliberately refused. When running printed uv commands manually, unset
 `UV_PROJECT_ENVIRONMENT` and `UV_PROJECT` first. No adapter clones are
 needed. Running the same command again restores the selection after a core sync.
 It does not edit `pyproject.toml`, `uv.lock`, or compatibility pins.
+
+`dev sync` asks uv for a Python version that meets the highest minimum in the
+selected snapshot entries. Editable adapters use their own declared minimum when
+it is a simple `>=3.N` requirement. Pass `--python` to select a specific interpreter
+or when a custom source needs a different Python version. uv can replace the
+checkout environment when its Python is too old. From a fresh worktree, you can
+bootstrap with `uv run --no-project --with-editable . medre dev sync --project .`
+from the worktree root.
+
+Run `dev check` before compatibility tests, with the same adapter selection or
+profile you intend to test. It checks the locked development dependencies, the
+interpreter floor, the editable core checkout, installed adapter sources, and
+usable provider entry points without installing packages. The default snapshot
+check accepts a Git install at the recorded commit or a clean editable
+checkout at that commit. An explicit `--editable` selection checks the checkout
+path and allows local changes. For other catalog sources the check verifies the
+installed distribution and provider. Run SDK contract tests to qualify native
+dependencies.
+
+If `dev check` fails, rerun `dev sync` with the same selection and check again.
+Plain `uv sync --locked --extra dev` can remove the adapters because they are
+outside the core lock. Give each worktree its own `.venv` and sync from that
+worktree so test setup cannot repoint another checkout's editable installs.
 
 Choose a subset, an interpreter, or native SDKs explicitly:
 
