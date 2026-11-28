@@ -100,11 +100,13 @@ def test_current_schema_contains_only_reviewed_changes():
 )
 def test_trusted_relays_schema_matches_matrix_config(relays, valid):
     from medre.config.adapters.matrix import MatrixConfig
+    from medre.config.adapters.matrix_errors import MatrixConfigError
 
     base = {
         "adapter_id": "relay",
         "homeserver": "https://matrix.example.org",
         "user_id": "@bridge:example.org",
+        "access_token": "test-token",
     }
     assert Draft202012Validator(schema()).is_valid(base)
     assert not Draft202012Validator(schema()).is_valid({**base, "trusted_relays": []})
@@ -116,8 +118,6 @@ def test_trusted_relays_schema_matches_matrix_config(relays, valid):
     if valid:
         config.validate()
     else:
-        from medre.config.adapters.matrix import MatrixConfigError
-
         with pytest.raises(MatrixConfigError, match="trusted_relays"):
             config.validate()
 
