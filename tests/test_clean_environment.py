@@ -829,7 +829,7 @@ class TestReproducibilityEvidence:
 class TestCIPythonPolicy:
     """CI workflow Python versions are deliberate policy, not pins.
 
-    The test matrix (3.11 through 3.14) mirrors ``requires-python`` and the
+    The core test matrix (3.11 through 3.15) mirrors ``requires-python`` and the
     classifiers. Workflow ``python-version`` values must stay minor-level
     (``3.14``) so every matrix job floats across patch releases; a Renovate
     pin attempt rewrote ``3.14`` to ``3.14.7``. Renovate is disabled for
@@ -844,6 +844,25 @@ class TestCIPythonPolicy:
             Path(__file__).resolve().parent.parent / ".github" / "workflows"
         ).glob(pattern)
     )
+
+    def test_core_lanes_cover_every_advertised_python_minor(self) -> None:
+        import yaml
+
+        classifiers = _load_pyproject()["project"]["classifiers"]
+        advertised = {
+            match[1]
+            for classifier in classifiers
+            if (
+                match := re.fullmatch(
+                    r"Programming Language :: Python :: (3\.\d+)", classifier
+                )
+            )
+        }
+        workflow = _REPO_ROOT / ".github/workflows/test-and-coverage.yml"
+        jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+        lanes = jobs["core"]["strategy"]["matrix"]["include"]
+        tested = {lane["python-version"] for lane in lanes}
+        assert advertised == tested
 
     def test_workflow_python_versions_are_minor_level(self) -> None:
         """Every python-version literal is ``MAJOR.MINOR`` — never patch.
