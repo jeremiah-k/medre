@@ -149,9 +149,9 @@ Manual alternative (plaintext or hand-managed rooms):
 
 ### Allowlist Configuration
 
-The adapter accepts an optional `room_allowlist`: a set of room IDs. When set, the inbound callback ignores messages from any room not in the set. When unset (`None`), the adapter accepts messages from all rooms.
+The adapter accepts an optional `room_allowlist`: a set of room IDs. When set, the inbound callback ignores messages from any room not in the set. When unset (`None`), this room filter admits messages from all rooms.
 
-Always set the allowlist to exactly the room(s) you intend to monitor. Running without an allowlist means the adapter processes every message from every room the bot has joined.
+Always set the allowlist to exactly the room(s) you intend to monitor. Running without an allowlist means messages from every joined room are eligible for the remaining ingress checks.
 
 Set `MEDRE_ADAPTER__BRIDGE__ROOM_ALLOWLIST` for the instance named `bridge`.
 Environment overrides use comma-separated room IDs; YAML uses a list:
@@ -263,6 +263,7 @@ Keys not needed for the common case, with the adapter's defaults:
 | Key                                        | Default      | What it changes                                                                                               | When to touch it                                              |
 | ------------------------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
 | `room_allowlist`                           | unset        | Rooms whose messages are accepted inbound                                                                     | Always set it to exactly the rooms you monitor                |
+| `trusted_relays`                           | empty        | Exact peer Matrix user IDs allowed to carry coherent MEDRE envelopes                                          | When sharing rooms with other relays                          |
 | `encryption_mode`                          | `plaintext`  | `e2ee_required` / `e2ee_optional` operate in encrypted rooms (the crypto backend ships with the distribution) | When the target rooms are encrypted                           |
 | `verification_policy`                      | `permissive` | Encrypted-send peer-device trust policy                                                                       | Only for strict refusal of unverified recipient devices       |
 | `require_encrypted_rooms`                  | `false`      | Drops events from rooms not established as encrypted                                                          | When every routed room must be encrypted                      |
@@ -361,8 +362,11 @@ Cross-signing diagnostic fields are defined in the
 
 [MMRelay](https://github.com/jeremiah-k/meshtastic-matrix-relay) can bridge
 its Meshtastic mesh into the same room this adapter monitors: set the room in
-`room_allowlist`, and give the MMRelay operator this bot's Matrix user ID to
-list under `matrix.trusted_relays` on their side. Keep one relay per radio
+`room_allowlist`, add the peer bot's exact Matrix user ID to the MEDRE
+instance's `trusted_relays`, and give the MMRelay operator this bot's Matrix
+user ID to list under `matrix.trusted_relays` on their side. An empty MEDRE
+trust list drops peer envelopes by default; listing a bot does not grant
+its embedded provenance authority. Keep one relay per radio
 mesh: two relays attached to the same mesh while sharing a room relay each
 other's messages back until the mesh and the room flood. See
 [sharing a room with MMRelay](../shared-rooms-with-mmrelay.md) for

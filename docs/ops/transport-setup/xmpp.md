@@ -8,6 +8,11 @@ authentication, room membership, and protocol negotiation.
 
 Use a dedicated XMPP account, a server with a trusted TLS certificate, and
 permission to join each configured room. Account creation is separate from MEDRE.
+For the XMPP adapter with Slixmpp 1.18.0, the shared Python environment must
+use Python 3.13 or later. Core's minimum remains Python 3.11. If upgrading an
+existing bridge on an older interpreter, recreate the deployment environment
+with a supported interpreter and preserve the bridge configuration and state.
+See [installation](../install.md) for environment management.
 
 ## Set up
 
