@@ -298,6 +298,7 @@ class DevEnvironment:
     editable_python: dict[str, int]
     profile_path: Path | None = None
     catalog_path: Path | None = None
+    python_override: str | None = None
 
     @property
     def python(self) -> Path:
@@ -426,6 +427,7 @@ class DevEnvironment:
             editable_python,
             profile_path if args.profile else None,
             catalog_path,
+            getattr(args, "python", None) or None,
         )
 
     def restore_command(self) -> str:
@@ -448,6 +450,8 @@ class DevEnvironment:
             parts.extend(("--profile", str(self.profile_path)))
         if self.catalog_path is not None:
             parts.extend(("--sources", str(self.catalog_path)))
+        if self.python_override is not None:
+            parts.extend(("--python", self.python_override))
         parts.append("--sdk" if self.sdk else "--no-sdk")
         for selection in self.adapters:
             alias = _selection_alias(selection)

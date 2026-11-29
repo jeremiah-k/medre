@@ -64,6 +64,7 @@ def arguments(root, **overrides):
         sdk=None,
         editable=[],
         adapters=[],
+        python=None,
     )
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -72,8 +73,11 @@ def arguments(root, **overrides):
 def test_restore_command_replays_profile_catalog_and_selection(
     core, tmp_path, monkeypatch
 ):
-    """A command copied to another directory keeps the selection and its paths."""
-    from medre.cli import command_display
+    """A command copied to another directory keeps the selection, its paths,
+    and its interpreter selection."""
+    import shlex
+
+    from medre.cli.command_display import _command_example
 
     adapter = adapter_checkout(tmp_path / "checkout with spaces")
     profile = tmp_path / "selected profile.yaml"
@@ -89,14 +93,10 @@ def test_restore_command_replays_profile_catalog_and_selection(
             sdk=False,
             adapters=["matrix[e2e]<0.4"],
             editable=[f"matrix={adapter}"],
+            python="3.13",
         )
     )
-    seen = []
-    monkeypatch.setattr(
-        command_display, "_command_example", lambda *argv: seen.extend(argv)
-    )
-    env.restore_command()
-    assert seen == [
+    expected = [
         "uv",
         "run",
         "--no-project",
@@ -111,11 +111,17 @@ def test_restore_command_replays_profile_catalog_and_selection(
         str(profile),
         "--sources",
         str(catalog),
+        "--python",
+        "3.13",
         "--no-sdk",
         "--editable",
         f"matrix={adapter}",
         "matrix[e2e]<0.4",
     ]
+    command = env.restore_command()
+    assert command == _command_example(*expected)
+    if sys.platform != "win32":
+        assert shlex.split(command) == expected
 
 
 def test_linked_worktree_uses_its_own_environment(core, capsys):
