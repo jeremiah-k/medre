@@ -198,10 +198,10 @@ jobs:
           uv run --no-sync bash scripts/ci/validate-example-configs.sh
 
       - name: Run tests
-        if: matrix.python-version != '3.13'
+        if: matrix.python-version != '3.14'
         run: |
           verbosity="-q"
-          if [[ "${{ matrix.python-version }}" == "3.14" ]]; then
+          if [[ "${{ matrix.python-version }}" == "3.13" ]]; then
             # Keep one fast matrix leg human-readable without multiplying
             # per-test log volume across every supported interpreter.
             verbosity="-v"
@@ -213,7 +213,15 @@ jobs:
             --junitxml=junit.xml
 
       - name: Run tests with coverage
-        if: matrix.python-version == '3.13'
+        # The coverage leg runs on py3.14 because coverage 7.17.5 can only
+        # use its sys.monitoring core (the fastest one) on Python 3.14+:
+        # 3.12/3.13 lack the BRANCH_LEFT/BRANCH_RIGHT events that
+        # sys.monitoring needs for the branch coverage this repo's
+        # .coveragerc requires, so on 3.13 coverage falls back to the
+        # slower C tracer and pays the full tracing tax. Moving the leg
+        # keeps the identical suite, --cov selection, XML report, and
+        # Codecov upload, and only changes which interpreter measures it.
+        if: matrix.python-version == '3.14'
         run: |
           uv run --no-sync python -m pytest tests/ -q -ra \
             -m "not live and not docker and not hardware and not local_integration and not soak and not matrix_sdk and not lxmf_sdk and not meshtastic_sdk and not meshcore_sdk" \
@@ -224,7 +232,7 @@ jobs:
             --junitxml=junit.xml
 
       - name: Upload coverage reports to Codecov
-        if: matrix.python-version == '3.13'
+        if: matrix.python-version == '3.14'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
