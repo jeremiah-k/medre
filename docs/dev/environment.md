@@ -103,7 +103,7 @@ selected snapshot entries. Editable adapters use their own declared minimum when
 it is a simple `>=3.N` requirement. Pass `--python` to select a specific interpreter
 or when a custom source needs a different Python version. uv can replace the
 checkout environment when its Python is too old. From a fresh worktree, you can
-bootstrap with `uv run --no-project --with-editable . medre dev sync --project .`
+bootstrap with `uv run --no-project --with-editable '.[dev]' medre dev sync --project .`
 from the worktree root.
 
 Run `dev check` before compatibility tests, with the same adapter selection or
@@ -112,11 +112,14 @@ interpreter floor, the editable core checkout, installed adapter sources, and
 usable provider entry points without installing packages. The default snapshot
 check accepts a Git install at the recorded commit or a clean editable
 checkout at that commit. An explicit `--editable` selection checks the checkout
-path and allows local changes. For other catalog sources the check verifies the
+path and allows local changes. Readiness also checks each active adapter's
+installed Python requirement. For other catalog sources the check verifies the
 installed distribution and provider. Run SDK contract tests to qualify native
 dependencies.
 
-If `dev check` fails, rerun `dev sync` with the same selection and check again.
+If `dev check` fails, run its restore command and check again. The command uses an
+independent uv process and carries the checkout, selection, profile, and catalog
+paths so it can also repair a missing environment.
 Plain `uv sync --locked --extra dev` can remove the adapters because they are
 outside the core lock. Give each worktree its own `.venv` and sync from that
 worktree so test setup cannot repoint another checkout's editable installs.

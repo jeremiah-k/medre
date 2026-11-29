@@ -25,7 +25,7 @@ from tests.helpers.pipeline import make_event, make_pipeline_config_for_pipeline
 async def test_runtime_cancels_stalled_send_within_shared_shutdown_budget(
     tmp_path: Path,
 ) -> None:
-    """A cooperative native stall leaves an uncertain reservation, not a success."""
+    """Shutdown preserves a completed sibling and an unresolved native send."""
     blocked = _GatedTarget("FXLF")
     app = _runtime(
         tmp_path,
@@ -34,14 +34,22 @@ async def test_runtime_cancels_stalled_send_within_shared_shutdown_budget(
     await app.start()
     store = app.storage
     assert store is not None
+
+    async def matrix_committed() -> bool:
+        rows = await store.list_outbox_items_for_event("stalled")
+        return any(
+            row.target_adapter == "matrix" and row.status == "sent" for row in rows
+        )
+
     try:
         await app._make_publish_inbound()(
             make_event(event_id="stalled", source_adapter="source")
         )
         await asyncio.wait_for(blocked.entered.wait(), 2)
-        assert await wait_until(
-            lambda: len(app.adapters["matrix"].delivered_payloads) == 1, timeout=2
-        )
+        # The adapter can observe a handoff before the receipt and outbox
+        # update commit. Start shutdown once the sibling is durably sent.
+        assert await wait_until(matrix_committed, timeout=2)
+        assert len(app.adapters["matrix"].delivered_payloads) == 1
         await asyncio.wait_for(app.stop(), 1)
         assert not blocked.delivered_payloads
     finally:
