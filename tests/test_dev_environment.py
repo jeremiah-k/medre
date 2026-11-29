@@ -184,7 +184,7 @@ def test_dev_check_targets_checkout_and_preserves_failure_status(
     assert len(calls) == (1 if lock_status else 2)
     output = capsys.readouterr()
     assert "Checkout ready" not in output.out
-    assert "Run medre dev sync with the same checkout" in output.err
+    assert "medre dev sync" in output.err
 
 
 @pytest.mark.parametrize("installed_commit", ["a" * 40, "b" * 40, None])
@@ -208,6 +208,7 @@ def test_dev_check_reads_installed_snapshot_and_provider(
     }
     if installed_commit is not None:
         distributions["medre-adapter-matrix"] = SimpleNamespace(
+            metadata={},
             read_text=lambda _: json.dumps(
                 {"url": url, "vcs_info": {"vcs": "git", "commit_id": installed_commit}}
             ),
@@ -982,7 +983,7 @@ def test_editable_overrides_must_be_selected(checkout, tmp_path):
 def test_adapter_test_command_requires_a_synced_environment(checkout, tmp_path):
     adapter = adapter_checkout(tmp_path)
     env = DevEnvironment.inspect(arguments(checkout, editable=[f"matrix={adapter}"]))
-    with pytest.raises(ToolManagementError, match="run medre dev sync first"):
+    with pytest.raises(ToolManagementError, match="Restore it with"):
         env.test_command("matrix", ["-q"])
 
 

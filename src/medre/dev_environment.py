@@ -10,6 +10,7 @@ import argparse
 import importlib.metadata as metadata
 import json
 import os
+import platform
 import re
 import shutil
 import site
@@ -26,6 +27,7 @@ from urllib.request import url2pathname
 
 from packaging.markers import Marker
 from packaging.requirements import InvalidRequirement, Requirement
+from packaging.specifiers import InvalidSpecifier, SpecifierSet
 from packaging.utils import canonicalize_name
 
 from medre.config._yaml import StrictYAMLError, parse_yaml_config
@@ -294,6 +296,8 @@ class DevEnvironment:
     sdk: bool
     snapshot: dict[str, SnapshotSource]
     editable_python: dict[str, int]
+    profile_path: Path | None = None
+    catalog_path: Path | None = None
 
     @property
     def python(self) -> Path:
@@ -340,13 +344,15 @@ class DevEnvironment:
         snapshot = _snapshot_sources(root)
         sources = {alias: source.requirement for alias, source in snapshot.items()}
         catalog = args.sources or profile.get("sources")
+        catalog_path = None
         if catalog is not None:
             if not isinstance(catalog, str) or not catalog:
                 raise ToolManagementError(
                     "Profile sources must name a source catalog file."
                 )
             base = Path.cwd() if args.sources else profile_path.parent
-            sources = load_sources(_local_path(catalog, base), defaults=sources)
+            catalog_path = _local_path(catalog, base)
+            sources = load_sources(catalog_path, defaults=sources)
         selections = (
             [args.adapter]
             if getattr(args, "adapter", None)
@@ -410,7 +416,45 @@ class DevEnvironment:
             raise ToolManagementError(
                 f"Editable overrides must be selected: {', '.join(sorted(unused))}"
             )
-        return cls(root, sources, selections, paths, sdk, snapshot, editable_python)
+        return cls(
+            root,
+            sources,
+            selections,
+            paths,
+            sdk,
+            snapshot,
+            editable_python,
+            profile_path if args.profile else None,
+            catalog_path,
+        )
+
+    def restore_command(self) -> str:
+        """Render the checked selection as a bootstrap command from any directory."""
+        from medre.cli.command_display import _command_example
+
+        parts = [
+            "uv",
+            "run",
+            "--no-project",
+            "--with-editable",
+            self.root.as_uri() + "[dev]",
+            "medre",
+            "dev",
+            "sync",
+            "--project",
+            str(self.root),
+        ]
+        if self.profile_path is not None:
+            parts.extend(("--profile", str(self.profile_path)))
+        if self.catalog_path is not None:
+            parts.extend(("--sources", str(self.catalog_path)))
+        parts.append("--sdk" if self.sdk else "--no-sdk")
+        for selection in self.adapters:
+            alias = _selection_alias(selection)
+            if alias in self.editable:
+                parts.extend(("--editable", f"{alias}={self.editable[alias]}"))
+        parts.extend(self.adapters)
+        return _command_example(*parts)
 
     def _snapshot_source(
         self, alias: str, requirement: Requirement
@@ -508,7 +552,8 @@ class DevEnvironment:
         """Check the selection from its interpreter without caller overlays."""
         if not self.python.is_file():
             raise ToolManagementError(
-                "The checkout environment is missing. Run medre dev sync with this selection first."
+                "The checkout environment is missing. Restore it with:\n"
+                f"  {self.restore_command()}"
             )
         uv = shutil.which("uv")
         if uv is None:
@@ -574,7 +619,8 @@ class DevEnvironment:
             )
         if not self.python.is_file():
             raise ToolManagementError(
-                "The checkout environment is missing; run medre dev sync first."
+                "The checkout environment is missing. Restore it with:\n"
+                f"  {self.restore_command()}"
             )
         return [
             str(self.python),
@@ -770,7 +816,9 @@ def _matches_snapshot(direct: dict[str, object], snapshot: str) -> bool:
 
 
 def _check_environment(
-    root_uri: str, floor: int, expected: dict[str, dict[str, str | None]]
+    root_uri: str,
+    floor: int,
+    expected: dict[str, dict[str, str | None]],
 ) -> None:
     import medre
     from medre.adapter_registry import registered_transports
@@ -793,6 +841,7 @@ def _check_environment(
     ):
         failures.append("MEDRE does not resolve to this editable core checkout.")
     registered = set(registered_transports())
+    python_version = platform.python_version()
     providers = set()
     inactive = set()
     for name, selection in expected.items():
@@ -805,10 +854,23 @@ def _check_environment(
             failures.append(f"{name} is missing.")
             continue
         direct = _direct_url(distribution)
+        if requires := cast(Mapping[str, str], distribution.metadata).get(
+            "Requires-Python"
+        ):
+            try:
+                if not SpecifierSet(requires).contains(
+                    python_version, prereleases=True
+                ):
+                    failures.append(
+                        f"{name} requires Python {requires}, but the checkout uses {python_version}."
+                    )
+            except InvalidSpecifier:
+                failures.append(f"{name} has invalid Requires-Python metadata.")
         if editable := selection["editable"]:
-            if _editable_path(direct) != _file_path(editable):
+            path = _editable_path(direct)
+            if path != _file_path(editable):
                 failures.append(
-                    f"{name} is not installed from the selected editable checkout."
+                    f"{name} is installed from {path or 'a non-editable source'}; expected {_file_path(editable)}."
                 )
         elif snapshot := selection["snapshot"]:
             if not _matches_snapshot(direct, snapshot):

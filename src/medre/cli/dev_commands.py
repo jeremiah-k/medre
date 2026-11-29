@@ -50,7 +50,7 @@ def _development(args: argparse.Namespace) -> None:
                 if result.returncode:
                     if result.returncode != 124:
                         print(
-                            "Run medre dev sync with the same checkout, profile and adapter selection, then rerun check.",
+                            f"Restore the environment with:\n  {environment.restore_command()}",
                             file=sys.stderr,
                         )
                     raise SystemExit(max(1, result.returncode))
