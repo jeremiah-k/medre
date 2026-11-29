@@ -165,7 +165,9 @@ contracts; for the SDK-only Matrix selection, use
 For bench evidence, use `dev test --evidence-dir /private/run ALIAS -- ...` to
 record that adapter's Git path, commit, binary dirty diff and working-tree status
 before pytest starts. The destination can contain other stage artifacts; adapter
-evidence files are exclusively created. Git lookup failures stop execution.
+evidence files are exclusively created, so use a new `--evidence-dir` for a new
+run. The binary dirty diff is capped at 1 MiB; a larger diff ends with an explicit
+truncation marker. Git lookup failures stop execution; probe timeouts exit 124.
 Keep untracked source files separately if the status lists them.
 
 To remember a selection, create `.medre-dev.yaml` in the core checkout; Git ignores

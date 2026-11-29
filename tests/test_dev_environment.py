@@ -9,6 +9,7 @@ import pytest
 
 from medre.cli.main import main
 from medre.dev_environment import (
+    DevelopmentTimeoutError,
     DevEnvironment,
     checkout_root,
     development_process_environment,
@@ -160,12 +161,15 @@ def test_dev_check_targets_checkout_and_preserves_failure_status(
     env.python.touch()
     monkeypatch.setenv("PYTHONPATH", "/foreign")
 
+    import medre.cli.dev_commands as dev_cli
+
     calls = []
 
-    def run(command, *, cwd, env, check):
+    def run(command, *, cwd, env, check, timeout):
         calls.append(command)
         assert cwd == checkout
         assert "PYTHONPATH" not in env
+        assert timeout == dev_cli.UV_CHECK_TIMEOUT
         if command[0] == "/test-tools/uv":
             assert {"--check", "--locked", "--offline", "--inexact"} <= set(command)
             return subprocess.CompletedProcess(command, lock_status)
@@ -330,24 +334,45 @@ def test_dev_check_skips_inactive_marker_and_installed_provider(
     assert "with 1 adapter provider" in capsys.readouterr().out
 
 
-def test_snapshot_check_rechecks_head_after_status(tmp_path, monkeypatch):
+def test_snapshot_match_checks_head_and_cleanliness_in_one_probe(tmp_path, monkeypatch):
     from medre import dev_environment as dev
 
     checkout = tmp_path / "adapter"
     (checkout / ".git").mkdir(parents=True)
-    direct = {"url": checkout.as_uri(), "dir_info": {"editable": True}}
     pin = "a" * 40
-    heads = iter([pin, "b" * 40])
-    monkeypatch.setattr(dev, "_git_head", lambda _: next(heads))
+    direct = {"url": checkout.as_uri(), "dir_info": {"editable": True}}
+    snapshot = f"https://example.com/repo.git@{pin}"
     calls = []
+    output = ""
 
     def status(command, **kwargs):
         calls.append(command)
-        return SimpleNamespace(returncode=0, stdout="")
+        return SimpleNamespace(returncode=0, stdout=output)
 
     monkeypatch.setattr(dev.subprocess, "run", status)
-    assert not dev._matches_snapshot(direct, f"https://example.com/repo.git@{pin}")
-    assert calls and "--untracked-files=all" in calls[0]
+
+    output = f"# branch.oid {pin}\n# branch.head main\n"
+    assert dev._matches_snapshot(direct, snapshot)
+    # One probe supplies both the commit and the cleanliness, so the two
+    # observations can never describe different commits.
+    assert len(calls) == 1
+    assert "--porcelain=v2" in calls[0] and "--branch" in calls[0]
+
+    output = f"# branch.oid {pin}\n# branch.head main\n? new.txt\n"
+    assert not dev._matches_snapshot(direct, snapshot)
+
+    output = f"# branch.oid {'b' * 40}\n# branch.head main\n"
+    assert not dev._matches_snapshot(direct, snapshot)
+
+    output = "# branch.head main\n"
+    assert not dev._matches_snapshot(direct, snapshot)
+
+    def timed_out(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs.get("timeout", 0))
+
+    monkeypatch.setattr(dev.subprocess, "run", timed_out)
+    with pytest.raises(DevelopmentTimeoutError, match="Git status probe timed out"):
+        dev._matches_snapshot(direct, snapshot)
 
 
 def test_installed_distributions_deduplicates_physical_site_paths(monkeypatch):
@@ -689,7 +714,9 @@ def test_sync_reports_missing_uv_without_needing_it_installed(checkout, monkeypa
         DevEnvironment.inspect(arguments(checkout)).sync_commands()
 
 
-def test_windows_pytest_runner_waits_and_propagates_failure(checkout, monkeypatch):
+def test_windows_pytest_runner_waits_and_propagates_failure(
+    checkout, monkeypatch, capsys
+):
     import importlib.metadata
 
     import medre.dev_environment as dev
@@ -723,6 +750,17 @@ def test_windows_pytest_runner_waits_and_propagates_failure(checkout, monkeypatc
         )
     assert exc.value.code == 7
     assert calls == [[dev.sys.executable, "-m", "pytest", "-q"]]
+
+    def timed_out(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs.get("timeout", 0))
+
+    monkeypatch.setattr(subprocess, "run", timed_out)
+    with pytest.raises(SystemExit) as exc:
+        dev._test_installed_adapter(
+            "medre-adapter-matrix", "file:///provider", checkout.as_uri(), ["-q"]
+        )
+    assert exc.value.code == 124
+    assert "timed out" in capsys.readouterr().err
 
 
 def test_pytest_launcher_returns_the_test_process_failure(tmp_path):
@@ -764,10 +802,12 @@ def test_adapter_evidence_records_the_profile_checkout_not_the_core(
 
     def git(command, **kwargs):
         calls.append(command)
+        if command[3] == "diff":
+            kwargs["stdout"].write(b"recorded diff --binary HEAD\n\xff\n")
+            return SimpleNamespace(returncode=0)
         return SimpleNamespace(
             returncode=0,
-            stdout=("recorded " + " ".join(command[3:]) + "\n").encode("utf-8")
-            + (b"\xff\n" if command[3] == "diff" else b""),
+            stdout=("recorded " + " ".join(command[3:]) + "\n").encode("utf-8"),
         )
 
     monkeypatch.setattr(subprocess, "run", git)
@@ -786,8 +826,30 @@ def test_adapter_evidence_records_the_profile_checkout_not_the_core(
     assert (
         evidence / "adapter-working-tree-status.txt"
     ).read_text() == "recorded status --short --untracked-files=all\n"
-    with pytest.raises(FileExistsError):
+
+
+def test_adapter_evidence_refuses_existing_artifacts(checkout, tmp_path, monkeypatch):
+    adapter = adapter_checkout(tmp_path)
+    env = DevEnvironment.inspect(arguments(checkout, editable=[f"matrix={adapter}"]))
+    runs = []
+
+    def git(command, **kwargs):
+        runs.append(command)
+        if command[3] == "diff":
+            kwargs["stdout"].write(b"run diff\n")
+            return SimpleNamespace(returncode=0)
+        return SimpleNamespace(
+            returncode=0, stdout=f"run {len(runs)}\n".encode("utf-8")
+        )
+
+    monkeypatch.setattr(subprocess, "run", git)
+    evidence = tmp_path / "evidence"
+    env.record_adapter_evidence("matrix", evidence)
+    assert (evidence / "adapter-commit.txt").read_text() == "run 1\n"
+    with pytest.raises(ToolManagementError, match="already exists.*new --evidence-dir"):
         env.record_adapter_evidence("matrix", evidence)
+    assert (evidence / "adapter-commit.txt").read_text() == "run 1\n"
+    assert (evidence / "adapter-checkout.txt").read_text() == str(adapter) + "\n"
 
 
 def test_failed_git_evidence_does_not_start_adapter_tests(
@@ -1101,3 +1163,29 @@ def test_interrupted_development_command_reports_rerun(checkout, monkeypatch, ca
         main(["dev", "sync", "--project", str(checkout)])
     assert exc.value.code == 130
     assert "interrupted" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("dev_command", ["sync", "check"])
+def test_timed_out_development_command_reports_the_deadline(
+    checkout, monkeypatch, capsys, dev_command
+):
+    import sys
+
+    import medre.cli.dev_commands as dev_cli
+
+    python = (
+        checkout
+        / ".venv"
+        / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    )
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.touch()
+
+    def timed_out(command, **kwargs):
+        raise subprocess.TimeoutExpired(command, kwargs.get("timeout", 0))
+
+    monkeypatch.setattr(dev_cli.subprocess, "run", timed_out)
+    with pytest.raises(SystemExit) as exc:
+        main(["dev", dev_command, "--project", str(checkout)])
+    assert exc.value.code == 124
+    assert "timed out" in capsys.readouterr().err

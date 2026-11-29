@@ -7,7 +7,23 @@ import subprocess
 import sys
 from pathlib import Path
 
-from medre.dev_environment import DevEnvironment, development_process_environment
+from medre.dev_environment import (
+    PYTEST_TIMEOUT,
+    UV_CHECK_TIMEOUT,
+    UV_SYNC_TIMEOUT,
+    DevelopmentTimeoutError,
+    DevEnvironment,
+    development_process_environment,
+)
+
+
+def _deadline(dev_command: str) -> float:
+    """Return the subprocess deadline that fits the command's contract."""
+    if dev_command == "check":
+        return UV_CHECK_TIMEOUT
+    if dev_command == "sync":
+        return UV_SYNC_TIMEOUT
+    return PYTEST_TIMEOUT
 
 
 def _development(args: argparse.Namespace) -> None:
@@ -17,17 +33,26 @@ def _development(args: argparse.Namespace) -> None:
         environment = DevEnvironment.inspect(args)
         if args.dev_command == "check":
             for command in environment.check_commands():
-                result = subprocess.run(
-                    command,
-                    cwd=environment.root,
-                    env=development_process_environment(),
-                    check=False,
-                )
-                if result.returncode:
+                try:
+                    result = subprocess.run(
+                        command,
+                        cwd=environment.root,
+                        env=development_process_environment(),
+                        check=False,
+                        timeout=UV_CHECK_TIMEOUT,
+                    )
+                except subprocess.TimeoutExpired:
                     print(
-                        "Run medre dev sync with the same checkout, profile and adapter selection, then rerun check.",
+                        f"Check timed out after {UV_CHECK_TIMEOUT:.0f}s: {_command_example(*command)}",
                         file=sys.stderr,
                     )
+                    raise SystemExit(124) from None
+                if result.returncode:
+                    if result.returncode != 124:
+                        print(
+                            "Run medre dev sync with the same checkout, profile and adapter selection, then rerun check.",
+                            file=sys.stderr,
+                        )
                     raise SystemExit(max(1, result.returncode))
             return
         if args.dev_command == "sync":
@@ -67,18 +92,27 @@ def _development(args: argparse.Namespace) -> None:
             environment.record_adapter_evidence(
                 args.adapter, Path(args.evidence_dir).expanduser().resolve()
             )
+        timeout = _deadline(args.dev_command)
         for command in commands:
-            result = subprocess.run(
-                command,
-                cwd=cwd,
-                env=development_process_environment(),
-                stdout=(
-                    subprocess.DEVNULL
-                    if args.dev_command == "sync" and command[1] == "export"
-                    else None
-                ),
-                check=False,
-            )
+            try:
+                result = subprocess.run(
+                    command,
+                    cwd=cwd,
+                    env=development_process_environment(),
+                    stdout=(
+                        subprocess.DEVNULL
+                        if args.dev_command == "sync" and command[1] == "export"
+                        else None
+                    ),
+                    check=False,
+                    timeout=timeout,
+                )
+            except subprocess.TimeoutExpired:
+                print(
+                    f"Development command timed out after {timeout:.0f}s: {_command_example(*command)}",
+                    file=sys.stderr,
+                )
+                raise SystemExit(124) from None
             if result.returncode:
                 if args.dev_command == "sync":
                     print(
@@ -90,6 +124,9 @@ def _development(args: argparse.Namespace) -> None:
             print(
                 "Checkout ready. Run 'uv run --no-sync medre adapters' or 'uv run --no-sync pytest -q'."
             )
+    except DevelopmentTimeoutError as exc:
+        print(f"Development command timed out: {exc}", file=sys.stderr)
+        raise SystemExit(124) from None
     except (ValueError, OSError, KeyError, TypeError) as exc:
         print(f"Development error: {exc}", file=sys.stderr)
         raise SystemExit(2) from None

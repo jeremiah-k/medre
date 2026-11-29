@@ -15,6 +15,7 @@ import shutil
 import site
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections.abc import Mapping, Set
 from dataclasses import dataclass
@@ -34,6 +35,33 @@ from medre.tool_management import (
     package_name,
     selected_source,
 )
+
+# Subprocess deadlines. Git probes and the offline check child read local
+# state and must fail closed quickly; uv resolves and downloads a locked
+# developer graph and pytest runs a whole adapter suite, so those bounds are
+# deliberately generous and never kill ordinary work.
+GIT_PROBE_TIMEOUT = 30.0
+GIT_DIFF_TIMEOUT = 120.0
+UV_CHECK_TIMEOUT = 120.0
+UV_SYNC_TIMEOUT = 1800.0
+PYTEST_TIMEOUT = 3600.0
+
+# Evidence artifacts are retained verbatim up to this size; a larger working
+# tree diff is truncated with an explicit marker instead of filling the disk.
+EVIDENCE_PATCH_LIMIT = 1 << 20
+
+# Evidence files are created exclusively: a rerun must never overwrite the
+# record of an earlier run, so the operator chooses a fresh directory.
+EVIDENCE_ARTIFACTS = (
+    "adapter-checkout.txt",
+    "adapter-commit.txt",
+    "adapter-working-tree.patch",
+    "adapter-working-tree-status.txt",
+)
+
+
+class DevelopmentTimeoutError(ToolManagementError):
+    """A bounded development subprocess exceeded its deadline."""
 
 
 def checkout_root(project: str | None = None) -> Path:
@@ -162,6 +190,97 @@ def _snapshot_sources(root: Path) -> dict[str, SnapshotSource]:
     if not result:
         raise ToolManagementError("The compatibility snapshot must contain adapters.")
     return result
+
+
+def _truncate_evidence(
+    content: bytes,
+    limit: int,
+    filename: str,
+    *,
+    original_size: int | None = None,
+) -> bytes:
+    """Bound an evidence artifact, marking the cut so it is never mistaken."""
+    total = len(content) if original_size is None else original_size
+    if total <= limit:
+        return content[:total]
+    marker = (
+        f"\n[medre] truncated {filename}: {total} bytes exceed the "
+        f"{limit}-byte evidence limit.\n"
+    ).encode("utf-8")
+    return content[:limit] + marker
+
+
+def _capture_git_probe(checkout: Path, arguments: list[str], timeout: float) -> bytes:
+    """Run one bounded metadata probe and return its complete stdout."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(checkout), *arguments],
+            capture_output=True,
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired:
+        raise DevelopmentTimeoutError(
+            f"Timed out recording adapter Git state at {checkout}; the Git probe exceeded {timeout:.0f}s."
+        ) from None
+    if result.returncode:
+        raise ToolManagementError(
+            f"Cannot record adapter Git state at {checkout}; check that this is a Git checkout."
+        )
+    return result.stdout
+
+
+def _capture_git_diff(checkout: Path, timeout: float) -> tuple[bytes, int]:
+    """Capture at most one byte past the evidence cap, without buffering it all."""
+    with tempfile.TemporaryFile() as capture:
+        try:
+            result = subprocess.run(
+                ["git", "-C", str(checkout), "diff", "--binary", "HEAD"],
+                stdout=capture,
+                stderr=subprocess.PIPE,
+                check=False,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            raise DevelopmentTimeoutError(
+                f"Timed out recording adapter Git state at {checkout}; the Git probe exceeded {timeout:.0f}s."
+            ) from None
+        if result.returncode:
+            raise ToolManagementError(
+                f"Cannot record adapter Git state at {checkout}; check that this is a Git checkout."
+            )
+        capture.seek(0, os.SEEK_END)
+        size = capture.tell()
+        capture.seek(0)
+        return capture.read(EVIDENCE_PATCH_LIMIT + 1), size
+
+
+def _write_evidence(directory: Path, artifacts: dict[str, bytes]) -> None:
+    """Create one complete evidence set, refusing to overwrite an earlier run."""
+    existing = [
+        filename for filename in EVIDENCE_ARTIFACTS if (directory / filename).exists()
+    ]
+    if existing:
+        raise ToolManagementError(
+            f"Adapter evidence already exists in {directory}; choose a new --evidence-dir."
+        )
+    created: list[Path] = []
+    try:
+        for filename in EVIDENCE_ARTIFACTS:
+            path = directory / filename
+            with path.open("xb") as stream:
+                created.append(path)
+                stream.write(artifacts[filename])
+    except FileExistsError as exc:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise ToolManagementError(
+            f"Adapter evidence already exists in {directory}; choose a new --evidence-dir."
+        ) from exc
+    except BaseException:
+        for path in created:
+            path.unlink(missing_ok=True)
+        raise
 
 
 @dataclass(frozen=True)
@@ -471,28 +590,23 @@ class DevEnvironment:
         """Retain the selected checkout's Git state before its tests execute."""
         checkout = self.editable[alias]
         artifacts = {"adapter-checkout.txt": (str(checkout) + "\n").encode("utf-8")}
-        for filename, arguments in (
-            ("adapter-commit.txt", ["rev-parse", "HEAD"]),
-            ("adapter-working-tree.patch", ["diff", "--binary", "HEAD"]),
-            (
-                "adapter-working-tree-status.txt",
-                ["status", "--short", "--untracked-files=all"],
-            ),
-        ):
-            result = subprocess.run(
-                ["git", "-C", str(checkout), *arguments],
-                capture_output=True,
-                check=False,
-            )
-            if result.returncode:
-                raise ToolManagementError(
-                    f"Cannot record adapter Git state at {checkout}; check that this is a Git checkout."
-                )
-            artifacts[filename] = result.stdout
+        artifacts["adapter-commit.txt"] = _capture_git_probe(
+            checkout, ["rev-parse", "HEAD"], GIT_PROBE_TIMEOUT
+        )
+        patch, patch_size = _capture_git_diff(checkout, GIT_DIFF_TIMEOUT)
+        artifacts["adapter-working-tree.patch"] = _truncate_evidence(
+            patch,
+            EVIDENCE_PATCH_LIMIT,
+            "adapter-working-tree.patch",
+            original_size=patch_size,
+        )
+        artifacts["adapter-working-tree-status.txt"] = _capture_git_probe(
+            checkout,
+            ["status", "--short", "--untracked-files=all"],
+            GIT_PROBE_TIMEOUT,
+        )
         directory.mkdir(parents=True, exist_ok=True)
-        for filename, content in artifacts.items():
-            with (directory / filename).open("xb") as stream:
-                stream.write(content)
+        _write_evidence(directory, artifacts)
 
 
 def development_process_environment() -> dict[str, str]:
@@ -596,14 +710,47 @@ def _editable_path(direct: dict[str, object]) -> Path | None:
     )
 
 
-def _git_head(path: Path) -> str | None:
-    head = subprocess.run(
-        ["git", "-C", str(path), "rev-parse", "HEAD"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return head.stdout.strip() if head.returncode == 0 else None
+def _snapshot_state(path: Path) -> tuple[str | None, bool]:
+    """Return the HEAD commit and cleanliness from a single Git probe.
+
+    ``git status --porcelain=v2 --branch`` reports the current HEAD in its
+    ``# branch.oid`` header and the working tree state in the remaining
+    lines, so one invocation cannot describe two different commits. A failed
+    probe reports no commit and an unclean tree; a timed-out probe raises
+    ``DevelopmentTimeoutError``. The porcelain v2 format has been available
+    since Git 2.11.
+    """
+    try:
+        status = subprocess.run(
+            [
+                "git",
+                "--no-optional-locks",
+                "-C",
+                str(path),
+                "status",
+                "--porcelain=v2",
+                "--branch",
+                "--untracked-files=all",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=GIT_PROBE_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        raise DevelopmentTimeoutError(
+            f"Git status probe timed out after {GIT_PROBE_TIMEOUT:.0f}s at {path}."
+        ) from None
+    if status.returncode:
+        return None, False
+    head = None
+    clean = True
+    for line in status.stdout.splitlines():
+        if line.startswith("# branch.oid "):
+            head = line.removeprefix("# branch.oid ").strip()
+        elif not line.startswith("# "):
+            clean = False
+    return head, clean
 
 
 def _matches_snapshot(direct: dict[str, object], snapshot: str) -> bool:
@@ -618,27 +765,8 @@ def _matches_snapshot(direct: dict[str, object], snapshot: str) -> bool:
     path = _editable_path(direct)
     if path is None or not (path / ".git").exists():
         return False
-    if _git_head(path) != pin:
-        return False
-    status = subprocess.run(
-        [
-            "git",
-            "--no-optional-locks",
-            "-C",
-            str(path),
-            "status",
-            "--porcelain",
-            "--untracked-files=all",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if status.returncode or status.stdout:
-        return False
-    # A concurrent checkout switch can leave the status result describing a
-    # different commit than the one accepted above.
-    return _git_head(path) == pin
+    head, clean = _snapshot_state(path)
+    return head == pin and clean
 
 
 def _check_environment(
@@ -734,7 +862,18 @@ def _test_installed_adapter(
             raise SystemExit(2)
     command = [sys.executable, "-m", "pytest", *arguments]
     if sys.platform == "win32":
-        raise SystemExit(subprocess.run(command, check=False).returncode)
+        try:
+            completed = subprocess.run(command, check=False, timeout=PYTEST_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            print(
+                f"Adapter tests timed out after {PYTEST_TIMEOUT:.0f}s; the suite did not finish.",
+                file=sys.stderr,
+            )
+            raise SystemExit(124) from None
+        except KeyboardInterrupt:
+            print("Adapter tests interrupted.", file=sys.stderr)
+            raise SystemExit(130) from None
+        raise SystemExit(completed.returncode)
     os.execv(
         sys.executable, command
     )  # nosec B606 - replaces this process with the pinned interpreter and a literal argv
@@ -748,5 +887,8 @@ if __name__ == "__main__":
             _check_environment(sys.argv[2], int(sys.argv[3]), json.loads(sys.argv[4]))
         else:
             _test_installed_adapter(sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4:])
+    except DevelopmentTimeoutError as exc:
+        print(f"Development check timed out: {exc}", file=sys.stderr)
+        raise SystemExit(124) from None
     except (ValueError, OSError) as exc:
         raise SystemExit(f"Development error: {exc}") from None
