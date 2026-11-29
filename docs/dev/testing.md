@@ -814,6 +814,14 @@ uv run --no-sync pytest -m docker -v
 uv run --no-sync pytest -m live -v --tb=short
 ```
 
+Coverage is collected on the Python 3.14 compatibility leg only. The pinned
+`coverage` 7.17.5 can use its fast `sys.monitoring` core on Python 3.14 and
+later; on 3.12 and 3.13 `sys.monitoring` cannot report the branch data
+`.coveragerc` requires, so coverage falls back to the slower C tracer and
+pays the full tracing tax. The 3.14 leg runs the same suite, the same
+`--cov` selection, and the same XML report that Codecov consumes; only the
+interpreter that measures it differs.
+
 ### Targeted runs during development
 
 ```bash
