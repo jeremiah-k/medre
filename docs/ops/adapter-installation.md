@@ -111,20 +111,22 @@ adapters:
   matrix:
     bot:
       enabled: true
-      adapter_kind: real
       # ... Matrix credentials and options ...
   meshcore:
     radio:
       enabled: true
-      adapter_kind: real
       # ... radio connection options ...
 ```
 
-`medre config sample` includes SDK-free samples contributed by installed
-adapters. With one contribution it creates two offline sample instances; with
-none it emits a loadable empty config with installation guidance. Install a
-adapter and regenerate to exercise routing. Adapters may omit fake/sample
-support; consult their documentation for real connection settings.
+In a live configuration, the transport name selects the adapter and
+`connection_type`, where available, selects how it connects, such as TCP, serial,
+or Bluetooth. Set `adapter_kind: fake` only for a simulated adapter.
+
+`medre config sample` builds an offline demo from installed adapters that
+provide fake samples. With one contribution it creates two sample connections.
+With none it prints an empty, valid config and explains how to add a sample.
+For a live bridge, follow the [transport setup guides](transport-setup/README.md)
+and use `medre config native` where guided setup is available.
 
 Broken entry points are reported as `broken`, separately from `missing`,
 including the actual adapter distribution name and entry-point reference.

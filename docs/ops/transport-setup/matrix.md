@@ -170,7 +170,6 @@ Save a private `matrix.yaml` with an explicit instance and room allowlist:
 adapters:
   matrix:
     bridge:
-      adapter_kind: real
       encryption_mode: e2ee_required
       room_allowlist: ["!abc123:localhost"]
 routes: {}

@@ -123,16 +123,12 @@ prior authoritative database. Core equality does not prove that transport-side
 sends or operator actions outside the selected state files are included;
 reconcile those effects before activating the restored installation.
 
-The tagged `0.1.0` build includes the exact unstarted `medre resolve`
-command, but does not include G03's store-wide content purge and verification
-procedure. Do not treat a restored pre-upgrade database as privacy-clean
-merely because its ceilings were installed: an expired event may still have
-content in older logical stores or in SQLite page images. Keep the restored
-database offline, assess its catalog with the compatible build, and migrate
-a verified copy forward to a build supporting the ceiling sweep before
-asserting complete logical purge. A migration or rollback MUST NOT silently
-replace the authoritative database with a stale backup; preserve and reconcile
-all receipts, native effects, and operator decisions created since backup.
+A restored database may contain content from before collection, including
+copies in SQLite page images. Keep the restored database offline and assess its
+catalog with a compatible release. Verify the restored data against the
+[storage and retention guide](message-storage.md) before putting it back into
+service. Preserve and reconcile all receipts, native effects, and operator
+decisions created since the backup before replacing an authoritative database.
 
 A backup is a point-in-time copy. A delivery that was pending when the
 backup was taken may have completed natively afterward; restoring that

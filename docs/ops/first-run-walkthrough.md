@@ -50,8 +50,7 @@ Check before moving on: your transport appears under `Installed adapters:`.
 If the SDK line for your transport reads `not installed`, install the
 adapter's SDK extra too (see
 [adapter installation](adapter-installation.md)); a first run can proceed
-only when the adapter's own SDK requirement is satisfied for
-`adapter_kind: real`.
+once the live adapter's SDK requirements are satisfied.
 
 ## 2. Check the offline readiness report
 

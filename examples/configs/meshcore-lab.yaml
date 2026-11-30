@@ -9,7 +9,6 @@ adapters:
   meshcore:
     meshcore_lab:
       enabled: true
-      adapter_kind: real
       connection_type: tcp # requires host — set via MEDRE_ADAPTER__MESHCORE_LAB__HOST
       # Wire host/port via env:
       #   MEDRE_ADAPTER__MESHCORE_LAB__HOST=192.168.1.50

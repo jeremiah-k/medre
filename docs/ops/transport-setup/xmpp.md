@@ -34,7 +34,6 @@ Save a private `connections.yaml` with the connection and empty routes:
 adapters:
   xmpp:
     chat:
-      adapter_kind: real
       jid: bridge@example.org/medre
       nickname: medre
       rooms: [bridge@conference.example.org]

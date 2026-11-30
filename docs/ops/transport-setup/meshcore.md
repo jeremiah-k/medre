@@ -84,7 +84,6 @@ adapters:
   meshcore:
     openhop:
       enabled: true
-      adapter_kind: real
       connection_type: tcp
       host: 127.0.0.1
       port: 5001
@@ -184,7 +183,6 @@ needs the connection type and the node host; the default TCP port is shown in
 adapters:
   meshcore:
     meshcore-alpha:
-      adapter_kind: real
       connection_type: tcp
       host: 192.168.1.100
 routes: {}

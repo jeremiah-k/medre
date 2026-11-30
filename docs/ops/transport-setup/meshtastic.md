@@ -100,7 +100,6 @@ needs the connection type and the node host; the default TCP port is shown in
 adapters:
   meshtastic:
     radio-a:
-      adapter_kind: real
       connection_type: tcp
       host: meshtastic.local
 routes: {}

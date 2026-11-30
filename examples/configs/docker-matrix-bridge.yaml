@@ -57,7 +57,6 @@ adapters:
   matrix:
     synapse:
       enabled: true
-      adapter_kind: real
       homeserver: "${MEDRE_HOMESERVER}"
       user_id: "${MEDRE_USER_ID}"
       access_token: "${MEDRE_ACCESS_TOKEN}"

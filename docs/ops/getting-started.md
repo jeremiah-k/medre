@@ -31,8 +31,9 @@ medre config check --config sample.yaml
 medre smoke --config sample.yaml --storage-path smoke.sqlite3
 ```
 
-Look for `PASS`. The sample checks one-way forwarding only, using simulated
-adapters. Keep the generated files private.
+Look for `PASS`. MEDRE builds this demo from installed adapters that provide
+fake samples. It checks one-way forwarding only. Start the live configuration
+in the next step. Keep the generated files private.
 
 ## 3. Connect your accounts or devices
 
@@ -46,7 +47,9 @@ medre config native --transport meshtastic --adapter-id node \
   --config matrix.yaml --output connections.yaml
 ```
 
-The prompts explain which values to enter. Keep the generated files private
+The prompts explain which values to enter. The adapter is live by default.
+For radios, `connection_type` selects how MEDRE reaches the node, such as USB
+serial, TCP, or Bluetooth. Keep the generated files private
 and outside version control because they may contain credentials.
 If working in a Git project, ignore `matrix.yaml`,
 `connections.yaml`, and `bridge.yaml` **before** running these commands
