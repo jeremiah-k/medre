@@ -648,7 +648,7 @@ async def test_deferred_completion_repair_failure_does_not_reclassify_commit(
     )
 
     with caplog.at_level(logging.ERROR, logger="test.delivery_feedback"):
-        await dispatcher.record(feedback)
+        assert await dispatcher.record(feedback) == "committed"
 
     assert lifecycle.calls == 1
     messages = [record.getMessage() for record in caplog.records]

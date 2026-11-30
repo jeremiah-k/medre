@@ -28,7 +28,7 @@ from typing import (
 import msgspec
 
 from medre.core.contracts.adapter import AdapterCapabilities, AdapterContract
-from medre.core.contracts.delivery import DeliveryFeedback
+from medre.core.contracts.delivery import DeliveryFeedback, DeliveryFeedbackResult
 from medre.core.engine.phases import PipelinePhase
 from medre.core.engine.pipeline.adapter_health import AdapterHealthGate
 from medre.core.engine.pipeline.delivery_coordinator import (
@@ -1346,9 +1346,11 @@ class PipelineRunner:
                 event_id,
             )
 
-    async def _record_delivery_feedback(self, feedback: DeliveryFeedback) -> None:
+    async def _record_delivery_feedback(
+        self, feedback: DeliveryFeedback
+    ) -> DeliveryFeedbackResult | None:
         """Route one asynchronous adapter fact through the unified boundary."""
-        await self._delivery_feedback.record(feedback)
+        return await self._delivery_feedback.record(feedback)
 
     # -- Stage 3-4: Routing + Planning -------------------------------------
 

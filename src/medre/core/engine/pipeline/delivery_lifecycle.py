@@ -1141,15 +1141,7 @@ class DeliveryLifecycleService:
             )
             return False
 
-        try:
-            existing = await storage.list_receipts_for_outbox(provenance.outbox_id)
-        except Exception:
-            self._log.exception(
-                "Failed to list receipt history for deferred hand-off completion: "
-                "outbox_id=%s",
-                provenance.outbox_id,
-            )
-            return False
+        existing = await storage.list_receipts_for_outbox(provenance.outbox_id)
 
         attempt_receipts = receipts_for_attempt(provenance, existing)
         for candidate in attempt_receipts:

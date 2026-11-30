@@ -223,7 +223,7 @@ class AdapterContext:
     admit_inbound: Callable[..., Awaitable[AdmissionResult]] | None = None
     load_checkpoint: Callable[..., Awaitable[AdapterCheckpoint | None]] | None = None
     commit_checkpoint: Callable[..., Awaitable[None]] | None = None
-    report_delivery_feedback: Callable[[DeliveryFeedback], Awaitable[None]] | None = None
+    report_delivery_feedback: Callable[[DeliveryFeedback], Awaitable[DeliveryFeedbackResult | None]] | None = None
 ```
 
 ### 5.1 Field Semantics
@@ -536,6 +536,14 @@ Feedback does not duplicate event/plan/outbox/attempt mirrors. Core validates
 the envelope against durable authority and owns all receipt/outbox transitions.
 Post-hand-off observations are append-only evidence and cannot rewrite lifecycle
 state.
+
+For deferred terminal feedback, the runtime returns `committed` after the
+guarded transaction succeeds, `rejected` if the attempt cannot accept the
+feedback, or `unconfirmed` if persistence could not be established. Core
+retries storage errors within a bounded attempt count, using the same feedback
+and attempt identity. A rejection includes an already-terminal attempt.
+Observations and legacy sinks return `None` without a persistence acknowledgement.
+These results describe only the feedback write and never authorize a native resend.
 
 ### 9.3 Failure and duplicate-send semantics
 

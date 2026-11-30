@@ -16,11 +16,14 @@ from medre.core.contracts.delivery import (
     DeferredHandoffCompleted,
     DeferredHandoffFailed,
     DeliveryFeedback,
+    DeliveryFeedbackResult,
     PostHandoffObservation,
 )
 from medre.core.engine.pipeline.delivery_lifecycle import DeliveryLifecycleService
 from medre.core.engine.pipeline.outbox_manager import OutboxManager
-from medre.core.storage.backend import StorageBackend
+from medre.core.storage.backend import StorageBackend, StorageError
+
+_TERMINAL_RETRY_DELAYS = (0.05, 0.2)
 
 
 class DeliveryFeedbackDispatcher:
@@ -46,48 +49,58 @@ class DeliveryFeedbackDispatcher:
         self._native_ref_persisted_fn = native_ref_persisted_fn
         self._log = logger or logging.getLogger(__name__)
 
-    async def record(self, feedback: DeliveryFeedback) -> None:
-        """Record one asynchronous adapter fact without leaking failures back.
-
-        Built-in adapters call this from queue/session background work. Stale or
-        contradictory feedback is expected to fail closed inside lifecycle
-        authority. Unexpected storage failures are logged and contained so a
-        reporting failure cannot terminate the adapter's transport worker.
-        """
-        if isinstance(feedback, DeferredHandoffCompleted):
-            await self._record_deferred_completion(feedback)
-            return
-        if isinstance(feedback, DeferredHandoffFailed):
-            await self._outbox_manager.record_deferred_failure(feedback)
-            return
+    async def record(self, feedback: DeliveryFeedback) -> DeliveryFeedbackResult | None:
+        """Acknowledge guarded terminal writes and contain observation failures."""
+        if isinstance(feedback, (DeferredHandoffCompleted, DeferredHandoffFailed)):
+            return await self._record_terminal(feedback)
         if isinstance(feedback, PostHandoffObservation):
             await self._record_observation(feedback)
-            return
+            return None
         raise TypeError(
             f"unsupported delivery feedback type: {type(feedback).__name__}"
         )
 
+    async def _record_terminal(
+        self, feedback: DeferredHandoffCompleted | DeferredHandoffFailed
+    ) -> DeliveryFeedbackResult:
+        # Reapply only the immutable feedback. The outbox guard prevents a
+        # retry from finalizing a superseded or already terminal attempt.
+        delays = iter(_TERMINAL_RETRY_DELAYS)
+        while True:
+            try:
+                if isinstance(feedback, DeferredHandoffCompleted):
+                    committed = await self._record_deferred_completion(feedback)
+                else:
+                    committed = await self._outbox_manager.record_deferred_failure(
+                        feedback
+                    )
+            except Exception as exc:
+                delay = next(delays, None) if isinstance(exc, StorageError) else None
+                if delay is not None:
+                    await asyncio.sleep(delay)
+                    continue
+                provenance = feedback.attempt_provenance
+                self._log.exception(
+                    "Deferred hand-off feedback write unconfirmed: "
+                    "event_id=%s adapter=%s outbox_id=%s attempt=%d",
+                    provenance.event_id,
+                    provenance.target_adapter,
+                    provenance.outbox_id,
+                    provenance.attempt_number,
+                )
+                return "unconfirmed"
+            return "committed" if committed else "rejected"
+
     async def _record_deferred_completion(
         self,
         feedback: DeferredHandoffCompleted,
-    ) -> None:
+    ) -> bool:
         provenance = feedback.attempt_provenance
-        try:
-            committed = await self._lifecycle.finalize_deferred_handoff(
-                self._storage,
-                feedback,
-                datetime.now(tz=timezone.utc),
-            )
-        except Exception:
-            self._log.exception(
-                "Failed to finalize deferred adapter hand-off: "
-                "event_id=%s adapter=%s outbox_id=%s attempt=%d",
-                provenance.event_id,
-                provenance.target_adapter,
-                provenance.outbox_id,
-                provenance.attempt_number,
-            )
-            return
+        committed = await self._lifecycle.finalize_deferred_handoff(
+            self._storage,
+            feedback,
+            datetime.now(tz=timezone.utc),
+        )
 
         if (
             committed
@@ -105,6 +118,7 @@ class DeliveryFeedbackDispatcher:
                     "native-ref persistence: event_id=%s",
                     provenance.event_id,
                 )
+        return committed
 
     async def _record_observation(self, feedback: PostHandoffObservation) -> None:
         provenance = feedback.attempt_provenance

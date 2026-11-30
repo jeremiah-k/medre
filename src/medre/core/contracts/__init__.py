@@ -21,6 +21,7 @@ from medre.core.contracts.delivery import (
     DeferredHandoffCompleted,
     DeferredHandoffFailed,
     DeliveryFeedback,
+    DeliveryFeedbackResult,
     PostHandoffObservation,
 )
 from medre.core.events.delivery import DeliveryConfirmationLevel
@@ -44,6 +45,7 @@ __all__ = [
     "DeferredHandoffFailed",
     "DeliveryConfirmationLevel",
     "DeliveryFeedback",
+    "DeliveryFeedbackResult",
     "DuplicateEventError",
     "PostHandoffObservation",
 ]

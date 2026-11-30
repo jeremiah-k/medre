@@ -159,7 +159,8 @@ class TestDelegationIntegration:
             outbox_id="obox-delegate-qs",
             attempt_number=1,
         )
-        await runner._record_delivery_feedback(record)
+        assert await runner._record_delivery_feedback(record) == "committed"
+        assert await runner._record_delivery_feedback(record) == "rejected"
 
         stored = await temp_storage.list_receipts_for_event("evt-001")
         sent = [r for r in stored if r.status == "sent"]

@@ -32,12 +32,11 @@ from .conftest import _make_lifecycle, _make_receipt
 class TestAppendQueuedToSentErrorPaths:
     """Error paths in finalize_deferred_handoff."""
 
-    async def test_list_receipts_error_logged(
+    async def test_list_receipts_error_reaches_feedback_dispatcher(
         self,
         temp_storage: StorageBackend,
-        caplog: pytest.LogCaptureFixture,
     ) -> None:
-        """Exact delivery-history lookup failure is logged and returns."""
+        """An unavailable receipt history is distinct from a guard rejection."""
         from unittest.mock import AsyncMock, patch
 
         lifecycle = _make_lifecycle()
@@ -82,20 +81,19 @@ class TestAppendQueuedToSentErrorPaths:
             outbox_id="obox-list-err",
             attempt_number=1,
         )
-        with patch.object(
-            temp_storage,
-            "list_receipts_for_outbox",
-            AsyncMock(side_effect=RuntimeError("db fail")),
+        with (
+            patch.object(
+                temp_storage,
+                "list_receipts_for_outbox",
+                AsyncMock(side_effect=RuntimeError("db fail")),
+            ),
+            pytest.raises(RuntimeError, match="db fail"),
         ):
             await lifecycle.finalize_deferred_handoff(
                 temp_storage,
                 feedback=record,
                 now=datetime.now(timezone.utc),
             )
-        assert (
-            "Failed to list receipt history for deferred hand-off completion"
-            in caplog.text
-        )
 
     async def test_lost_outbox_guard_logged_not_raised(
         self,

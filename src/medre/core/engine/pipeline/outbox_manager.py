@@ -534,250 +534,229 @@ class OutboxManager:
 
     # -- Terminal outcome recording --
 
-    async def record_deferred_failure(self, feedback: DeferredHandoffFailed) -> None:
+    async def record_deferred_failure(self, feedback: DeferredHandoffFailed) -> bool:
         """Commit one terminal failure reported after deferred hand-off admission.
 
         The adapter reports only the immutable attempt envelope and the
         transport-local terminal fact. Core maps that fact into canonical
-        failure evidence and the guarded outbox transition. Stale, duplicate,
-        contradictory, or unreadable callbacks fail closed and never raise
-        back into adapter background tasks.
+        failure evidence and the guarded outbox transition. Return False for
+        stale, duplicate, or contradictory feedback. Propagate storage errors
+        so the feedback dispatcher can retry the same terminal fact.
         """
         provenance = feedback.attempt_provenance
-        try:
-            outbox_terminal: Literal["dead_lettered", "cancelled", "abandoned"]
-            if feedback.outcome == "exhausted":
-                failure_kind = "adapter_transient"
-                outbox_terminal = "dead_lettered"
-                error_msg = feedback.error or "local retry budget exhausted"
-            elif feedback.outcome == "permanent_failed":
-                failure_kind = "adapter_permanent"
-                outbox_terminal = "dead_lettered"
-                error_msg = feedback.error or "permanent hand-off failure"
-            elif feedback.outcome == "cancelled":
-                failure_kind = "adapter_transient"
-                outbox_terminal = "cancelled"
-                error_msg = feedback.error or "deferred hand-off cancelled in-flight"
-            elif feedback.outcome == "abandoned":
-                failure_kind = "adapter_transient"
-                outbox_terminal = "abandoned"
-                error_msg = (
-                    feedback.error or "adapter stopped with deferred work unsent"
-                )
-            else:  # pragma: no cover - closed msgspec contract guards this branch
-                self._log.warning(
-                    "Unknown deferred failure outcome %r from adapter %s; ignoring",
-                    feedback.outcome,
-                    provenance.target_adapter,
-                )
-                return
-
-            existing_item = await self._storage.get_outbox_item(provenance.outbox_id)
-            if existing_item is None:
-                self._log.warning(
-                    "Deferred failure rejected: outbox_id=%s not found for "
-                    "event_id=%s adapter=%s outcome=%s",
-                    provenance.outbox_id,
-                    provenance.event_id,
-                    provenance.target_adapter,
-                    feedback.outcome,
-                )
-                return
-            if existing_item.status in TERMINAL_OUTBOX_STATUSES:
-                self._log.warning(
-                    "Deferred failure rejected: outbox_id=%s already terminal "
-                    "(status=%s); duplicate feedback",
-                    provenance.outbox_id,
-                    existing_item.status,
-                )
-                return
-
-            mismatch = delivery_attempt_provenance_mismatch(provenance, existing_item)
-            if mismatch is not None:
-                self._log.warning(
-                    "Deferred failure rejected: contradictory attempt provenance "
-                    "for outbox_id=%s: %s",
-                    provenance.outbox_id,
-                    mismatch,
-                )
-                return
-
-            if existing_item.status not in ("queued", "in_progress"):
-                self._log.warning(
-                    "Deferred failure rejected: outbox_id=%s has status=%s which "
-                    "is not eligible for deferred terminal feedback",
-                    provenance.outbox_id,
-                    existing_item.status,
-                )
-                return
-
-            # Receipt capability fallback: durable inline metadata is the
-            # historical source when no attempt receipt exists yet. Post-change
-            # rows keep those frozen decision facts in the owned work snapshot;
-            # a failed snapshot read leaves the fallback empty rather than
-            # blocking persistence of an outcome that already happened.
-            capability_fallback = await resolve_capability_fallback(
-                self._storage, existing_item, self._log
+        outbox_terminal: Literal["dead_lettered", "cancelled", "abandoned"]
+        if feedback.outcome == "exhausted":
+            failure_kind = "adapter_transient"
+            outbox_terminal = "dead_lettered"
+            error_msg = feedback.error or "local retry budget exhausted"
+        elif feedback.outcome == "permanent_failed":
+            failure_kind = "adapter_permanent"
+            outbox_terminal = "dead_lettered"
+            error_msg = feedback.error or "permanent hand-off failure"
+        elif feedback.outcome == "cancelled":
+            failure_kind = "adapter_transient"
+            outbox_terminal = "cancelled"
+            error_msg = feedback.error or "deferred hand-off cancelled in-flight"
+        elif feedback.outcome == "abandoned":
+            failure_kind = "adapter_transient"
+            outbox_terminal = "abandoned"
+            error_msg = feedback.error or "adapter stopped with deferred work unsent"
+        else:  # pragma: no cover - closed msgspec contract guards this branch
+            self._log.warning(
+                "Unknown deferred failure outcome %r from adapter %s; ignoring",
+                feedback.outcome,
+                provenance.target_adapter,
             )
+            return False
 
-            queued_receipt: DeliveryReceipt | None = None
-            try:
-                all_receipts = await self._storage.list_receipts_for_outbox(
-                    provenance.outbox_id
-                )
-                attempt_receipts = receipts_for_attempt(provenance, all_receipts)
-                queued_matches = queued_receipts_for_attempt(provenance, all_receipts)
-            except Exception:
-                self._log.warning(
-                    "Could not read attempt receipt lineage for outbox_id=%s; "
-                    "rejecting deferred failure rather than committing incomplete "
-                    "provenance/linkage validation",
-                    provenance.outbox_id,
-                )
-                return
+        existing_item = await self._storage.get_outbox_item(provenance.outbox_id)
+        if existing_item is None:
+            self._log.warning(
+                "Deferred failure rejected: outbox_id=%s not found for "
+                "event_id=%s adapter=%s outcome=%s",
+                provenance.outbox_id,
+                provenance.event_id,
+                provenance.target_adapter,
+                feedback.outcome,
+            )
+            return False
+        if existing_item.status in TERMINAL_OUTBOX_STATUSES:
+            self._log.warning(
+                "Deferred failure rejected: outbox_id=%s already terminal "
+                "(status=%s); duplicate feedback",
+                provenance.outbox_id,
+                existing_item.status,
+            )
+            return False
 
-            for attempt_receipt in attempt_receipts:
-                receipt_mismatch = delivery_attempt_receipt_provenance_mismatch(
-                    provenance, attempt_receipt
-                )
-                if receipt_mismatch is not None:
-                    self._log.warning(
-                        "Deferred failure rejected: immutable receipt provenance "
-                        "contradicts feedback for outbox_id=%s attempt=%d: %s",
-                        provenance.outbox_id,
-                        provenance.attempt_number,
-                        receipt_mismatch,
-                    )
-                    return
-            if queued_matches:
-                queued_receipt = max(
-                    queued_matches,
-                    key=lambda receipt: (
-                        receipt.sequence or 0,
-                        receipt.created_at.isoformat(),
-                        receipt.receipt_id,
-                    ),
-                )
-            elif existing_item.status == "queued":
+        mismatch = delivery_attempt_provenance_mismatch(provenance, existing_item)
+        if mismatch is not None:
+            self._log.warning(
+                "Deferred failure rejected: contradictory attempt provenance "
+                "for outbox_id=%s: %s",
+                provenance.outbox_id,
+                mismatch,
+            )
+            return False
+
+        if existing_item.status not in ("queued", "in_progress"):
+            self._log.warning(
+                "Deferred failure rejected: outbox_id=%s has status=%s which "
+                "is not eligible for deferred terminal feedback",
+                provenance.outbox_id,
+                existing_item.status,
+            )
+            return False
+
+        # Receipt capability fallback: durable inline metadata is the
+        # historical source when no attempt receipt exists yet. Post-change
+        # rows keep those frozen decision facts in the owned work snapshot;
+        # a failed snapshot read leaves the fallback empty rather than
+        # blocking persistence of an outcome that already happened.
+        capability_fallback = await resolve_capability_fallback(
+            self._storage, existing_item, self._log
+        )
+
+        queued_receipt: DeliveryReceipt | None = None
+        all_receipts = await self._storage.list_receipts_for_outbox(
+            provenance.outbox_id
+        )
+        attempt_receipts = receipts_for_attempt(provenance, all_receipts)
+        queued_matches = queued_receipts_for_attempt(provenance, all_receipts)
+
+        for attempt_receipt in attempt_receipts:
+            receipt_mismatch = delivery_attempt_receipt_provenance_mismatch(
+                provenance, attempt_receipt
+            )
+            if receipt_mismatch is not None:
                 self._log.warning(
-                    "Deferred failure rejected: queued outbox has no matching "
-                    "immutable queued attempt evidence: outbox_id=%s attempt=%d",
+                    "Deferred failure rejected: immutable receipt provenance "
+                    "contradicts feedback for outbox_id=%s attempt=%d: %s",
                     provenance.outbox_id,
                     provenance.attempt_number,
+                    receipt_mismatch,
                 )
-                return
-
-            failed_attempt: DeliveryReceipt | None = None
-            lifecycle_parent_id = (
-                queued_receipt.receipt_id
-                if queued_receipt is not None
-                else existing_item.receipt_id
+                return False
+        if queued_matches:
+            queued_receipt = max(
+                queued_matches,
+                key=lambda receipt: (
+                    receipt.sequence or 0,
+                    receipt.created_at.isoformat(),
+                    receipt.receipt_id,
+                ),
             )
-            if outbox_terminal == "dead_lettered":
-                failed_attempt = build_delivery_receipt(
-                    event_id=provenance.event_id,
-                    delivery_plan_id=existing_item.delivery_plan_id,
-                    target_adapter=provenance.target_adapter,
-                    target_channel=existing_item.target_channel,
-                    route_id=existing_item.route_id,
-                    status="failed",
-                    receipt_kind="attempt",
-                    error=error_msg,
-                    failure_kind=failure_kind,
-                    **capability_receipt_fields(
-                        receipt=queued_receipt,
-                        metadata=capability_fallback,
-                    ),
-                    source=provenance.source,
-                    replay_run_id=provenance.replay_run_id,
-                    parent_receipt_id=lifecycle_parent_id,
-                    retry_max_attempts=(
-                        queued_receipt.retry_max_attempts
-                        if queued_receipt is not None
-                        else None
-                    ),
-                    retry_backoff_base=(
-                        queued_receipt.retry_backoff_base
-                        if queued_receipt is not None
-                        else None
-                    ),
-                    retry_max_delay=(
-                        queued_receipt.retry_max_delay
-                        if queued_receipt is not None
-                        else None
-                    ),
-                    retry_jitter=(
-                        queued_receipt.retry_jitter
-                        if queued_receipt is not None
-                        else None
-                    ),
-                    outbox_id=provenance.outbox_id,
-                    attempt_number=provenance.attempt_number,
-                )
-                lifecycle_parent_id = failed_attempt.receipt_id
-
-            terminal_parent = failed_attempt or queued_receipt
-            if terminal_parent is not None:
-                receipt = self._lifecycle.build_terminal_lifecycle_receipt(
-                    terminal_parent,
-                    status=outbox_terminal,
-                    error=error_msg,
-                    failure_kind=failure_kind,
-                )
-            else:
-                receipt = build_delivery_receipt(
-                    event_id=provenance.event_id,
-                    delivery_plan_id=existing_item.delivery_plan_id,
-                    target_adapter=provenance.target_adapter,
-                    target_channel=existing_item.target_channel,
-                    route_id=existing_item.route_id,
-                    status=outbox_terminal,
-                    receipt_kind="lifecycle",
-                    error=error_msg,
-                    failure_kind=failure_kind,
-                    **capability_receipt_fields(
-                        receipt=queued_receipt,
-                        metadata=capability_fallback,
-                    ),
-                    source=provenance.source,
-                    replay_run_id=provenance.replay_run_id,
-                    parent_receipt_id=lifecycle_parent_id,
-                    outbox_id=provenance.outbox_id,
-                    attempt_number=provenance.attempt_number,
-                )
-
-            committed = await self._storage.finalize_outbox_terminal(
-                TerminalOutboxFinalization(
-                    lifecycle_receipt=receipt,
-                    attempt_receipt=failed_attempt,
-                )
-            )
-            if not committed:
-                self._log.warning(
-                    "Deferred failure rejected: outbox_id=%s was finalized by a "
-                    "competing attempt or state change; event_id=%s adapter=%s "
-                    "outcome=%s",
-                    provenance.outbox_id,
-                    provenance.event_id,
-                    provenance.target_adapter,
-                    feedback.outcome,
-                )
-                return
-
-            self._log.info(
-                "Deferred hand-off failure: event_id=%s adapter=%s outbox_id=%s "
-                "outcome=%s receipt=%s",
-                provenance.event_id,
-                provenance.target_adapter,
+        elif existing_item.status == "queued":
+            self._log.warning(
+                "Deferred failure rejected: queued outbox has no matching "
+                "immutable queued attempt evidence: outbox_id=%s attempt=%d",
                 provenance.outbox_id,
-                feedback.outcome,
-                receipt.receipt_id,
+                provenance.attempt_number,
             )
-        except Exception:
-            self._log.exception(
-                "Failed to record deferred hand-off failure: "
-                "event_id=%s adapter=%s outcome=%s",
+            return False
+
+        failed_attempt: DeliveryReceipt | None = None
+        lifecycle_parent_id = (
+            queued_receipt.receipt_id
+            if queued_receipt is not None
+            else existing_item.receipt_id
+        )
+        if outbox_terminal == "dead_lettered":
+            failed_attempt = build_delivery_receipt(
+                event_id=provenance.event_id,
+                delivery_plan_id=existing_item.delivery_plan_id,
+                target_adapter=provenance.target_adapter,
+                target_channel=existing_item.target_channel,
+                route_id=existing_item.route_id,
+                status="failed",
+                receipt_kind="attempt",
+                error=error_msg,
+                failure_kind=failure_kind,
+                **capability_receipt_fields(
+                    receipt=queued_receipt,
+                    metadata=capability_fallback,
+                ),
+                source=provenance.source,
+                replay_run_id=provenance.replay_run_id,
+                parent_receipt_id=lifecycle_parent_id,
+                retry_max_attempts=(
+                    queued_receipt.retry_max_attempts
+                    if queued_receipt is not None
+                    else None
+                ),
+                retry_backoff_base=(
+                    queued_receipt.retry_backoff_base
+                    if queued_receipt is not None
+                    else None
+                ),
+                retry_max_delay=(
+                    queued_receipt.retry_max_delay
+                    if queued_receipt is not None
+                    else None
+                ),
+                retry_jitter=(
+                    queued_receipt.retry_jitter if queued_receipt is not None else None
+                ),
+                outbox_id=provenance.outbox_id,
+                attempt_number=provenance.attempt_number,
+            )
+            lifecycle_parent_id = failed_attempt.receipt_id
+
+        terminal_parent = failed_attempt or queued_receipt
+        if terminal_parent is not None:
+            receipt = self._lifecycle.build_terminal_lifecycle_receipt(
+                terminal_parent,
+                status=outbox_terminal,
+                error=error_msg,
+                failure_kind=failure_kind,
+            )
+        else:
+            receipt = build_delivery_receipt(
+                event_id=provenance.event_id,
+                delivery_plan_id=existing_item.delivery_plan_id,
+                target_adapter=provenance.target_adapter,
+                target_channel=existing_item.target_channel,
+                route_id=existing_item.route_id,
+                status=outbox_terminal,
+                receipt_kind="lifecycle",
+                error=error_msg,
+                failure_kind=failure_kind,
+                **capability_receipt_fields(
+                    receipt=queued_receipt,
+                    metadata=capability_fallback,
+                ),
+                source=provenance.source,
+                replay_run_id=provenance.replay_run_id,
+                parent_receipt_id=lifecycle_parent_id,
+                outbox_id=provenance.outbox_id,
+                attempt_number=provenance.attempt_number,
+            )
+
+        committed = await self._storage.finalize_outbox_terminal(
+            TerminalOutboxFinalization(
+                lifecycle_receipt=receipt,
+                attempt_receipt=failed_attempt,
+            )
+        )
+        if not committed:
+            self._log.warning(
+                "Deferred failure rejected: outbox_id=%s was finalized by a "
+                "competing attempt or state change; event_id=%s adapter=%s "
+                "outcome=%s",
+                provenance.outbox_id,
                 provenance.event_id,
                 provenance.target_adapter,
                 feedback.outcome,
             )
+            return False
+
+        self._log.info(
+            "Deferred hand-off failure: event_id=%s adapter=%s outbox_id=%s "
+            "outcome=%s receipt=%s",
+            provenance.event_id,
+            provenance.target_adapter,
+            provenance.outbox_id,
+            feedback.outcome,
+            receipt.receipt_id,
+        )
+        return True

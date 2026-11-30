@@ -303,6 +303,9 @@ DeliveryFeedback: TypeAlias = (
 )
 """Closed union of asynchronous adapter facts reported back to core."""
 
+DeliveryFeedbackResult: TypeAlias = Literal["committed", "rejected", "unconfirmed"]
+"""Durable disposition of deferred terminal feedback, independent of transport delivery."""
+
 
 __all__ = [
     "ADAPTER_HANDOFF_DISPOSITION_VALUES",
@@ -313,5 +316,6 @@ __all__ = [
     "DeferredHandoffCompleted",
     "DeferredHandoffFailed",
     "DeliveryFeedback",
+    "DeliveryFeedbackResult",
     "PostHandoffObservation",
 ]
