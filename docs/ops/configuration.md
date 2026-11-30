@@ -281,7 +281,6 @@ adapters:
   matrix:
     main:
       enabled: true
-      adapter_kind: real
       adapter_id: main
       homeserver: "https://matrix.example.com"
       user_id: "@bot:example.com"
@@ -318,7 +317,6 @@ adapters:
   meshtastic:
     radio:
       enabled: false
-      adapter_kind: real
       adapter_id: radio
       connection_type: serial
       serial_port: /dev/ttyACM0
@@ -372,7 +370,6 @@ adapters:
   meshcore:
     radio:
       enabled: false
-      adapter_kind: real
       adapter_id: radio
       connection_type: serial
       serial_port: /dev/ttyUSB0
@@ -412,7 +409,6 @@ adapters:
   lxmf:
     local:
       enabled: false
-      adapter_kind: real
       adapter_id: local
       connection_type: reticulum
       display_name: MEDRE
@@ -1680,12 +1676,13 @@ adapter = MatrixAdapter(config)
 
 ### Runtime (Config File Driven)
 
+Prepare your adapter settings and route with [Getting Started](getting-started.md).
+Check the saved configuration before starting the bridge.
+
 ```bash
-medre config sample > ~/.config/medre/config.yaml
-# Edit config, then:
-medre run
-# or:
-medre run --config /path/to/config.yaml
+medre config check --config bridge.yaml
+medre routes plan --config bridge.yaml
+medre run --config bridge.yaml
 ```
 
 For explicit package changes and source overrides, see
@@ -1711,7 +1708,6 @@ adapters:
   matrix:
     bot:
       enabled: true
-      adapter_kind: real
       homeserver: "https://matrix.example.com"
       user_id: "@bot:example.com"
       access_token: "<matrix-access-token>"
@@ -1738,7 +1734,6 @@ adapters:
   matrix:
     securebot:
       enabled: true
-      adapter_kind: real
       homeserver: "https://matrix.example.com"
       user_id: "@securebot:example.com"
       access_token: "<matrix-access-token>"
@@ -1767,7 +1762,6 @@ adapters:
   meshtastic:
     longfast:
       enabled: true
-      adapter_kind: real
       connection_type: serial
       serial_port: /dev/ttyACM0
       origin_label: LongFast Net
@@ -1778,7 +1772,6 @@ adapters:
 
     shortturbo:
       enabled: true
-      adapter_kind: real
       connection_type: tcp
       host: meshtastic-turbo.local
       port: 4403
@@ -1808,7 +1801,6 @@ adapters:
   matrix:
     bridge:
       enabled: true
-      adapter_kind: real
       homeserver: "https://matrix.example.com"
       user_id: "@bridge:example.com"
       access_token: "<matrix-access-token>"
@@ -1819,7 +1811,6 @@ adapters:
   meshtastic:
     radio:
       enabled: true
-      adapter_kind: real
       connection_type: serial
       serial_port: /dev/ttyACM0
       origin_label: LocalMesh

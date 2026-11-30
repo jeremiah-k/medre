@@ -378,11 +378,11 @@ class TestDockerBridgeSmoke:
         assert "meshtastic" in adapters
         # Real Matrix adapter
         mx = adapters["matrix"]["docker_matrix"]
-        assert mx["adapter_kind"] == "real"
+        assert "adapter_kind" not in mx
         assert mx["access_token"] == "CHANGE_ME"
         # Real Meshtastic adapter
         mesh = adapters["meshtastic"]["docker_meshtastic"]
-        assert mesh["adapter_kind"] == "real"
+        assert "adapter_kind" not in mesh
         assert mesh["connection_type"] == "tcp"
         # Fake adapters
         fake_mesh = adapters["meshtastic"]["fake_mesh"]
@@ -764,7 +764,7 @@ class TestDockerMatrixBridgeConfig:
         assert "meshtastic" in adapters
         # Real Matrix adapter with env var placeholders
         mx = adapters["matrix"]["synapse"]
-        assert mx["adapter_kind"] == "real"
+        assert "adapter_kind" not in mx
         assert mx["access_token"] == "${MEDRE_ACCESS_TOKEN}"
         assert mx["homeserver"] == "${MEDRE_HOMESERVER}"
         # Fake Meshtastic adapter
@@ -840,7 +840,7 @@ class TestDockerMeshtasticBridgeConfig:
         assert "matrix" in adapters
         # Real Meshtastic adapter with TCP connection
         daemon = adapters["meshtastic"]["daemon"]
-        assert daemon["adapter_kind"] == "real"
+        assert "adapter_kind" not in daemon
         assert daemon["connection_type"] == "tcp"
         assert daemon["host"] == "${MESHTASTIC_HOST}"
         assert daemon["port"] == 4403

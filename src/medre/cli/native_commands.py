@@ -239,7 +239,7 @@ def _config_native(args: argparse.Namespace) -> None:
             "No SDK, account, or device will be contacted. Ctrl+C cancels.",
             file=sys.stderr,
         )
-        values: dict[str, object] = {"adapter_kind": "real", "enabled": True}
+        values: dict[str, object] = {"enabled": True}
         # Retain entered secrets for redaction even if a later prompt fails.
         group = adapters.setdefault(args.transport, {})
         if not isinstance(group, dict):

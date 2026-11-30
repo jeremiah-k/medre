@@ -120,7 +120,6 @@ adapters:
   matrix:
     bot:
       enabled: true
-      adapter_kind: real
       homeserver: "https://example.com"
       user_id: "@bot:example.com"
       access_token: fake

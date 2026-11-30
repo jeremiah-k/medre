@@ -53,7 +53,6 @@ runtime:
 adapters:
   simplexchat:
     sx:
-      adapter_kind: real
       user_id: 1
       chats: [group:7, contact:3]
       origin_label: SimpleX Chat

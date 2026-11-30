@@ -9,7 +9,6 @@ adapters:
   lxmf:
     lxmf_sender:
       enabled: true
-      adapter_kind: real
       connection_type: reticulum # requires storage_path — set via MEDRE_ADAPTER__LXMF_SENDER__STORAGE_PATH
       # Wire identity and display name via env:
       #   MEDRE_ADAPTER__LXMF_SENDER__IDENTITY_PATH=/safe/path/sender.identity

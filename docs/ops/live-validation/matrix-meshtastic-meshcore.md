@@ -77,7 +77,6 @@ adapters:
   meshcore:
     meshcore:
       enabled: true
-      adapter_kind: real
       adapter_id: meshcore
       connection_type: serial
       serial_port: /dev/serial/by-id/usb-MeshCore_CDC_AABBCCDD
@@ -109,7 +108,6 @@ adapters:
   meshcore:
     meshcore:
       enabled: true
-      adapter_kind: real
       adapter_id: meshcore
       connection_type: ble
       ble_address: "AA:BB:CC:DD:EE:FF"

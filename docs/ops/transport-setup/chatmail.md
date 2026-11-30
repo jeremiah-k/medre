@@ -50,7 +50,6 @@ Save a private `connections.yaml`, using IDs discovered from this profile:
 adapters:
   chatmail:
     mail:
-      adapter_kind: real
       account_id: 1
       chats: [12]
       origin_label: Chatmail

@@ -2,17 +2,14 @@
 
 Install each adapter in the same environment as MEDRE. A persistent tool uses
 `medre adapters install ALIAS`; a deployment project uses its locked dependency
-selection. All seven adapters use the same configuration and route builder.
-Native accounts, devices, profiles, and delivery evidence remain transport-specific.
+selection. Each guide covers the account, device, or profile you need before
+creating a route.
 
-Every setup page below follows the same shape: `Before you begin` states what
-must already exist, `Set up` gives the shortest install/config/credential
-path, `Verify` shows how to confirm it works, `Options` lists the remaining
-settings, `Troubleshooting` collects the transport's failure guidance, and
-`Reference` links the deep material — so a reader who has set up one transport
-knows where to look in the next.
+Follow **Before you begin**, **Set up**, and **Verify** for your adapter. When
+both connections are ready, use [Getting Started](../getting-started.md#4-choose-which-conversations-to-connect)
+to connect their conversations.
 
-| Adapter                        | Prepare                                         | Conversation address                           |
+| Adapter                        | Prepare                                         | Room, chat, or channel value                   |
 | ------------------------------ | ----------------------------------------------- | ---------------------------------------------- |
 | [Matrix](matrix.md)            | Dedicated account, joined rooms, optional E2EE  | Canonical room ID, such as `!room:example.org` |
 | [Meshtastic](meshtastic.md)    | Serial, TCP or BLE node and radio channels      | Channel index, such as `0`                     |

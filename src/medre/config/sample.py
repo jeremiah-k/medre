@@ -11,10 +11,10 @@ from medre.config._yaml import dump_yaml_config
 _HEADER = """\
 # MEDRE Configuration - YAML format
 # Copy to ~/.config/medre/config.yaml or $MEDRE_HOME/config.yaml.
-# Installed providers supply their own native sample values. These are fake
-# adapters: no SDKs, credentials, hardware, or network are required.
-# To use real adapters, consult each provider's documentation and configure
-# adapter_kind: real with its connection settings and secret environment overrides.
+# This offline demo uses fake adapters supplied by installed packages. It
+# needs no SDKs, credentials, hardware, or network.
+# For a live bridge, start with the transport setup guides and use
+# 'medre config native' for adapters that support guided setup.
 # See examples/configs/ in the source repository for deployment examples.
 runtime:
   name: medre

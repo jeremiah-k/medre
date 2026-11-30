@@ -39,7 +39,6 @@ adapters:
   matrix:
     docker_matrix:
       enabled: true
-      adapter_kind: real
       homeserver: http://localhost:8008
       user_id: "@PLACEHOLDER:localhost"
       access_token: CHANGE_ME
@@ -67,7 +66,6 @@ adapters:
   meshtastic:
     docker_meshtastic:
       enabled: true
-      adapter_kind: real
       connection_type: tcp
       host: localhost
       port: 4403

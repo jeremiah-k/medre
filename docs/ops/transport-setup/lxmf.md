@@ -113,7 +113,6 @@ locations when `reticulum_config_dir` is omitted (see [Options](#options)):
 adapters:
   lxmf:
     relay:
-      adapter_kind: real
       connection_type: reticulum
       storage_path: /private/medre/lxmf/relay
 routes: {}
@@ -293,7 +292,6 @@ Reticulum's `config` file, not the LXMF `storage_path` or an individual file:
 adapters:
   lxmf:
     relay:
-      adapter_kind: real
       connection_type: reticulum
       storage_path: /private/medre/lxmf/relay
       reticulum_config_dir: /private/reticulum
