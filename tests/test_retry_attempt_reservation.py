@@ -445,7 +445,7 @@ async def test_queue_terminal_commits_reserved_attempt(temp_storage) -> None:
 
     manager = OutboxManager(temp_storage, DeliveryLifecycleService())
     receipts_before = len(await temp_storage.list_receipts_for_event(event.event_id))
-    await manager.record_deferred_failure(
+    superseded = await manager.record_deferred_failure(
         make_deferred_failure(
             event_id=event.event_id,
             adapter="lxmf-main",
@@ -456,6 +456,7 @@ async def test_queue_terminal_commits_reserved_attempt(temp_storage) -> None:
             provenance_channel="aa" * 16,
         )
     )
+    assert superseded is False
     live = await temp_storage.get_outbox_item(item.outbox_id)
     assert live is not None
     assert (live.status, live.attempt_number, live.active_attempt) == (
@@ -480,7 +481,7 @@ async def test_queue_terminal_commits_reserved_attempt(temp_storage) -> None:
             source="retry",
         )
     )
-    assert committed is None  # record_terminal returns None; state speaks below
+    assert committed is True  # record_terminal acknowledges the guarded commit
 
     row = await temp_storage.get_outbox_item(item.outbox_id)
     assert row is not None
@@ -511,7 +512,7 @@ async def test_queue_terminal_commits_reserved_attempt(temp_storage) -> None:
             provenance_channel="aa" * 16,
         )
     )
-    assert stale_committed is None
+    assert stale_committed is False
     row_after = await temp_storage.get_outbox_item(item.outbox_id)
     assert row_after is not None
     assert row_after.status == "dead_lettered"
