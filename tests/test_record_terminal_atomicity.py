@@ -26,7 +26,12 @@ from dataclasses import replace
 import pytest
 from msgspec.structs import force_setattr
 
-from medre.core.contracts.delivery import DeferredHandoffFailed
+from medre.core.contracts.delivery import (
+    AdapterHandoffResult,
+    DeferredHandoffCompleted,
+    DeferredHandoffFailed,
+)
+from medre.core.engine.pipeline.delivery_feedback import DeliveryFeedbackDispatcher
 from medre.core.engine.pipeline.delivery_lifecycle import DeliveryLifecycleService
 from medre.core.engine.pipeline.outbox_manager import OutboxManager
 from medre.core.engine.pipeline.receipt_factory import build_delivery_receipt
@@ -263,13 +268,14 @@ async def test_terminal_callback_rejects_lineage_read_failure(
     )
 
     manager = _make_manager(temp_storage)
-    await manager.record_deferred_failure(
-        _terminal_record(
-            outbox_id="obox-lineage-read-failure",
-            event_id="evt-lineage-read-failure",
-            delivery_plan_id="plan-lineage-read-failure",
+    with pytest.raises(StorageError, match="lineage read failed"):
+        await manager.record_deferred_failure(
+            _terminal_record(
+                outbox_id="obox-lineage-read-failure",
+                event_id="evt-lineage-read-failure",
+                delivery_plan_id="plan-lineage-read-failure",
+            )
         )
-    )
 
     row = await temp_storage.get_outbox_item("obox-lineage-read-failure")
     assert row is not None
@@ -673,18 +679,16 @@ async def test_duplicate_receipt_id_rolls_back_transition(
 
 
 @pytest.mark.asyncio
-async def test_manager_write_failure_leaves_no_partial_state(
+@pytest.mark.parametrize("completed", [False, True])
+async def test_feedback_write_failure_leaves_no_partial_state(
     temp_storage: SQLiteStorage,
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
+    completed: bool,
 ) -> None:
-    """A receipt-insert failure at the SQL layer is logged by the
-    manager and persists nothing — the transition rolls back with it."""
+    """Exhausted retries stay unconfirmed and can be applied after recovery."""
     import medre.core.storage.sqlite.statements as statements
 
-    monkeypatch.setattr(
-        statements, "_INSERT_RECEIPT", "INSERT INTO no_such_table VALUES (?)"
-    )
     await _create_outbox(
         temp_storage,
         outbox_id="obox-wf",
@@ -699,22 +703,58 @@ async def test_manager_write_failure_leaves_no_partial_state(
         delivery_plan_id="plan-wf",
     )
 
-    manager = _make_manager(temp_storage)
-    with caplog.at_level(logging.ERROR):
-        await manager.record_deferred_failure(
-            _terminal_record(
-                outbox_id="obox-wf",
-                event_id="evt-wf",
-                delivery_plan_id="plan-wf",
-            )
+    failure = _terminal_record(
+        outbox_id="obox-wf", event_id="evt-wf", delivery_plan_id="plan-wf"
+    )
+    feedback = (
+        DeferredHandoffCompleted(
+            attempt_provenance=failure.attempt_provenance,
+            handoff=AdapterHandoffResult(
+                native_message_id="packet-1", native_channel_id="0"
+            ),
         )
+        if completed
+        else failure
+    )
+    lifecycle = DeliveryLifecycleService()
+    dispatcher = DeliveryFeedbackDispatcher(
+        storage=temp_storage,
+        lifecycle=lifecycle,
+        outbox_manager=OutboxManager(temp_storage, lifecycle),
+    )
+    with monkeypatch.context() as patch, caplog.at_level(logging.ERROR):
+        patch.setattr(
+            statements, "_INSERT_RECEIPT", "INSERT INTO no_such_table VALUES (?)"
+        )
+        assert await dispatcher.record(feedback) == "unconfirmed"
 
-    assert "Failed to record deferred hand-off failure" in caplog.text
+    assert "Deferred hand-off feedback write unconfirmed" in caplog.text
     outbox = await temp_storage.get_outbox_item("obox-wf")
     assert outbox is not None
     assert outbox.status == "queued"
     receipts = await temp_storage.list_receipts_for_event("evt-wf")
     assert [receipt.status for receipt in receipts] == ["queued"]
+
+    read_history = temp_storage.list_receipts_for_outbox
+    history_reads = 0
+
+    async def read_after_one_failure(outbox_id: str):
+        nonlocal history_reads
+        history_reads += 1
+        if history_reads == 1:
+            raise StorageError("transient receipt read failure")
+        return await read_history(outbox_id)
+
+    monkeypatch.setattr(
+        temp_storage, "list_receipts_for_outbox", read_after_one_failure
+    )
+    assert await dispatcher.record(feedback) == "committed"
+    assert history_reads == 2
+    assert await dispatcher.record(feedback) == "rejected"
+    receipts = await temp_storage.list_receipts_for_event("evt-wf")
+    assert [receipt.status for receipt in receipts] == (
+        ["queued", "sent"] if completed else ["queued", "failed", "dead_lettered"]
+    )
 
 
 # ===================================================================

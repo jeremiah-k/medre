@@ -29,7 +29,11 @@ from datetime import datetime
 from enum import Enum
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, cast
 
-from medre.core.contracts.delivery import AdapterHandoffResult, DeliveryFeedback
+from medre.core.contracts.delivery import (
+    AdapterHandoffResult,
+    DeliveryFeedback,
+    DeliveryFeedbackResult,
+)
 from medre.core.contracts.typing import TypingSignal
 from medre.core.events.canonical import CanonicalEvent
 
@@ -400,7 +404,9 @@ class AdapterContext:
         Optional async sink for the closed :class:`DeliveryFeedback` union.
         Adapters use this one boundary for deferred hand-off completion,
         deferred terminal failure, and post-hand-off observations. Core
-        remains lifecycle authority.
+        remains lifecycle authority. Its deferred terminal result confirms a
+        commit, a guarded rejection, or an unconfirmed write. Observations
+        and legacy sinks return None without acknowledging persistence.
     publish_typing:
         Optional source-bound, non-durable activity sink. False means activity
         was not admitted; it never acknowledges native delivery. Available only
@@ -437,9 +443,9 @@ class AdapterContext:
     admit_inbound: Callable[..., Awaitable[AdmissionResult]] | None = None
     load_checkpoint: Callable[[str], Awaitable[AdapterCheckpoint | None]] | None = None
     commit_checkpoint: Callable[[str, str, str], Awaitable[None]] | None = None
-    report_delivery_feedback: Callable[[DeliveryFeedback], Awaitable[None]] | None = (
-        None
-    )
+    report_delivery_feedback: (
+        Callable[[DeliveryFeedback], Awaitable[DeliveryFeedbackResult | None]] | None
+    ) = None
     attachments: AttachmentRuntimeSeam | None = None
     publish_typing: Callable[[TypingSignal], Awaitable[bool]] | None = None
     report_health: Callable[[AdapterInfo], None] | None = None

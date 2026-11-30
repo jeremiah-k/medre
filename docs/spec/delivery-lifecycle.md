@@ -169,6 +169,12 @@ closed `DeliveryFeedback` union:
 - `PostHandoffObservation` — append-only transport evidence observed after a
   successful transport hand-off.
 
+For either deferred terminal variant, the sink returns `committed`, `rejected`,
+or `unconfirmed` as defined in the [adapter runtime contract](adapter-runtime.md#92-asynchronous-feedback).
+The same immutable feedback may be retried when the store reports an error.
+Every attempt uses the same outbox generation and transactional guard. A retry
+of evidence never dispatches transport work.
+
 Each feedback variant carries the `DeliveryAttemptProvenance` envelope exactly
 once. It does not duplicate event/plan/adapter/outbox/attempt scalar mirrors.
 The envelope is the asynchronous lineage authority. Core validates it against
