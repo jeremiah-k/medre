@@ -13,8 +13,9 @@ _HEADER = """\
 # Copy to ~/.config/medre/config.yaml or $MEDRE_HOME/config.yaml.
 # This offline demo uses fake adapters supplied by installed packages. It
 # needs no SDKs, credentials, hardware, or network.
-# For a live bridge, start with the transport setup guides and use
-# 'medre config native' for adapters that support guided setup.
+# For a live bridge, start with the transport setup guides, use
+# 'medre config native' for adapters that support guided setup, and supply
+# secrets with MEDRE_ADAPTER__<ID>__<FIELD> environment overrides.
 # See examples/configs/ in the source repository for deployment examples.
 runtime:
   name: medre

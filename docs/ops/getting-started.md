@@ -32,8 +32,8 @@ medre smoke --config sample.yaml --storage-path smoke.sqlite3
 ```
 
 Look for `PASS`. MEDRE builds this demo from installed adapters that provide
-fake samples. It can check one-way forwarding locally. Start the live
-configuration in the next step. Keep the generated files private.
+fake samples. It checks one-way forwarding only. Start the live configuration
+in the next step. Keep the generated files private.
 
 ## 3. Connect your accounts or devices
 

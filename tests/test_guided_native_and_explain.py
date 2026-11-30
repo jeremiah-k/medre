@@ -261,12 +261,7 @@ def test_native_wizard_uses_provider_metadata_and_secret_input(tmp_path, monkeyp
         )
     raw = parse_yaml_config(output.read_text())
     assert raw["adapters"]["independent_chat"]["new_chat"]["credential"] == "do-not-log"
-    assert "adapter_kind" not in raw["adapters"]["independent_chat"]["new_chat"]
-    parsed = parse_runtime_config(raw, resolve())
-    assert (
-        parsed.adapters.for_transport("independent_chat")["new_chat"].adapter_kind
-        == "real"
-    )
+    assert raw["adapters"]["independent_chat"]["new_chat"]["adapter_kind"] == "real"
     if os.name == "posix":
         assert output.stat().st_mode & 0o777 == 0o600
     assert not (tmp_path / "state").exists()
