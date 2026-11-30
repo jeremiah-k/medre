@@ -41,6 +41,29 @@ def validate_installation(
             )
 
 
+def validate_sample_inventory(
+    inventory: dict[str, Any], manifest: list[dict[str, Any]]
+) -> set[str]:
+    """Prove the full-image sample exercises one enabled fake per provider."""
+    transports = {entry["transport"] for entry in manifest}
+    if len(transports) != len(manifest) or set(inventory) != transports:
+        raise ValueError("Sample provider inventory differs from selection")
+    adapter_ids: set[str] = set()
+    for transport, instances in inventory.items():
+        if not isinstance(instances, dict) or len(instances) != 1:
+            raise ValueError(f"Expected one sample instance for {transport}")
+        adapter_id, config = next(iter(instances.items()))
+        if (
+            adapter_id in adapter_ids
+            or not isinstance(config, dict)
+            or config.get("enabled") is not True
+            or config.get("adapter_kind") != "fake"
+        ):
+            raise ValueError(f"Invalid enabled fake sample for {transport}")
+        adapter_ids.add(adapter_id)
+    return adapter_ids
+
+
 def startup_ready(logs: str, *, adapter_count: int) -> bool:
     """Wait for the selected image's complete, healthy startup banner."""
     expected_banner = f" — startup ({adapter_count} adapter(s))"

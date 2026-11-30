@@ -90,10 +90,18 @@ jobs:
           import time
           import uuid
           from pathlib import Path
-          from scripts.docker.qualify import startup_ready, validate_shutdown
-          adapter_count = len(json.loads(Path(".github/adapter-compatibility.json").read_text()))
+          from scripts.docker.qualify import startup_ready, validate_sample_inventory, validate_shutdown
+          manifest = json.loads(Path(".github/adapter-compatibility.json").read_text())
           name = "medre-image-runtime"
           config = os.environ["RUNNER_TEMP"] + "/medre-image/config.yaml"
+          inventory = json.loads(subprocess.check_output([
+              "docker", "run", "--rm", "--network", "none", "--read-only", "--tmpfs", "/tmp",
+              "-v", config + ":/data/config.yaml:ro", "--entrypoint", "python", "medre:ci", "-c",
+              "import json; from pathlib import Path; from medre.config._yaml import parse_yaml_config; "
+              "print(json.dumps(parse_yaml_config(Path('/data/config.yaml').read_text())['adapters']))",
+          ], text=True))
+          adapter_ids = validate_sample_inventory(inventory, manifest)
+          adapter_count = len(adapter_ids)
           snapshot_path = "/data/image-shutdown-" + uuid.uuid4().hex + ".json"
           # Explicit unprivileged identity; the image pins USER 1000:1000 and
           # initializes the named volume's ownership from its own /data.
@@ -119,6 +127,8 @@ jobs:
                   "medre:ci", snapshot_path
               ], text=True))
               validate_shutdown(state, snapshot, adapter_count=adapter_count)
+              if set(snapshot["lifecycle"]["adapters"]) != adapter_ids:
+                  raise SystemExit("Shutdown adapter identities differ from the generated sample")
           finally:
               subprocess.run(["docker", "rm", "--force", name], check=False)
           PYTHON

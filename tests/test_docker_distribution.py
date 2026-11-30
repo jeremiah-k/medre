@@ -439,3 +439,27 @@ def test_named_local_requirement_rebuilds_source_only_edits(tmp_path):
     module.write_text("VALUE = 'after'\n")
     assert (source / "pyproject.toml").stat().st_mtime_ns == packaging_mtime
     assert installed_value("rebuild", bypass_cache=True) == "after"
+
+
+@pytest.mark.parametrize("bad", ["missing", "disabled", "real", "duplicate", "extra"])
+def test_sample_inventory_requires_one_enabled_fake_per_manifest_provider(bad):
+    from scripts.docker.qualify import validate_sample_inventory
+
+    manifest = [{"transport": "telegram"}, {"transport": "discord"}]
+    inventory = {
+        "telegram": {"telegram_1": {"enabled": True, "adapter_kind": "fake"}},
+        "discord": {"discord_1": {"enabled": True, "adapter_kind": "fake"}},
+    }
+    assert validate_sample_inventory(inventory, manifest) == {"telegram_1", "discord_1"}
+    if bad == "missing":
+        del inventory["telegram"]
+    elif bad == "disabled":
+        inventory["telegram"]["telegram_1"]["enabled"] = False
+    elif bad == "real":
+        inventory["telegram"]["telegram_1"]["adapter_kind"] = "real"
+    elif bad == "duplicate":
+        inventory["telegram"]["discord_1"] = inventory["telegram"].pop("telegram_1")
+    else:
+        inventory["other"] = {}
+    with pytest.raises(ValueError):
+        validate_sample_inventory(inventory, manifest)

@@ -172,18 +172,10 @@ def _get_fake_caps(transport: str) -> AdapterCapabilities:
         from medre.adapters.fakes.lxmf import _FAKE_LXMF_CAPABILITIES
 
         return _FAKE_LXMF_CAPABILITIES
-    if transport in {"xmpp", "chatmail", "simplexchat"}:
+    if transport in {"xmpp", "chatmail", "simplexchat", "telegram", "discord"}:
         spec = get_adapter_spec(transport)
         assert spec is not None and spec.fake_adapter is not None
         return spec.fake_adapter.load()(adapter_id="audit_test")._capabilities
-    if transport in {"telegram", "discord"}:
-        # Real and fake Telegram/Discord instances share one declared constant.
-        assert get_adapter_spec(transport) is not None
-        if transport == "telegram":
-            from medre.adapters.telegram.profile import CAPABILITIES
-        else:
-            from medre.adapters.discord.profile import CAPABILITIES
-        return CAPABILITIES
     raise ValueError(f"Unknown transport: {transport}")
 
 
