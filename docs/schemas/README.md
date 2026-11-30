@@ -196,12 +196,13 @@ The top-level adapter configuration schema and `v0.1.0.freeze.json` retain the
 released 0.1.0 baseline unchanged. Source-drift checks apply to the current
 schema; baseline hash checks continue to protect every released artifact.
 
-The current schema adds only the optional Meshtastic
-`startup_packet_drain_seconds` field (default 15 seconds, zero disables). This
-is an additive configuration change, not a canonical event or SQLite version
-change. The new field is rejected by the older closed baseline schema. Select
-the current schema when validating configs for the newer adapter; use the
-released snapshot when validating a released 0.1.0 installation. Both
+The current adapter schema includes the optional Meshtastic
+`startup_packet_drain_seconds` field (default 15 seconds, zero disables), the
+optional Matrix `trusted_relays` field, and Telegram and Discord configurations.
+Telegram requires a nonempty `chat_allowlist`, and Discord requires a nonempty
+`channel_allowlist`. Both accept bot tokens supplied through the environment.
+These additions leave the canonical event and SQLite versions unchanged. Use
+the schema that matches the installation you are configuring. Both
 configuration schemas ship in current and frozen forms. Support bundles
 report the current runtime and adapter schemas when available. Future
 configuration changes require the same compatibility review.

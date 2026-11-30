@@ -18,7 +18,7 @@ def validate_installation(
         record["core"] != version
         or sorted(record["providers"])
         != sorted(entry["transport"] for entry in manifest)
-        or len(record["providers"]) != 7
+        or len(record["providers"]) != len(manifest)
     ):
         raise ValueError(
             "Installed core version or provider inventory differs from selection"

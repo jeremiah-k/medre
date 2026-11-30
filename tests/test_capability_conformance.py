@@ -122,6 +122,15 @@ def _get_adapter_capabilities(transport: str) -> AdapterCapabilities:
             raise
         return capabilities
 
+    if transport == "telegram":
+        from medre.adapters.telegram.profile import CAPABILITIES as telegram_caps
+
+        return telegram_caps
+    if transport == "discord":
+        from medre.adapters.discord.profile import CAPABILITIES as discord_caps
+
+        return discord_caps
+
     if transport == "meshcore":
         try:
             from medre.adapters.meshcore.adapter import MeshCoreAdapter

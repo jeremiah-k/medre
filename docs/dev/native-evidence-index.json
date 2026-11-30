@@ -75,6 +75,22 @@
       "reported_native_evidence": "independent group peer observation in the frozen seven-adapter baseline",
       "outside_reported_scope": "independent direct-contact receipts and profile/worker restart recipient qualification",
       "scope": "historical private evidence; do not infer later source revision qualification"
+    },
+    {
+      "transport": "telegram",
+      "compatibility_ref_source": ".github/adapter-compatibility.json",
+      "historical_substrate": "none; provider registered without historical native campaigns",
+      "reported_native_evidence": "none reported",
+      "outside_reported_scope": "independent native peer receipt and sustained operation",
+      "scope": "registration-time entry; do not infer later source revision qualification"
+    },
+    {
+      "transport": "discord",
+      "compatibility_ref_source": ".github/adapter-compatibility.json",
+      "historical_substrate": "none; provider registered without historical native campaigns",
+      "reported_native_evidence": "none reported",
+      "outside_reported_scope": "independent native peer receipt and sustained operation",
+      "scope": "registration-time entry; do not infer later source revision qualification"
     }
   ],
   "qualification_runs": [
