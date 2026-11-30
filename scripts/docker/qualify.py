@@ -41,8 +41,9 @@ def validate_installation(
             )
 
 
-def startup_ready(logs: str) -> bool:
-    """Wait for the seven-adapter image's complete, healthy startup banner."""
+def startup_ready(logs: str, *, adapter_count: int) -> bool:
+    """Wait for the selected image's complete, healthy startup banner."""
+    expected_banner = f" — startup ({adapter_count} adapter(s))"
     messages = [
         line.split(" [INFO] medre: ", 1)[1]
         for line in logs.splitlines()
@@ -51,7 +52,7 @@ def startup_ready(logs: str) -> bool:
     observed_banner = False
     for message in messages:
         if message.startswith("MEDRE ") and " — startup (" in message:
-            observed_banner = message.endswith(" — startup (7 adapter(s))")
+            observed_banner = message.endswith(expected_banner)
         elif (
             observed_banner and message == "All adapters ready — MEDRE runtime running"
         ):
@@ -59,7 +60,9 @@ def startup_ready(logs: str) -> bool:
     return False
 
 
-def validate_shutdown(state: dict[str, Any], snapshot: dict[str, Any]) -> None:
+def validate_shutdown(
+    state: dict[str, Any], snapshot: dict[str, Any], *, adapter_count: int
+) -> None:
     """A zero process exit alone does not prove that the runtime stopped."""
     lifecycle = snapshot["lifecycle"]
     adapters = lifecycle["adapters"]
@@ -68,7 +71,7 @@ def validate_shutdown(state: dict[str, Any], snapshot: dict[str, Any]) -> None:
         or state["OOMKilled"]
         or state["Running"]
         or lifecycle["runtime_state"] != "stopped"
-        or len(adapters) != 7
+        or len(adapters) != adapter_count
         or any(value != "stopped" for value in adapters.values())
     ):
         raise ValueError("Runtime or adapter shutdown was not clean")

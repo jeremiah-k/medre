@@ -359,13 +359,14 @@ def test_image_verification_rejects_wrong_installed_provider_revision():
 def test_shutdown_requires_terminal_lifecycle_and_process_evidence(bad):
     from scripts.docker.qualify import validate_shutdown
 
+    adapter_count = 9
     state = {"ExitCode": 0, "OOMKilled": False, "Running": False}
     lifecycle = {
         "runtime_state": "stopped",
-        "adapters": {str(i): "stopped" for i in range(7)},
+        "adapters": {str(i): "stopped" for i in range(adapter_count)},
     }
     snapshot = {"lifecycle": lifecycle}
-    validate_shutdown(state, snapshot)
+    validate_shutdown(state, snapshot, adapter_count=adapter_count)
     if bad == "runtime":
         lifecycle["runtime_state"] = "failed"
     elif bad == "adapter":
@@ -377,7 +378,7 @@ def test_shutdown_requires_terminal_lifecycle_and_process_evidence(bad):
     else:
         state["ExitCode"] = 1
     with pytest.raises(ValueError, match="shutdown was not clean"):
-        validate_shutdown(state, snapshot)
+        validate_shutdown(state, snapshot, adapter_count=adapter_count)
 
 
 def test_named_local_requirement_rebuilds_source_only_edits(tmp_path):
