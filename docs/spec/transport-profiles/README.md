@@ -13,6 +13,8 @@ adapter does not imply that its network supports every message feature.
 | [XMPP](xmpp.md)                | Multi-user rooms and direct peers          | [JSON](xmpp-capabilities.json)        |
 | [Chatmail](chatmail.md)        | Accepted groups and direct chats           | [JSON](chatmail-capabilities.json)    |
 | [SimpleX Chat](simplexchat.md) | Active groups and direct contacts          | [JSON](simplexchat-capabilities.json) |
+| [Telegram](telegram.md)        | Allowed chats and forum topics             | [JSON](telegram-capabilities.json)    |
+| [Discord](discord.md)          | Allowed guild text channels                | [JSON](discord-capabilities.json)     |
 
 Capability declarations describe default instances. Configuration can further
 restrict behavior or change a text budget; the adapter's reported capabilities

@@ -82,8 +82,123 @@ def test_current_schema_contains_only_reviewed_changes():
         expected_arm = next(x for x in expected["anyOf"] if x["title"] == title)
         assert expected_arm["description"] != description
         expected_arm["description"] = description
+    # Registered Telegram and Discord providers: whole arms are additive
+    # deltas over the released snapshot. The canonical adapter_id shape is
+    # copied from the released Matrix arm; the reviewed change names each
+    # allowlist and token field exactly.
+    adapter_id = deepcopy(expected["anyOf"][0]["properties"]["adapter_id"])
+    expected["anyOf"].extend(
+        [
+            {
+                "title": "TelegramConfig",
+                "description": (
+                    "Immutable configuration for the Telegram adapter: one"
+                    " environment-held bot token with an explicit allowlist of"
+                    " chats and forum topics. Installed-adapter validation also"
+                    " checks chat addresses, allowlist uniqueness and"
+                    " cross-field constraints."
+                ),
+                "type": "object",
+                "properties": {
+                    "adapter_id": adapter_id,
+                    "chat_allowlist": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "pattern": r"^-?[1-9][0-9]{0,15}(/[1-9][0-9]{0,9})?$",
+                            "description": (
+                                "Quoted Telegram chat ID, or CHAT_ID/TOPIC_ID"
+                                " for a forum topic; group and supergroup IDs"
+                                " keep their leading minus sign."
+                            ),
+                        },
+                        "minItems": 1,
+                        "uniqueItems": True,
+                        "description": (
+                            "Distinct allowed chats and forum topics used as"
+                            " sources and destinations."
+                        ),
+                    },
+                    "bot_token": {
+                        "type": "string",
+                        "writeOnly": True,
+                        "default": "",
+                        "description": (
+                            "BotFather bot token for the adapter instance;"
+                            " sensitive \u2014 supplied through the bridge"
+                            " environment, never exposed in diagnostics, logs,"
+                            " or errors."
+                        ),
+                    },
+                },
+                "required": ["adapter_id", "chat_allowlist"],
+                "additionalProperties": False,
+            },
+            {
+                "title": "DiscordConfig",
+                "description": (
+                    "Immutable configuration for the Discord adapter: one"
+                    " environment-held bot token with an explicit allowlist of"
+                    " guild text channels. Installed-adapter validation also"
+                    " checks channel addresses, allowlist uniqueness and"
+                    " cross-field constraints."
+                ),
+                "type": "object",
+                "properties": {
+                    "adapter_id": adapter_id,
+                    "channel_allowlist": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "pattern": r"^[1-9][0-9]{0,19}$",
+                            "description": (
+                                "Quoted Discord guild text channel snowflake ID."
+                            ),
+                        },
+                        "minItems": 1,
+                        "uniqueItems": True,
+                        "description": (
+                            "Distinct allowed guild text channels used as"
+                            " sources and destinations."
+                        ),
+                    },
+                    "bot_token": {
+                        "type": "string",
+                        "writeOnly": True,
+                        "default": "",
+                        "description": (
+                            "Discord bot token for the adapter instance;"
+                            " sensitive \u2014 supplied through the bridge"
+                            " environment, never exposed in diagnostics, logs,"
+                            " or errors."
+                        ),
+                    },
+                },
+                "required": ["adapter_id", "channel_allowlist"],
+                "additionalProperties": False,
+            },
+        ]
+    )
     assert current == expected
     assert current["$id"].endswith("/current/adapter-config.schema.json")
+
+
+@pytest.mark.parametrize(
+    ("title", "field", "address"),
+    [
+        ("TelegramConfig", "chat_allowlist", "-1001234567890/17"),
+        ("DiscordConfig", "channel_allowlist", "123456789012345678"),
+    ],
+)
+def test_current_schema_requires_nonempty_bot_allowlists(title, field, address):
+    current = schema(True)
+    arm = next(x for x in current["anyOf"] if x["title"] == title)
+    base = {"adapter_id": "bot", "bot_token": "test-token"}
+
+    for validator in (Draft202012Validator(arm), Draft202012Validator(current)):
+        assert not validator.is_valid(base)
+        assert not validator.is_valid({**base, field: []})
+        assert validator.is_valid({**base, field: [address]})
 
 
 @pytest.mark.parametrize(

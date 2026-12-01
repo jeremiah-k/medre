@@ -56,5 +56,21 @@
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-simplexchat"
+  },
+  {
+    "transport": "telegram",
+    "repository": "jeremiah-k/medre-adapter-telegram",
+    "ref": "caea1cdb270f4aa0269d4eb6da37b199c97fdbd0",
+    "extras": "",
+    "local_integration": false,
+    "distribution": "medre-adapter-telegram"
+  },
+  {
+    "transport": "discord",
+    "repository": "jeremiah-k/medre-adapter-discord",
+    "ref": "90b612d76c5c908801b4b1ef8a043071de2608c7",
+    "extras": "",
+    "local_integration": false,
+    "distribution": "medre-adapter-discord"
   }
 ]

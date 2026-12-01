@@ -161,3 +161,19 @@ restart deduplication and profile reuse after worker failure. The frozen seven-a
 observations; its private receipt details are not committed here. Direct-contact
 and restart recipient delivery require separate qualification. Local queue
 acceptance by itself does not establish a peer receipt.
+
+## Telegram and Discord qualification
+
+The curated compatibility snapshot also includes Telegram and Discord at their
+merged default-branch commits. Both adapters import and run SDK-free: the
+core compatibility suite installs them without their native SDKs, and each
+adapter's own contract lane exercises its pinned SDK tier
+(`aiogram` for Telegram, `hikari` for Discord) in its repository.
+
+Both adapters route plain text only — Telegram in explicitly allowlisted chats
+and forum topics, Discord in explicitly allowlisted guild text channels — and
+their native setup guidance is informational only: bot creation, token
+distribution through the bridge environment, and address discovery stay
+explicit operator actions outside startup. Neither adapter reports diagnostics
+parity claims or native peer evidence yet; independent recipient receipt
+remains unqualified for both.

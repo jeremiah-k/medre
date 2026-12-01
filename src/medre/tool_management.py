@@ -33,6 +33,8 @@ GIT_SOURCES = {
         "xmpp",
         "chatmail",
         "simplexchat",
+        "telegram",
+        "discord",
     )
 }
 DEFAULT_SOURCES = {name: f"medre-adapter-{name}" for name in GIT_SOURCES}

@@ -25,6 +25,8 @@ _SNAPSHOT_TRANSPORTS = {
     "xmpp",
     "chatmail",
     "simplexchat",
+    "telegram",
+    "discord",
 }
 
 

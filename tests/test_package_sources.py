@@ -271,7 +271,7 @@ def test_inventory_works_without_managed_environment(catalog, monkeypatch):
     monkeypatch.setattr(tm.ToolInstallation, "inspect", unmanaged)
     report = ps.source_inventory(catalog)
     assert report["receipt_error"] == "not a managed tool"
-    assert len(report["packages"]) == 8
+    assert len(report["packages"]) == 1 + len(tm.DEFAULT_SOURCES)
 
 
 def test_unselected_moving_sources_require_explicit_refresh_permission(

@@ -359,13 +359,14 @@ def test_image_verification_rejects_wrong_installed_provider_revision():
 def test_shutdown_requires_terminal_lifecycle_and_process_evidence(bad):
     from scripts.docker.qualify import validate_shutdown
 
+    adapter_count = 9
     state = {"ExitCode": 0, "OOMKilled": False, "Running": False}
     lifecycle = {
         "runtime_state": "stopped",
-        "adapters": {str(i): "stopped" for i in range(7)},
+        "adapters": {str(i): "stopped" for i in range(adapter_count)},
     }
     snapshot = {"lifecycle": lifecycle}
-    validate_shutdown(state, snapshot)
+    validate_shutdown(state, snapshot, adapter_count=adapter_count)
     if bad == "runtime":
         lifecycle["runtime_state"] = "failed"
     elif bad == "adapter":
@@ -377,7 +378,7 @@ def test_shutdown_requires_terminal_lifecycle_and_process_evidence(bad):
     else:
         state["ExitCode"] = 1
     with pytest.raises(ValueError, match="shutdown was not clean"):
-        validate_shutdown(state, snapshot)
+        validate_shutdown(state, snapshot, adapter_count=adapter_count)
 
 
 def test_named_local_requirement_rebuilds_source_only_edits(tmp_path):
@@ -438,3 +439,27 @@ def test_named_local_requirement_rebuilds_source_only_edits(tmp_path):
     module.write_text("VALUE = 'after'\n")
     assert (source / "pyproject.toml").stat().st_mtime_ns == packaging_mtime
     assert installed_value("rebuild", bypass_cache=True) == "after"
+
+
+@pytest.mark.parametrize("bad", ["missing", "disabled", "real", "duplicate", "extra"])
+def test_sample_inventory_requires_one_enabled_fake_per_manifest_provider(bad):
+    from scripts.docker.qualify import validate_sample_inventory
+
+    manifest = [{"transport": "telegram"}, {"transport": "discord"}]
+    inventory = {
+        "telegram": {"telegram_1": {"enabled": True, "adapter_kind": "fake"}},
+        "discord": {"discord_1": {"enabled": True, "adapter_kind": "fake"}},
+    }
+    assert validate_sample_inventory(inventory, manifest) == {"telegram_1", "discord_1"}
+    if bad == "missing":
+        del inventory["telegram"]
+    elif bad == "disabled":
+        inventory["telegram"]["telegram_1"]["enabled"] = False
+    elif bad == "real":
+        inventory["telegram"]["telegram_1"]["adapter_kind"] = "real"
+    elif bad == "duplicate":
+        inventory["telegram"]["discord_1"] = inventory["telegram"].pop("telegram_1")
+    else:
+        inventory["other"] = {}
+    with pytest.raises(ValueError):
+        validate_sample_inventory(inventory, manifest)

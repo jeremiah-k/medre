@@ -143,6 +143,14 @@ def _get_real_caps(transport: str) -> AdapterCapabilities | None:
             if _is_optional_sdk_import_error(exc):
                 return None
             raise
+    if transport == "telegram":
+        from medre.adapters.telegram.profile import CAPABILITIES as telegram_caps
+
+        return telegram_caps
+    if transport == "discord":
+        from medre.adapters.discord.profile import CAPABILITIES as discord_caps
+
+        return discord_caps
     raise ValueError(f"Unknown transport: {transport}")
 
 
@@ -164,7 +172,7 @@ def _get_fake_caps(transport: str) -> AdapterCapabilities:
         from medre.adapters.fakes.lxmf import _FAKE_LXMF_CAPABILITIES
 
         return _FAKE_LXMF_CAPABILITIES
-    if transport in {"xmpp", "chatmail", "simplexchat"}:
+    if transport in {"xmpp", "chatmail", "simplexchat", "telegram", "discord"}:
         spec = get_adapter_spec(transport)
         assert spec is not None and spec.fake_adapter is not None
         return spec.fake_adapter.load()(adapter_id="audit_test")._capabilities

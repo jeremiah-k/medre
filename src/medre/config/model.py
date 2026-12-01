@@ -22,12 +22,6 @@ from medre.adapter_registry import registered_transports
 from medre.config.errors import ConfigValidationError
 from medre.config.identifiers import adapter_id_problem
 from medre.config.routes import RouteConfigSet
-from medre.core.storage.content_retention import (
-    RETENTION_DEFAULT_BATCH,
-    RETENTION_DEFAULT_INTERVAL,
-    RETENTION_POLICY_VERSION,
-    ContentRetentionPolicy,
-)
 
 _logger = logging.getLogger(__name__)
 
@@ -532,6 +526,27 @@ class AttachmentConfig:
         return self
 
 
+def _default_retention_version() -> int:
+    """Resolve the retention policy version without importing storage eagerly."""
+    from medre.core.storage.content_retention import RETENTION_POLICY_VERSION
+
+    return RETENTION_POLICY_VERSION
+
+
+def _default_retention_interval_seconds() -> int:
+    """Resolve the default retention sweep interval lazily."""
+    from medre.core.storage.content_retention import RETENTION_DEFAULT_INTERVAL
+
+    return RETENTION_DEFAULT_INTERVAL
+
+
+def _default_retention_batch_limit() -> int:
+    """Resolve the default retention batch limit lazily."""
+    from medre.core.storage.content_retention import RETENTION_DEFAULT_BATCH
+
+    return RETENTION_DEFAULT_BATCH
+
+
 @dataclass(frozen=True)
 class ContentRetentionConfig:
     """Operator content-retention policy declaration.
@@ -541,13 +556,17 @@ class ContentRetentionConfig:
     collects; ``mode="relay-only"`` is the explicit opt-in to bounded,
     guarded logical collection and additionally requires ``enabled=True`` —
     the ambiguous disabled relay-only scope is refused at load time.
+
+    Retention defaults resolve lazily: registered provider configs import
+    this module during adapter discovery, and discovery must stay free of
+    storage imports.
     """
 
     enabled: bool = False
-    version: int = RETENTION_POLICY_VERSION
+    version: int = field(default_factory=_default_retention_version)
     mode: str = "retain"
-    interval_seconds: int = RETENTION_DEFAULT_INTERVAL
-    batch_limit: int = RETENTION_DEFAULT_BATCH
+    interval_seconds: int = field(default_factory=_default_retention_interval_seconds)
+    batch_limit: int = field(default_factory=_default_retention_batch_limit)
 
     def validate(self) -> Self:
         """Validate the retention declaration.
@@ -565,6 +584,8 @@ class ContentRetentionConfig:
                 "content_retention.enabled must be a boolean, got "
                 f"{type(self.enabled).__name__}"
             )
+        from medre.core.storage.content_retention import ContentRetentionPolicy
+
         try:
             ContentRetentionPolicy(
                 version=self.version,
