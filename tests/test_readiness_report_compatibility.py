@@ -27,6 +27,7 @@ _SNAPSHOT_TRANSPORTS = {
     "simplexchat",
     "telegram",
     "discord",
+    "bitchat",
 }
 
 

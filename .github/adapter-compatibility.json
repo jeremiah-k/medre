@@ -72,5 +72,13 @@
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-discord"
+  },
+  {
+    "transport": "bitchat",
+    "repository": "jeremiah-k/medre-adapter-bitchat",
+    "ref": "88f8789690de3318259e9bd50aa87857095f7726",
+    "extras": "",
+    "local_integration": false,
+    "distribution": "medre-adapter-bitchat"
   }
 ]

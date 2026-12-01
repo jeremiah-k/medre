@@ -15,12 +15,14 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import fields as dataclass_fields
+from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 
+from medre.adapter_registry import get_adapter_spec
 from medre.core.contracts.adapter import AdapterCapabilities
 from tests.helpers.adapter_capabilities import default_provider_capabilities
 
@@ -113,7 +115,14 @@ def _get_adapter_capabilities(transport: str) -> AdapterCapabilities:
         adapter = MeshtasticAdapter(config)
         return adapter._capabilities
 
-    if transport in {"xmpp", "chatmail", "simplexchat"}:
+    if transport == "bitchat" and get_adapter_spec(transport) is None:
+        try:
+            distribution("medre-adapter-bitchat")
+        except PackageNotFoundError:
+            pytest.skip("Bitchat provider is outside this adapter selection")
+        pytest.fail("Installed medre-adapter-bitchat did not register its provider")
+
+    if transport in {"xmpp", "chatmail", "simplexchat", "bitchat"}:
         try:
             capabilities = default_provider_capabilities(transport)
         except ImportError as exc:

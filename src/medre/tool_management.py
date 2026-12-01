@@ -35,6 +35,7 @@ GIT_SOURCES = {
         "simplexchat",
         "telegram",
         "discord",
+        "bitchat",
     )
 }
 DEFAULT_SOURCES = {name: f"medre-adapter-{name}" for name in GIT_SOURCES}

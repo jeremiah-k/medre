@@ -8,8 +8,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from medre.adapter_registry import get_adapter_spec
 from medre.config.adapters.matrix import MatrixConfig
 from medre.config.adapters.matrix_runtime import MatrixRuntimeConfig
+from medre.config.loader import load_config
 from medre.config.model import AdapterConfigSet, RuntimeConfig, StorageConfig
 from medre.config.paths import MedrePaths, resolve
 from medre.core.rendering.renderer import RenderingPipeline
@@ -78,6 +80,37 @@ def test_runtime_preparation_failure_is_fail_closed_for_fake_adapter(
         RuntimeConfigError, match="Failed to prepare adapter.*matrix-runtime"
     ):
         RuntimeBuilder(config, tmp_paths).build()
+
+
+async def test_bitchat_provider_starts_with_its_bundled_backend(
+    tmp_path: Path, tmp_paths: MedrePaths
+) -> None:
+    spec = get_adapter_spec("bitchat")
+    if spec is None:
+        pytest.skip("Bitchat provider is outside this adapter selection")
+
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        "storage:\n"
+        "  backend: memory\n"
+        "adapters:\n"
+        "  bitchat:\n"
+        "    public_mesh:\n"
+        "      connection_type: fake\n",
+        encoding="utf-8",
+    )
+    config, _, paths = load_config(config_path)
+    assert paths.state_dir == tmp_paths.state_dir
+    app = RuntimeBuilder(config, paths).build()
+    adapter = app.adapters["public_mesh"]
+    assert isinstance(adapter, spec.adapter.load())
+
+    try:
+        await app.start()
+        assert (await adapter.health_check()).health == "healthy"
+    finally:
+        await app.stop()
+    assert (await adapter.health_check()).health == "unknown"
 
 
 def test_dependency_probe_import_failure_is_not_treated_as_sdk_absence() -> None:

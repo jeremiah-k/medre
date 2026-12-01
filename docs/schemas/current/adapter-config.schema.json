@@ -1040,6 +1040,94 @@
         "channel_allowlist"
       ],
       "additionalProperties": false
+    },
+    {
+      "title": "BitchatConfig",
+      "description": "Immutable configuration for the Bitchat adapter: one headless Witchat backend connection serving a single public mesh channel. Installed-adapter validation also checks backend selection, budgets and cross-field constraints.",
+      "type": "object",
+      "properties": {
+        "adapter_id": {
+          "type": "string",
+          "pattern": "^(?!(?:[Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Mm][1-9]|[Ll][Pp][Tt][1-9])(?:[.]|$))(?!.*[.]$)[A-Za-z0-9][A-Za-z0-9._-]*$",
+          "maxLength": 255,
+          "description": "Unique configured adapter identifier: starts with a letter or digit; letters, digits, dots, hyphens, and underscores only; max 255 characters; Windows-reserved device names and trailing periods are rejected. Uniqueness across transports and environment-token collisions are enforced by the loader/runtime, not by this schema."
+        },
+        "connection_type": {
+          "type": "string",
+          "enum": ["fake", "subprocess"],
+          "default": "fake",
+          "description": "Backend selection. 'fake' spawns the bundled deterministic fake backend process, which speaks the same v1 newline-delimited JSON contract without Bluetooth or hardware; 'subprocess' spawns the operator-supplied Witchat headless binary through backend_command."
+        },
+        "backend_command": {
+          "type": ["array", "null"],
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "default": null,
+          "description": "Explicit argv used to spawn the backend when connection_type is 'subprocess'; required and used verbatim there, and rejected for the fake selection, which always runs the bundled in-repo backend."
+        },
+        "channel": {
+          "type": "string",
+          "default": "#mesh",
+          "description": "The single public mesh room this adapter serves. The Witchat headless interface carries public broadcast text; MEDRE addresses it as one channel."
+        },
+        "max_text_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32768,
+          "default": 32768,
+          "description": "Application-text budget for outbound public text. The backend rejects bodies above its 32768-byte bound with 'too_large'; the renderer truncates within this budget first."
+        },
+        "startup_timeout_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 10.0,
+          "description": "Bounded wait for the backend 'hello' line and the first 'radio_state' observation after spawn."
+        },
+        "send_result_timeout_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 10.0,
+          "description": "Bounded wait for one terminal 'send_result'. When only 'queued' admission is observed when the budget expires, the delivery is reported through the deferred contract with attempt provenance instead of blocking the pipeline."
+        },
+        "shutdown_timeout_seconds": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "default": 5.0,
+          "description": "Bounded wait for the backend 'goodbye' with 'radio_released' after the 'shutdown' command."
+        },
+        "max_pending_ingress_callbacks": {
+          "type": "integer",
+          "minimum": 1,
+          "default": 100,
+          "description": "Producer-side bound on inbound publication tasks scheduled from the transport's reader loop. At the bound a message is refused without admission as retryable producer pressure with the 'callback_capacity' reason."
+        },
+        "origin_label": {
+          "type": "string",
+          "default": "",
+          "description": "Operator-facing human-readable source label for relay prefixes."
+        },
+        "relay_prefix": {
+          "type": ["string", "null"],
+          "default": null,
+          "description": "Relay prefix control for outbound text. Omitted/null selects the renderer-composed cross-transport attribution ([{origin_code}] {sender}/{origin_label}: , omitting the /{origin_label} segment when no label resolved; the same transport and unknown origins render the untagged sender). An empty string disables attribution. Any other string is a strict custom template; declared sender, sender_short, and origin_label placeholders support {nameN} Unicode-code-point truncation."
+        },
+        "identity": {
+          "type": ["string", "null"],
+          "default": null,
+          "description": "Optional expected node nickname for operator display. The backend reports its own identity on 'hello'; this value never overrides the reported peer identity."
+        },
+        "node_config": {
+          "type": "object",
+          "default": {},
+          "description": "Opaque mapping for future node-specific settings. Must not contain secret or private-key fields; validation rejects forbidden keys."
+        }
+      },
+      "required": [
+        "adapter_id"
+      ],
+      "additionalProperties": false
     }
   ]
 }
