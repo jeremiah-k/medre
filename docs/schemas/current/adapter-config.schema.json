@@ -158,7 +158,7 @@
             "null"
           ],
           "default": null,
-          "description": "Target-local Matrix prefix. Omitted/null selects full [sender/origin]: attribution (or [sender]: without an origin); an empty string disables it. A string is a custom generic template."
+          "description": "Target-local Matrix prefix. Omitted/null selects the composed origin-code attribution ([{origin_code}] {sender}/{origin_label}: , or [{origin_code}] {sender}: without a resolved origin label; the same transport and unknown origins render the untagged sender); an empty string disables it. A string is a custom generic template."
         }
       },
       "required": [
@@ -270,7 +270,7 @@
             "null"
           ],
           "default": null,
-          "description": "Target-local relay prefix. Omitted/null selects the automatic Matrix sender5[M]: template or the generic sender_short template for other sources. An empty string disables it. Declared sender, sender_short, and origin_label placeholders support {nameN} Unicode-code-point truncation (N >= 1); the final text uses the max_text_bytes UTF-8 budget."
+          "description": "Target-local relay prefix. Omitted/null selects the composed origin-code attribution ([{origin_code}] {sender5}/{origin_label}: , or [{origin_code}] {sender5}: without a resolved origin label; the same transport and unknown origins render the generic sender_short template). An empty string disables it. Declared sender, sender_short, and origin_label placeholders support {nameN} Unicode-code-point truncation (N >= 1); the final text uses the max_text_bytes UTF-8 budget."
         },
         "max_text_bytes": {
           "type": "integer",

@@ -15,4 +15,4 @@ def test_shared_room_boundary_is_explicit() -> None:
     assert "inbound_filtered_untrusted_relay" in source
     assert "inbound_filtered_invalid_relay_envelope" in source
     assert "selecting\nthe setting does not prove either bridge can decrypt" in source
-    assert "[sender/origin]: [node/mesh]:" in source
+    assert "[{origin_code}] {sender}/{origin_label}: [node/mesh]:" in source

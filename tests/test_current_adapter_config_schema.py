@@ -82,6 +82,36 @@ def test_current_schema_contains_only_reviewed_changes():
         expected_arm = next(x for x in expected["anyOf"] if x["title"] == title)
         assert expected_arm["description"] != description
         expected_arm["description"] = description
+    # Description-only rewordings of copied frozen fields: the matrix and
+    # meshtastic renderers compose the default relay prefix from the
+    # shared origin-code variables, while the frozen baseline text names
+    # the automatic per-transport templates.
+    for title, description in (
+        (
+            "MatrixConfig",
+            "Target-local Matrix prefix. Omitted/null selects the composed"
+            " origin-code attribution ([{origin_code}] {sender}/{origin_label}:"
+            " , or [{origin_code}] {sender}: without a resolved origin label;"
+            " the same transport and unknown origins render the untagged"
+            " sender); an empty string disables it. A string is a custom"
+            " generic template.",
+        ),
+        (
+            "MeshtasticConfig",
+            "Target-local relay prefix. Omitted/null selects the composed"
+            " origin-code attribution ([{origin_code}] {sender5}/{origin_label}:"
+            " , or [{origin_code}] {sender5}: without a resolved origin label;"
+            " the same transport and unknown origins render the generic"
+            " sender_short template). An empty string disables it. Declared"
+            " sender, sender_short, and origin_label placeholders support"
+            " {nameN} Unicode-code-point truncation (N >= 1); the final text"
+            " uses the max_text_bytes UTF-8 budget.",
+        ),
+    ):
+        expected_arm = next(x for x in expected["anyOf"] if x["title"] == title)
+        field_desc = expected_arm["properties"]["relay_prefix"]["description"]
+        assert field_desc != description
+        expected_arm["properties"]["relay_prefix"]["description"] = description
     # Registered Telegram and Discord providers: whole arms are additive
     # deltas over the released snapshot. The canonical adapter_id shape is
     # copied from the released Matrix arm; the reviewed change names each

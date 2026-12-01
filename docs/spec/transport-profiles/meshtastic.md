@@ -85,8 +85,10 @@ MUST NOT remove spaces from sender labels based on event kind. Structured native
 reactions (`emoji=1`) MUST NOT receive an added text prefix.
 
 **Configuration:** `relay_prefix` (`str | None`, default `None`). An omitted or
-null value selects the automatic `{sender5}[M]: ` prefix for Matrix sources
-and `{sender_short}: ` for other sources. Explicit `""` disables prefixing.
+null value selects the composed `[{origin_code}] {sender5}/{origin_label}: `
+prefix for foreign origins, `[{origin_code}] {sender5}: ` without a resolved
+label, and the generic `{sender_short}: ` template for the same transport and
+unknown origins. Explicit `""` disables prefixing.
 Constrained-display labels `sender`, `sender_short`, and `origin_label`
 accept `{nameN}` truncation by Unicode code points for N >= 1; undeclared
 variables and zero suffixes are rejected in configuration.
@@ -105,38 +107,50 @@ Event envelope identifiers remain authoritative.
 
 The shared prefix formatter (`format_relay_prefix` in
 `src/medre/core/rendering/attribution.py`) defines all available template
-variables. This is the authoritative list used by adapter renderers, including
-Matrix, Meshtastic, MeshCore, LXMF, XMPP, Chatmail, and SimpleX Chat.
+variables available to adapter renderers.
 
 **Canonical fields** (from `RelayAttribution`):
 
-| Variable                      | Source                                                         |
-| ----------------------------- | -------------------------------------------------------------- |
-| `{source_adapter_id}`         | Adapter instance ID                                            |
-| `{source_platform}`           | Platform name (`matrix`, `meshtastic`, etc.)                   |
-| `{source_transport}`          | Transport identifier                                           |
-| `{source_sender_id}`          | Native sender ID (MXID, node ID, pubkey, hash)                 |
-| `{source_sender_label}`       | Primary human-readable sender label                            |
-| `{source_sender_short_label}` | Abbreviated sender label                                       |
-| `{source_sender_handle}`      | Sender handle or address                                       |
-| `{source_room_or_channel}`    | Room or channel ID from source                                 |
-| `{source_origin_label}`       | Source adapter origin label (from source-attribution registry) |
-| `{source_native_message_id}`  | Native message ID from source                                  |
-| `{source_native_channel_id}`  | Native channel ID from source                                  |
-| `{route_id}`                  | Route identifier                                               |
+| Variable                          | Source                                                         |
+| --------------------------------- | -------------------------------------------------------------- |
+| `{source_adapter_id}`             | Adapter instance ID                                            |
+| `{source_platform}`               | Platform name (`matrix`, `meshtastic`, etc.)                   |
+| `{source_transport}`              | Transport identifier                                           |
+| `{source_sender_id}`              | Native sender ID (MXID, node ID, pubkey, hash)                 |
+| `{source_sender_label}`           | Primary human-readable sender label                            |
+| `{source_sender_short_label}`     | Abbreviated sender label                                       |
+| `{source_sender_label_raw}`       | Raw sender label, falling back to the primary label            |
+| `{source_sender_short_label_raw}` | Raw short label, falling back to the abbreviated label         |
+| `{source_sender_verification}`    | Sender verification status, defaulting to `unknown`            |
+| `{source_sender_handle}`          | Sender handle or address                                       |
+| `{source_room_or_channel}`        | Room or channel ID from source                                 |
+| `{source_origin_label}`           | Source adapter origin label (from source-attribution registry) |
+| `{source_native_message_id}`      | Native message ID from source                                  |
+| `{source_native_channel_id}`      | Native channel ID from source                                  |
+| `{route_id}`                      | Route identifier                                               |
 
 **Preferred aliases** (short names for common use in templates):
 
-| Alias             | Canonical field             |
-| ----------------- | --------------------------- |
-| `{sender}`        | `source_sender_label`       |
-| `{sender_short}`  | `source_sender_short_label` |
-| `{sender_id}`     | `source_sender_id`          |
-| `{sender_handle}` | `source_sender_handle`      |
-| `{platform}`      | `source_platform`           |
-| `{route_id}`      | `route_id`                  |
-| `{channel}`       | `source_room_or_channel`    |
-| `{origin_label}`  | `source_origin_label`       |
+| Alias                   | Canonical field                 |
+| ----------------------- | ------------------------------- |
+| `{sender}`              | `source_sender_label`           |
+| `{sender_short}`        | `source_sender_short_label`     |
+| `{sender_id}`           | `source_sender_id`              |
+| `{sender_handle}`       | `source_sender_handle`          |
+| `{sender_raw}`          | `source_sender_label_raw`       |
+| `{sender_short_raw}`    | `source_sender_short_label_raw` |
+| `{sender_verification}` | `source_sender_verification`    |
+| `{platform}`            | `source_platform`               |
+| `{route_id}`            | `route_id`                      |
+| `{channel}`             | `source_room_or_channel`        |
+| `{origin_label}`        | `source_origin_label`           |
+
+#### Derived variables
+
+| Variable           | Source                                                      |
+| ------------------ | ----------------------------------------------------------- |
+| `{origin_code}`    | Two-letter source transport code, empty for unknown origins |
+| `{sender_compact}` | First five code points of the raw sender label              |
 
 ### Formatting Rules
 

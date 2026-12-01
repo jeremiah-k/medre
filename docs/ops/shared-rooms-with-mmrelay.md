@@ -16,8 +16,9 @@ like any other bridged room:
 
 - MMRelay posts radio messages as `[{long}/{mesh}]: message`, using the
   sender's node name and meshnet label.
-- MEDRE posts Matrix output as `[sender/origin]: message`, or
-  `[sender]: message` when no origin label applies.
+- MEDRE posts Matrix output as `[{origin_code}] {sender}/{origin_label}:
+message` for foreign origins, or `{sender}: message` for the same transport
+  when no origin tag applies.
 
 MEDRE recognizes its own posts and suppresses them as echoes. Posts from
 MMRelay carry MEDRE's event envelope under the reserved `content.medre`
@@ -28,9 +29,9 @@ it, supplies identity, binds relations, or authorizes mutations in MEDRE.
 Attribution chains across the room. Neither relay rewrites the text it
 receives, so a message that crossed the room keeps the first relay's
 attribution and gains the second's. A message from the MMRelay mesh that
-MEDRE passes on to another transport reads `[sender/origin]: [node/mesh]:
+MEDRE passes on to another transport reads `[{origin_code}] {sender}/{origin_label}: [node/mesh]:
 message`; a Matrix message that MMRelay carries onto its mesh reads
-`[node/mesh]: [sender/origin]: message`. The leading prefix always names the
+`[node/mesh]: [{origin_code}] {sender}/{origin_label}: message`. The leading prefix always names the
 relay that sent it to you, and the one inside names where it came from
 before that.
 
