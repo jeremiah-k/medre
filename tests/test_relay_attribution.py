@@ -36,6 +36,7 @@ from medre.core.rendering.attribution import (
     RelayAttribution,
     build_relay_attribution,
     format_relay_prefix,
+    validate_relay_prefix,
 )
 from tests.helpers.native_metadata import (
     lxmf_native_data,
@@ -216,6 +217,54 @@ def test_platform_variable() -> None:
     attr = RelayAttribution(source_platform="meshtastic")
     result = format_relay_prefix("[{platform}]", attr)
     assert result.rendered_prefix == "[meshtastic]"
+
+
+@pytest.mark.parametrize(
+    "platform,expected",
+    [
+        ("matrix", "MA"),
+        ("bitchat", "BC"),
+        ("telegram", "TG"),
+        ("discord", "DS"),
+        ("meshcore", "MC"),
+        ("meshtastic", "MT"),
+        ("lxmf", "LX"),
+        ("xmpp", "XM"),
+        ("simplexchat", "SC"),
+        ("chatmail", "CM"),
+    ],
+)
+def test_origin_code_variable(platform: str, expected: str) -> None:
+    attr = RelayAttribution(source_platform=platform)
+    result = format_relay_prefix("[{origin_code}]", attr)
+    assert result.rendered_prefix == f"[{expected}]"
+    assert result.variables_used == ("origin_code",)
+    assert not result.unknown_variables
+    assert result.formatting_error is None
+
+
+@pytest.mark.parametrize("platform", [None, "carrier-pigeon"])
+def test_origin_code_unknown_platform_renders_empty(platform: str | None) -> None:
+    attr = RelayAttribution(source_platform=platform)
+    result = format_relay_prefix("[{origin_code}]", attr)
+    assert result.rendered_prefix == "[]"
+    assert result.variables_used == ("origin_code",)
+    assert result.missing_variables == ("origin_code",)
+    assert not result.unknown_variables
+    assert result.formatting_error is None
+
+
+def test_origin_code_composed_attribution_template() -> None:
+    result = format_relay_prefix(
+        "[{origin_code}] {sender}/{origin_label}: ", _full_attr()
+    )
+    assert result.rendered_prefix == "[MA] Alice Wonderland/East Meshtastic: "
+    assert not result.unknown_variables
+    assert result.formatting_error is None
+
+
+def test_origin_code_template_passes_validation() -> None:
+    validate_relay_prefix("[{origin_code}] {sender}: ")
 
 
 def test_channel_variable() -> None:
