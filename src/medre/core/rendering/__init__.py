@@ -42,12 +42,15 @@ Exported names
   generic builder from event envelope and pre-projected fields.
 * :func:`~medre.core.rendering.attribution.format_relay_prefix` -
   safe, never-raises template formatter.
+* :func:`~medre.core.rendering.attribution.format_default_relay_prefix` -
+  composed attribution for full or compact sender displays.
 """
 
 from medre.core.rendering.attribution import (
     PrefixFormatterResult,
     RelayAttribution,
     build_relay_attribution,
+    format_default_relay_prefix,
     format_relay_prefix,
 )
 from medre.core.rendering.evidence import RenderingEvidence
@@ -84,6 +87,7 @@ __all__ = [
     "extract_event_text",
     "extract_relation_text",
     "format_relay_prefix",
+    "format_default_relay_prefix",
     "truncate_text",
     "truncate_text_bytes",
 ]

@@ -1656,6 +1656,16 @@ platforms. A custom template's literal brackets and separators remain in its
 output when a value is empty. The Meshtastic Transport Profile §Relay
 Attribution Prefix lists the available variables.
 
+Renderers that use the composed default can call `format_default_relay_prefix`
+with the resolved attribution and the canonical destination platform. The
+formatter omits the origin tag for same-transport and unknown sources and
+omits the slash and label when no origin label resolves. It selects a printable
+sender label or identifier and returns an empty prefix if none resolves.
+Compact sender mode uses five Unicode code points for a tagged sender and
+prefers the short label for an untagged sender. The renderer selects this
+operation for its omitted-prefix configuration and enforces its destination's
+escaping and wire budget.
+
 Formatting rules: `None`/missing values format as empty strings. Unknown
 placeholders are left unchanged in the low-level formatter result and
 recorded as errors; the formatter itself never raises exceptions. Adapter
