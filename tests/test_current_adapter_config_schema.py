@@ -359,6 +359,29 @@ def test_current_schema_contains_only_reviewed_changes():
             },
         ]
     )
+    for arm in expected["anyOf"]:
+        if arm["title"] not in {
+            "XMPPConfig",
+            "ChatmailConfig",
+            "SimplexChatConfig",
+            "TelegramConfig",
+            "DiscordConfig",
+        }:
+            continue
+        arm["properties"]["origin_label"] = {
+            "type": "string",
+            "default": "",
+            "description": "Operator-facing human-readable source label for relay prefixes.",
+        }
+        arm["properties"]["relay_prefix"] = {
+            "type": ["string", "null"],
+            "default": None,
+            "description": (
+                "Outbound attribution. Omitted or null selects the composed"
+                " default. An empty string disables it. A nonempty string is"
+                " a strict relay template."
+            ),
+        }
     assert current == expected
     assert current["$id"].endswith("/current/adapter-config.schema.json")
 

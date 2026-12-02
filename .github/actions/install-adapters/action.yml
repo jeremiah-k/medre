@@ -23,8 +23,11 @@ runs:
         spec.loader.exec_module(module)
         path = Path(os.environ["RUNNER_TEMP"]) / "medre-adapter-requirements.txt"
         python = f"{sys.version_info.major}.{sys.version_info.minor}"
-        requirements = module.requirements(json.loads(os.environ["ADAPTER_SNAPSHOT"])["include"], python=python)
+        entries = json.loads(os.environ["ADAPTER_SNAPSHOT"])["include"]
+        requirements = module.requirements(entries, python=python)
         path.write_text(requirements)
         if requirements:
             subprocess.run(["uv", "pip", "install", "--python", sys.executable, "--no-deps", "-r", str(path)], check=True)
+        from medre.adapter_registry import registered_transports
+        module.check_registered_providers(entries, python=python, registered=registered_transports())
         PYCODE

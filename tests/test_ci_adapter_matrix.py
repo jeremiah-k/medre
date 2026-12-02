@@ -150,6 +150,21 @@ def test_python_selection_preserves_unrestricted_providers_and_exact_sources():
     assert matrix.supports_python(_entry(python_requires=">=3.9"), "3.11")
 
 
+def test_installed_provider_gate_checks_only_the_selected_python_lane():
+    entries = [
+        _entry(transport="bitchat", ref="a" * 40),
+        _entry(transport="xmpp", ref="b" * 40, python_requires=">=3.13"),
+    ]
+
+    matrix.check_registered_providers(entries, python="3.12", registered=("bitchat",))
+    with pytest.raises(ValueError, match=r"Python 3\.13.*xmpp"):
+        matrix.check_registered_providers(
+            entries, python="3.13", registered=("bitchat",)
+        )
+    with pytest.raises(ValueError, match=r"Python 3\.13.*bitchat, xmpp"):
+        matrix.check_registered_providers(entries, python="3.13", registered=())
+
+
 def test_plan_emits_only_supported_contract_pairs(tmp_path):
     """The generated job matrix and installer agree on provider compatibility."""
     import subprocess

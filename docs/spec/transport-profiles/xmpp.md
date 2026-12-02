@@ -22,23 +22,23 @@ suppresses cancellation.
 
 ## Configuration Fields
 
-| Field                     | Type             | Default                         | Description                                                                 |
-| ------------------------- | ---------------- | ------------------------------- | --------------------------------------------------------------------------- |
-| `adapter_id`              | `str`            | _(required)_                    | Unique adapter instance identifier                                          |
-| `jid`                     | `str`            | `""`                            | Bot account JID (an optional resource suffix selects the bot's resource)    |
-| `password`                | `str`            | `""`                            | Account password; sensitive — never exposed in diagnostics/logs/errors      |
-| `rooms`                   | `tuple[str,...]` | `()`                            | Bare JIDs of multi-user chat rooms to join and relay                        |
-| `peers`                   | `tuple[str,...]` | `()`                            | Bare JIDs of direct conversations allowed to relay                          |
-| `nickname`                | `str`            | `"medre"`                       | Room nickname used when joining                                             |
-| `host`                    | `str \| None`    | `None`                          | Server host override; supply `port` together with it, omit both for DNS SRV |
-| `port`                    | `int \| None`    | `None`                          | Server port for the host override                                           |
-| `connect_timeout_seconds` | `float`          | `30.0`                          | Bounded startup time for the connection and room joins                      |
-| `reconnect_delay_seconds` | `float`          | `5.0`                           | Positive delay between reconnection attempts                                |
-| `max_text_bytes`          | `int`            | `16384`                         | UTF-8 byte budget for outbound message bodies                               |
-| `inbound_queue_size`      | `int`            | `100`                           | Bounded ingress queue depth                                                 |
-| `origin_label`            | `str`            | `""`                            | Platform-neutral operator-defined source label for relay prefixes           |
-| `metadata_embedding`      | `bool`           | `True`                          | Carry structured MEDRE relay context where the native stanza permits it     |
-| `relay_prefix`            | `str`            | `"[{origin_label}] {sender}: "` | Relay prefix template for outbound text                                     |
+| Field                     | Type             | Default      | Description                                                                 |
+| ------------------------- | ---------------- | ------------ | --------------------------------------------------------------------------- |
+| `adapter_id`              | `str`            | _(required)_ | Unique adapter instance identifier                                          |
+| `jid`                     | `str`            | `""`         | Bot account JID (an optional resource suffix selects the bot's resource)    |
+| `password`                | `str`            | `""`         | Account password; sensitive — never exposed in diagnostics/logs/errors      |
+| `rooms`                   | `tuple[str,...]` | `()`         | Bare JIDs of multi-user chat rooms to join and relay                        |
+| `peers`                   | `tuple[str,...]` | `()`         | Bare JIDs of direct conversations allowed to relay                          |
+| `nickname`                | `str`            | `"medre"`    | Room nickname used when joining                                             |
+| `host`                    | `str \| None`    | `None`       | Server host override; supply `port` together with it, omit both for DNS SRV |
+| `port`                    | `int \| None`    | `None`       | Server port for the host override                                           |
+| `connect_timeout_seconds` | `float`          | `30.0`       | Bounded startup time for the connection and room joins                      |
+| `reconnect_delay_seconds` | `float`          | `5.0`        | Positive delay between reconnection attempts                                |
+| `max_text_bytes`          | `int`            | `16384`      | UTF-8 byte budget for outbound message bodies                               |
+| `inbound_queue_size`      | `int`            | `100`        | Bounded ingress queue depth                                                 |
+| `origin_label`            | `str`            | `""`         | Platform-neutral operator-defined source label for relay prefixes           |
+| `metadata_embedding`      | `bool`           | `True`       | Carry structured MEDRE relay context where the native stanza permits it     |
+| `relay_prefix`            | `str \| None`    | `None`       | Composed attribution by default, empty to disable, or a strict template     |
 
 Configured room and peer JIDs must already be **case-folded** (RFC 7622 preparation): servers deliver prepared addresses, and validation rejects ASCII uppercase so a mixed-case conversation cannot silently drop inbound traffic.
 

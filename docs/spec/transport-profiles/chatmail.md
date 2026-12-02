@@ -47,8 +47,10 @@ Attachments, reactions, native edits/deletes, typing, presence, and forwarded
 read receipts are unsupported. The configured text limit defaults to 16,384
 UTF-8 bytes; it is enforced before native submission.
 
-The renderer preserves source attribution in plain text, applies the configured
-relay prefix, and binds native quote targets and bounded reply fallbacks to the
+The renderer uses [composed source attribution](../routing-delivery.md#1754-renderer-lookup)
+when `relay_prefix` is unset. An empty string disables the prefix, and a
+nonempty template overrides it. The renderer preserves source attribution in
+plain text and binds native quote targets and bounded reply fallbacks to the
 durable attempt. Native targets require core's unique destination binding and
 adapter-side validation of the active native profile and exact chat. Platform IDs
 stay in native metadata and correlation references rather than being inferred from
