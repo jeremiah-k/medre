@@ -27,3 +27,15 @@ recipient before relying on a bridge. See the
 and [SDK parity](../../dev/adapter-sdk-parity.md) for qualification boundaries.
 Adapter internals behind these guides are indexed under
 [transport internals](../../dev/transport-internals/README.md).
+
+## Source evaluation
+
+Use pinned source installs for Telegram, Discord, and Bitchat. Select
+compatible core and adapter revisions in a
+[locked deployment project](../adapter-installation.md#recommended-one-locked-deployment-project-per-bridge).
+
+| Adapter                                                                                  | Prepare                                                                   | Route context                          |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------- |
+| [Telegram](https://github.com/jeremiah-k/medre-adapter-telegram/blob/main/docs/setup.md) | Bot token and an allowed chat or forum topic                              | Chat ID or `CHAT_ID/TOPIC_ID`          |
+| [Discord](https://github.com/jeremiah-k/medre-adapter-discord/blob/main/docs/setup.md)   | Bot token, message-content intent, and an allowed guild text channel      | Channel snowflake ID                   |
+| [Bitchat](https://github.com/jeremiah-k/medre-adapter-bitchat/blob/main/docs/BACKEND.md) | A qualified Witchat headless executable and Bluetooth access for live BLE | Public mesh channel, typically `#mesh` |
