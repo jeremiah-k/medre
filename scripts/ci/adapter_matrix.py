@@ -15,6 +15,7 @@ import re
 import subprocess
 import tempfile
 import tomllib
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -263,6 +264,20 @@ def requirements(entries: list[dict[str, Any]], *, python: str | None = None) ->
         # and distribution naming conventions are unnecessary.
         lines.append(f"git+https://github.com/{entry['repository']}.git@{entry['ref']}")
     return "".join(line + "\n" for line in lines)
+
+
+def check_registered_providers(
+    entries: list[dict[str, Any]], *, python: str, registered: Iterable[str]
+) -> None:
+    """Require each selected provider to register in the installation's interpreter."""
+    expected = {
+        entry["transport"] for entry in entries if supports_python(entry, python)
+    }
+    missing = sorted(expected.difference(registered))
+    if missing:
+        raise ValueError(
+            f"Python {python} is missing selected adapter providers: {', '.join(missing)}"
+        )
 
 
 def check_merged(entries: list[dict[str, Any]]) -> None:
