@@ -1,8 +1,7 @@
 # Getting Started
 
-MEDRE connects conversations across Matrix, Meshtastic, MeshCore, LXMF, XMPP,
-Chatmail and SimpleX Chat. Start with two connections; add more when you need them.
-The example below connects Matrix and Meshtastic.
+Start with two connections. This walkthrough connects Matrix and Meshtastic.
+For other networks, see the [transport setup index](transport-setup/README.md).
 
 ## 1. Install MEDRE
 
@@ -12,12 +11,21 @@ installing the isolated tool:
 
 ```bash
 uv tool install --python 3.12 medre
-medre adapters install matrix meshtastic
 ```
 
 If `medre` is not found, run `uv tool update-shell` and open a new terminal.
-On Windows, run the extra installation command MEDRE prints after it exits.
-For other networks, replace `matrix meshtastic` with the adapters you want.
+Install the adapters in that environment and check what was installed.
+
+```bash
+medre adapters install matrix meshtastic
+medre version
+medre adapters
+```
+
+On Windows, run the installation command printed by `medre adapters install`
+before checking the inventory. Both adapters should appear under
+`Installed adapters`.
+
 Upgrading preserves saved package requests. If you have Git-backed requests,
 keep Git installed. See [package management](package-management.md).
 
@@ -55,17 +63,9 @@ If working in a Git project, ignore `matrix.yaml`,
 `connections.yaml`, and `bridge.yaml` **before** running these commands
 (see [locked deployment](install.md#locked-deployment)).
 
-For setup help or a different pair of networks, choose the guides you need:
-
-| Network      | Setup guide                                                      |
-| ------------ | ---------------------------------------------------------------- |
-| Matrix       | [Account and room](transport-setup/matrix.md)                    |
-| Meshtastic   | [Radio connection and channel](transport-setup/meshtastic.md)    |
-| MeshCore     | [Companion radio and conversations](transport-setup/meshcore.md) |
-| LXMF         | [Reticulum connection and destination](transport-setup/lxmf.md)  |
-| XMPP         | [Account, room or contact](transport-setup/xmpp.md)              |
-| Chatmail     | [Account and chats](transport-setup/chatmail.md)                 |
-| SimpleX Chat | [Profile and conversations](transport-setup/simplexchat.md)      |
+Use the [Matrix setup guide](transport-setup/matrix.md) to prepare the bot account
+and join the room. Use the [Meshtastic setup guide](transport-setup/meshtastic.md)
+to choose the radio connection and channel.
 
 ## 4. Choose which conversations to connect
 
@@ -88,15 +88,15 @@ directions you chose. For advanced options or existing routes, see
 medre run --config bridge.yaml
 ```
 
-Send a test message from the configured source and verify it at the destination.
-Then test the reverse direction.
+Send a unique test message from the configured source. Look for that message
+on a separate client or device in the destination conversation. If you enabled
+two-way forwarding, test the reverse direction with a different message.
 A one-way route must not forward messages in reverse.
 Press **Ctrl+C** to stop the bridge.
 
-To read the evidence your first messages left behind — installed, configured,
-runtime observed, adapter accepted, recipient observed — follow the
-[first-run walkthrough](first-run-walkthrough.md). It gates each step with the
-one check that must pass before the next.
+Use [first-run evidence](first-run-walkthrough.md) to find the event and read
+its delivery receipts. Check the recipient separately from MEDRE's recorded
+handoff.
 
 MEDRE stores messages and delivery records locally. For local retention,
 an opt-in relay-only policy can logically collect eligible, settled message
