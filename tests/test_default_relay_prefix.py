@@ -85,3 +85,14 @@ def test_default_prefix_omits_attribution_when_no_sender_resolves():
     )
     assert result.rendered_prefix == ""
     assert not result.variables_used
+
+
+@pytest.mark.parametrize("label", ["   ", "East\nRoom", "\x07"])
+def test_default_prefix_omits_unusable_origin_label_without_rewriting_it(label):
+    attr = RelayAttribution(
+        source_platform="matrix", source_sender_label="Sam", source_origin_label=label
+    )
+    result = format_default_relay_prefix(attr, target_platform="meshcore")
+    assert result.rendered_prefix == "[MA] Sam: "
+    assert result.template_used == "[MA] {sender}: "
+    assert attr.source_origin_label == label

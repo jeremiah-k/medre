@@ -51,8 +51,8 @@ a stale legacy `text` alias. Unstyled messages retain legacy text-first behavior
 Adapters MUST reject unsupported configured placeholders before delivery and
 MUST reject formatter errors when rendering an unvalidated configuration.
 Missing source values MUST remain distinct from unsupported placeholders.
-Numeric truncation suffixes are available only on the declared label variables
-of constrained-display transports; other transports MUST reject those suffixes.
+Numeric truncation suffixes are available on the label variables declared
+by the destination transport. Renderers MUST reject undeclared suffixes.
 
 Origin labels MUST resolve from the explicit route/context label, then the
 supplied attribution snapshot, then the source adapter's configured label.

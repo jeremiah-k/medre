@@ -473,7 +473,8 @@ def format_default_relay_prefix(
 ) -> PrefixFormatterResult:
     """Format the composed default for an already-resolved attribution snapshot.
 
-    Known foreign sources carry the origin code and any resolved origin label.
+    Known foreign sources carry the origin code and any nonblank, printable
+    origin label.
     Same-transport and unknown sources carry the sender alone. Compact displays
     use five Unicode code points for tagged senders and prefer the short label
     for untagged senders. Destination escaping and the final message budget
@@ -514,7 +515,12 @@ def format_default_relay_prefix(
         return format_checked_relay_prefix("{sender}: ", resolved)
 
     sender_variable = "{sender5}" if compact_sender else "{sender}"
-    origin = "/{origin_label}" if attr.source_origin_label else ""
+    origin_label = attr.source_origin_label
+    origin = (
+        "/{origin_label}"
+        if origin_label and origin_label.strip() and origin_label.isprintable()
+        else ""
+    )
     return format_checked_relay_prefix(
         f"[{code}] {sender_variable}{origin}: ",
         resolved,

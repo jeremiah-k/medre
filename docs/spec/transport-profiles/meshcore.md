@@ -31,7 +31,7 @@ The adapter delegates SDK client lifecycle to `MeshCoreSession`. The session own
 | `pubkey`                | `str \| None`                          | `None`       | Optional public key (hex string)                                                                                                                                   |
 | `node_config`           | `dict[str, object]`                    | `{}`         | Opaque node settings; must not contain secret keys                                                                                                                 |
 | `max_text_bytes`        | `int`                                  | `160`        | UTF-8 byte budget for rendered radio text                                                                                                                          |
-| `relay_prefix`          | `str`                                  | `""`         | Relay prefix template for outbound text (empty = no prefix; see §Relay Attribution Prefix)                                                                         |
+| `relay_prefix`          | `str \| None`                          | null         | Relay prefix template for outbound text (empty = no prefix; see §Relay Attribution Prefix)                                                                         |
 
 ---
 
@@ -115,15 +115,14 @@ No reply or reaction rendering — capabilities declare both as `"unsupported"`.
 
 ## Relay Attribution Prefix
 
-The MeshCore renderer prepends a human-readable relay attribution prefix to
-outbound text when `relay_prefix` is non-empty on the target
-adapter's `MeshCoreConfig`.
-
-**Configuration:** `relay_prefix` (string, default `""`). When
-empty, no prefix is prepended.
+The target's `relay_prefix` accepts a string or null. Omit it or use null
+to compose `[CODE] sender5/origin: ` for known foreign sources. The sender
+uses at most five Unicode code points and the slash and label appear only
+when the label is usable. Same-transport and unknown sources use the short
+sender when available. An empty string disables the prefix.
 
 **Template syntax:** `{placeholder}` variables resolved by the shared core
-formatter (`format_relay_prefix`) against `RelayAttribution` extracted from
+formatter (`format_checked_relay_prefix`) against `RelayAttribution` extracted from
 the source event. Operators SHOULD prefer `{origin_label}` for
 cross-platform prefix templates — `origin_label` is the MEDRE-generic source
 label. `{origin_label}` uses the expanded route label (`source_origin_label`
@@ -134,28 +133,14 @@ identifiers remain authoritative. See the
 Meshtastic Transport Profile §Relay Attribution Prefix for the authoritative
 list of supported template variables.
 
-**Default:** `""` (no prefix). MeshCore sender identity is a hex pubkey
-prefix, not a human-readable name. Templates referencing `{sender}` or
-`{sender_short}` resolve to empty strings unless the sender is a
-locally-known contact whose advertised name enriches those fields (see
-§Sender Identity Projection). Operators SHOULD prefer `{origin_label}` or
-`{sender_id}` for MeshCore-bound prefixes that need a stable value.
+The prefix counts toward the effective firmware-clamped UTF-8 budget.
+A custom template may use a numeric suffix on `sender`, `sender_short`,
+and `origin_label` to select the first N Unicode code points (N ≥ 1).
+An empty prepared body or a packet budget that leaves no complete body
+code point fails before dispatch.
 
-**Truncation:** The label variables `sender`, `sender_short`, and
-`origin_label` accept `{nameN}` to use the first N Unicode code points
-(N >= 1); suffixes on undeclared variables are unknown placeholders.
-The prefix is prepended before UTF-8 byte-budget truncation (the effective firmware-clamped `max_text_bytes` budget). The rendered prefix counts toward the byte budget. Multi-byte UTF-8 codepoints are never split.
-
-**Metadata keys** (conditional, only when prefix is configured):
-
-| Key                              | Value                                                                |
-| -------------------------------- | -------------------------------------------------------------------- |
-| `relay_prefix_template`          | The original template string                                         |
-| `relay_prefix_rendered`          | The rendered prefix string                                           |
-| `relay_prefix_variables_used`    | Variables resolved (value found, even if empty)                      |
-| `relay_prefix_missing_variables` | Variables in template whose value was `None` or empty                |
-| `relay_prefix_unknown_variables` | Empty on successful rendering; unsupported placeholders are rejected |
-| `relay_prefix_formatting_error`  | None on successful rendering; formatting errors reject delivery      |
+See [relay-prefix metadata](../routing-delivery.md#1756-relay-prefix-metadata-keys)
+for the diagnostic fields.
 
 **Attribution caveat:** The prefix is human-readable attribution only. It does not constitute delivery evidence. The MEDRE metadata namespace remains the authoritative source for machine-readable provenance. Local send acceptance does not confirm MeshCore RF delivery.
 

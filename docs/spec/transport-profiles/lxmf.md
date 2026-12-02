@@ -28,7 +28,7 @@ The adapter delegates all SDK interaction to `LxmfSession`. The session is the *
 | `reticulum_config_dir`      | `str \| None`                                            | `None`       | Explicit Reticulum configuration directory for embedded/local isolation (e.g. one RNodeInterface, `share_instance = No`); `None` = SDK discovery    |
 | `storage_path`              | `str \| None`                                            | `None`       | **Required** when `connection_type="reticulum"` — config validation raises `LxmfConfigError`; session start raises `LxmfConnectionError` without it |
 | `announce_interval_seconds` | `float`                                                  | `600.0`      | Interval in seconds between periodic LXMF announces; `0` disables                                                                                   |
-| `relay_prefix`              | `str`                                                    | `""`         | Relay prefix template for outbound body text (empty = no prefix; see §Relay Attribution Prefix)                                                     |
+| `relay_prefix`              | `str \| None`                                            | null         | Relay prefix template for outbound body text (empty = no prefix; see §Relay Attribution Prefix)                                                     |
 
 ---
 
@@ -96,18 +96,13 @@ No reply or reaction rendering — capabilities declare both as `"unsupported"`.
 
 ## Relay Attribution Prefix
 
-The LXMF renderer prepends a human-readable relay attribution prefix to
-outbound message body text when a relay prefix is configured.
-
-**Configuration:** `relay_prefix` (string, default `""`) on `LxmfConfig`.
-When empty, no prefix is prepended. The runtime resolves the prefix per target
-adapter — the LXMF renderer is **target-aware**: the prefix template comes from
-the target LXMF adapter's config, not from a collapsed single-prefix model.
-`{origin_label}` within the template follows the shared render-time
-attribution precedence, not the target adapter's source label.
+The target's `relay_prefix` accepts a string or null. Omit it or use null
+to compose `[CODE] sender/origin: ` for known foreign sources. The slash
+and label appear only when the label is usable. Same-transport and unknown
+sources use the untagged sender. An empty string disables the prefix.
 
 **Template syntax:** `{placeholder}` variables resolved by the shared core
-formatter (`format_relay_prefix`) against `RelayAttribution` extracted from
+formatter (`format_checked_relay_prefix`) against `RelayAttribution` extracted from
 the source event. Operators SHOULD prefer `{origin_label}` for
 cross-platform prefix templates — `origin_label` is the MEDRE-generic source
 label. `{origin_label}` uses the expanded route label (`source_origin_label`
@@ -118,28 +113,15 @@ identifiers remain authoritative. See the
 Meshtastic Transport Profile §Relay Attribution Prefix for the authoritative
 list of supported template variables.
 
-**Default:** `""` (no prefix). LXMF sender identity is a hex Reticulum
-identity hash. Templates referencing `{sender}` or `{sender_short}` use the
-announce-derived display name when present and otherwise resolve to empty
-strings. Operators MAY use `{origin_label}` or `{sender_id}` when a sender
-has no display name.
+The prefix counts toward both the character and UTF-8 budgets. A custom
+template may use a numeric suffix on `sender`, `sender_short`, and
+`origin_label` to select the first N Unicode code points (N ≥ 1).
+Empty content stays empty, including on title-only messages. A budget
+that leaves no complete body code point fails before dispatch. The
+MEDRE envelope retains the original resolved attribution.
 
-**Order of operations:** The MEDRE metadata envelope is embedded in the
-LXMF `fields` dict first; the relay prefix is then prepended to the
-content body text; character-budget truncation (`max_text_chars`,
-default 16384) is applied last. The rendered prefix counts toward the
-character budget.
-
-**Metadata keys** (conditional, only when prefix is configured):
-
-| Key                              | Value                                                                |
-| -------------------------------- | -------------------------------------------------------------------- |
-| `relay_prefix_template`          | The original template string                                         |
-| `relay_prefix_rendered`          | The rendered prefix string                                           |
-| `relay_prefix_variables_used`    | Variables resolved (value found, even if empty)                      |
-| `relay_prefix_missing_variables` | Variables in template whose value was `None` or empty                |
-| `relay_prefix_unknown_variables` | Empty on successful rendering; unsupported placeholders are rejected |
-| `relay_prefix_formatting_error`  | None on successful rendering; formatting errors reject delivery      |
+See [relay-prefix metadata](../routing-delivery.md#1756-relay-prefix-metadata-keys)
+for the diagnostic fields.
 
 **Attribution caveat:** The prefix is human-readable attribution only. It
 does not constitute delivery evidence. The MEDRE metadata namespace
@@ -199,10 +181,8 @@ objects are absent.
 When no display name is present, both label fields are `None`. The
 opaque `source_hash` never populates `source_sender_label`, so `{sender}`
 renders empty rather than a truncated hash. Operators who want the hash
-in a prefix use `{sender_id}`. The default `relay_prefix` is `""`;
-templates referencing `{sender}` or `{sender_short}` resolve to empty
-strings when no display name is captured (neither message-carried nor
-announce-resolved).
+in a custom prefix use `{sender_id}`. Automatic attribution can fall back
+to that identifier when the display name is unavailable.
 
 Per the opacity rule ([§17.5.9](../routing-delivery.md#1759-generic-sender-identity-semantics)),
 a Reticulum hash is not a label.
