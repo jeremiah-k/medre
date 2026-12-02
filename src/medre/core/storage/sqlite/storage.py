@@ -633,11 +633,16 @@ class _SQLiteStorageBase:
         except sqlite3.Error as exc:
             raise StorageError(f"Database write failed: {exc}") from exc
 
-    async def _write_batch(self, ops: list[tuple[str, tuple[Any, ...]]]) -> None:
+    async def _write_batch(
+        self,
+        ops: list[tuple[str, tuple[Any, ...]]],
+        *,
+        preflight: Callable[[sqlite3.Connection], None] | None = None,
+    ) -> None:
         """Execute multiple writes in one explicit transaction and commit."""
         db = self._require_db()
         try:
-            await self._run_in_thread(sync_write_batch, db, self._lock, ops)
+            await self._run_in_thread(sync_write_batch, db, self._lock, ops, preflight)
         except sqlite3.IntegrityError as exc:
             msg = str(exc)
             if "canonical_events" in msg and (

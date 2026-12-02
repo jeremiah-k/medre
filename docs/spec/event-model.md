@@ -617,8 +617,10 @@ Descriptor states are exclusive:
 - **declared (in-flight only)** — the wire-declared form produced by a
   decoding adapter while retention is being decided. It **never persists**:
   core admission rewrites it to a retained descriptor when bytes are
-  admitted atomically, and the adapter rewrites it to an unavailable
-  descriptor before any descriptor-only admission.
+  admitted atomically, or to an unavailable descriptor when retention limits
+  are exceeded. For a write without bytes, storage requires an unavailable
+  state whenever the `message.file` event carries a descriptor. The adapter
+  supplies the reason before the write.
 
 Unavailable reason codes (stable, secret-free):
 

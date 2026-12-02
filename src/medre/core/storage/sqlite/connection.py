@@ -26,6 +26,7 @@ from typing import Any
 from medre.core.ingress.types import AttachmentAdmissionFact
 from medre.core.storage.backend import (
     ContentCeilingMismatchError,
+    DuplicateEventError,
     PreReleaseSchemaMismatchError,
     StorageInitializationError,
 )
@@ -366,6 +367,7 @@ def sync_write_batch(
     db: sqlite3.Connection,
     lock: threading.Lock,
     ops: list[tuple[str, tuple[Any, ...]]],
+    preflight: Callable[[sqlite3.Connection], None] | None = None,
 ) -> None:
     """Execute multiple writes in a single transaction.
 
@@ -378,6 +380,8 @@ def sync_write_batch(
     with lock:
         try:
             db.execute("BEGIN IMMEDIATE")
+            if preflight is not None:
+                preflight(db)
             for sql, params in ops:
                 db.execute(sql, params)
             db.commit()
@@ -722,6 +726,7 @@ def sync_admit_ingress(
     now_iso: str,
     attachment_plan: "AttachmentAdmissionPlan | None" = None,
     content_ceiling: "tuple[str, int] | None" = None,
+    validate_new_event: Callable[[], None] | None = None,
 ) -> tuple[str, bool, "AttachmentAdmissionFact | None"]:
     """Atomically admit an event/native ref/work marker plus attachment bytes.
 
@@ -782,6 +787,14 @@ def sync_admit_ingress(
                     _existing_attachment_fact(db, existing_event_id),
                 )
 
+            if validate_new_event is not None:
+                if (
+                    native_identity is not None
+                    and db.execute(SELECT_CANONICAL_EVENT_ID, (event_id,)).fetchone()
+                    is not None
+                ):
+                    raise DuplicateEventError(f"Duplicate event: {event_id}")
+                validate_new_event()
             chosen_event_ops = event_ops
             attachment_fact = None
             if content_ceiling is not None:

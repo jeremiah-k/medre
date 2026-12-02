@@ -17,6 +17,7 @@ from medre.core.events.attachments import (
     AttachmentDescriptor,
     declared_descriptor_from_event_payload,
 )
+from medre.core.events.kinds import EventKind
 from medre.core.ingress import (
     INGRESS_PROVENANCE_VALUES,
     INGRESS_WORK_STATUS_VALUES,
@@ -30,6 +31,7 @@ from medre.core.ingress import (
 )
 from medre.core.ingress.types import AttachmentAdmissionFact
 from medre.core.storage.backend import DuplicateEventError, StorageError
+from medre.core.storage.sqlite._attachments import validate_attachment_without_bytes
 from medre.core.storage.sqlite._content_identity import (
     body_admission_op,
     body_content_ops,
@@ -251,6 +253,11 @@ class _IngressMixin:
                 now_iso=now,
                 attachment_plan=attachment_plan,
                 content_ceiling=content_ceiling,
+                validate_new_event=(
+                    (lambda: validate_attachment_without_bytes(event))
+                    if attachment is None and event.event_kind == EventKind.MESSAGE_FILE
+                    else None
+                ),
             )
             if not created:
                 return await self._admission_result_for_existing(

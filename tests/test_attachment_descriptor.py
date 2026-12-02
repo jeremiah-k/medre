@@ -24,6 +24,7 @@ import hashlib
 from datetime import UTC, datetime
 
 import pytest
+from msgspec import structs
 
 from medre.core.events.attachments import (
     ATTACHMENT_KINDS,
@@ -212,7 +213,7 @@ def _file_event(
             NativeRef(
                 adapter=_SYNTHETIC_ADAPTER,
                 native_channel_id="vlan42",
-                native_message_id=f"native-{event_id}",
+                native_message_id=native_message_id or f"native-{event_id}",
             )
             if native_message_id != ""
             else None
@@ -223,37 +224,89 @@ def _file_event(
 async def _admit(
     storage: SQLiteStorage,
     event: CanonicalEvent,
-    data: bytes,
+    data: bytes | None,
     *,
     limits: AttachmentLimits | None = None,
 ) -> object:
     from medre.core.events.canonical import NativeMessageRef
 
+    native = event.source_native_ref
     ref = (
         NativeMessageRef(
             id=f"nmr-{event.event_id}",
             event_id=event.event_id,
             adapter=_SYNTHETIC_ADAPTER,
             native_channel_id="vlan42",
-            native_message_id=f"native-{event.event_id}",
+            native_message_id=native.native_message_id,
             native_thread_id=None,
             native_relation_id=None,
             direction="inbound",
             created_at=datetime.now(UTC),
         )
-        if event.source_native_ref is not None
+        if native is not None
         else None
     )
     return await storage.admit_ingress(
         event,
         ref,
         "live",
-        attachment=InboundAttachmentContent(data=data, declared_size=None),
+        attachment=(
+            InboundAttachmentContent(data=data, declared_size=None)
+            if data is not None
+            else None
+        ),
         attachment_limits=limits,
     )
 
 
 class TestAtomicAdmission:
+    @pytest.mark.parametrize("durable", [False, True], ids=["append", "admit"])
+    @pytest.mark.parametrize(
+        "claims_retention", [False, True], ids=["pending", "retained"]
+    )
+    async def test_file_writes_without_bytes_require_unavailable_descriptor(
+        self, temp_storage: SQLiteStorage, durable: bool, claims_retention: bool
+    ) -> None:
+        declared = _declared()
+        event = _file_event("evt-without-bytes", declared)
+        if claims_retention:
+            event = structs.replace(
+                event,
+                payload={
+                    **event.payload,
+                    "attachment": declared.with_retained_content(
+                        "sha256:" + "a" * 64, 11
+                    ).to_payload(),
+                },
+            )
+
+        async def write(candidate: CanonicalEvent) -> None:
+            if durable:
+                await temp_storage.admit_ingress(candidate, None, "live")
+            else:
+                await temp_storage.append(candidate)
+
+        with pytest.raises(AttachmentDescriptorError):
+            await write(event)
+        assert not await temp_storage.event_exists(event.event_id)
+        assert not await temp_storage.count_ingress_work_by_status()
+        assert await temp_storage.attachment_retained_bytes() == 0
+
+        unavailable = structs.replace(
+            event,
+            payload={
+                **event.payload,
+                "attachment": declared.with_unavailable("not_retained").to_payload(),
+            },
+        )
+        await write(unavailable)
+        stored = await temp_storage.read_event_for_replay(
+            event.event_id, now=datetime.now(UTC)
+        )
+        assert stored.event is not None
+        assert stored.event.payload["attachment"] == unavailable.payload["attachment"]
+        assert await temp_storage.attachment_retained_bytes() == 0
+
     async def test_retained_admission_associates_verified_bytes(self) -> None:
         storage = SQLiteStorage(":memory:")
         await storage.initialize()
@@ -324,6 +377,53 @@ class TestAtomicAdmission:
             assert await storage.attachment_retained_bytes() == len(original)
         finally:
             await storage.close()
+
+    @pytest.mark.parametrize("retained", [False, True])
+    async def test_descriptor_only_retry_preserves_existing_admission(
+        self, temp_storage: SQLiteStorage, retained: bool
+    ) -> None:
+        from medre.core.storage.backend import DuplicateEventError
+
+        event = _file_event("evt-descriptor-retry", _declared())
+        first = await _admit(temp_storage, event, b"original")
+        assert first.attachment is not None
+        assert first.attachment.content_ref is not None
+        if retained:
+            event = structs.replace(
+                event,
+                payload={
+                    **event.payload,
+                    "attachment": _declared()
+                    .with_retained_content(
+                        first.attachment.content_ref, len(b"original")
+                    )
+                    .to_payload(),
+                },
+            )
+        second = await temp_storage.admit_ingress(event, None, "live")
+        assert not second.created
+        assert second.event_id == first.event_id
+        assert second.attachment == first.attachment
+        with pytest.raises(DuplicateEventError):
+            await temp_storage.append(event)
+        stored = await temp_storage.load_attachment_content(
+            first.event_id, first.attachment.content_ref
+        )
+        assert stored.data == b"original"
+
+    async def test_descriptor_only_native_retry_resolves_original_event(
+        self, temp_storage: SQLiteStorage
+    ) -> None:
+        first = await _admit(
+            temp_storage,
+            _file_event("evt-original", _declared(), native_message_id="same-native"),
+            b"original",
+        )
+        retry = _file_event("evt-retry", _declared(), native_message_id="same-native")
+        second = await _admit(temp_storage, retry, None)
+        assert not second.created
+        assert second.event_id == first.event_id
+        assert second.attachment == first.attachment
 
     async def test_identical_content_dedupes_and_consumes_quota_once(self) -> None:
         storage = SQLiteStorage(":memory:")
