@@ -382,6 +382,18 @@ def test_current_schema_contains_only_reviewed_changes():
                 " a strict relay template."
             ),
         }
+    for arm in expected["anyOf"]:
+        if arm["title"] in {"MeshCoreConfig", "LxmfConfig"}:
+            arm["properties"]["relay_prefix"] = {
+                "type": ["string", "null"],
+                "default": None,
+                "description": (
+                    "Omitted or null selects composed attribution. An empty string"
+                    " disables it. A nonempty string is a strict relay template."
+                    " Declared sender, sender_short, and origin_label placeholders"
+                    " support {nameN} Unicode-code-point truncation (N >= 1)."
+                ),
+            }
     assert current == expected
     assert current["$id"].endswith("/current/adapter-config.schema.json")
 

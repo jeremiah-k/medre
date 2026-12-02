@@ -516,9 +516,12 @@
           "description": "Optional BLE pairing PIN. Sensitive; forwarded only to the SDK create_ble call; never exposed in diagnostics or logs."
         },
         "relay_prefix": {
-          "type": "string",
-          "default": "",
-          "description": "Optional relay prefix template applied before final UTF-8 byte-budget truncation. Empty string disables prefixing. Declared sender, sender_short, and origin_label placeholders support {nameN} Unicode-code-point truncation (N >= 1)."
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "description": "Omitted or null selects composed attribution. An empty string disables it. A nonempty string is a strict relay template. Declared sender, sender_short, and origin_label placeholders support {nameN} Unicode-code-point truncation (N >= 1)."
         }
       },
       "required": [
@@ -631,9 +634,12 @@
           "description": "Interval in seconds between periodic LXMF announces for mesh path discovery. 0 disables."
         },
         "relay_prefix": {
-          "type": "string",
-          "default": "",
-          "description": "Optional relay prefix template prepended to outbound LXMF message body text. Empty string disables prefixing. Declared sender, sender_short, and origin_label placeholders support {nameN} Unicode-code-point truncation (N >= 1)."
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "description": "Omitted or null selects composed attribution. An empty string disables it. A nonempty string is a strict relay template. Declared sender, sender_short, and origin_label placeholders support {nameN} Unicode-code-point truncation (N >= 1)."
         }
       },
       "required": [
