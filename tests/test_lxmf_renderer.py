@@ -146,7 +146,7 @@ class TestLxmfRenderer:
             RenderingContext(target_adapter="lxmf_node", delivery_strategy="direct"),
         )
         assert isinstance(result, RenderingResult)
-        assert result.payload["content"] == "hello lxmf"
+        assert result.payload["content"] == f"{event.source_transport_id}: hello lxmf"
 
     async def test_render_with_title(self) -> None:
         renderer = LxmfRenderer()
@@ -155,7 +155,7 @@ class TestLxmfRenderer:
             event,
             RenderingContext(target_adapter="lxmf_node", delivery_strategy="direct"),
         )
-        assert result.payload["content"] == "body"
+        assert result.payload["content"] == f"{event.source_transport_id}: body"
         assert result.payload["title"] == "Subject"
 
     async def test_render_empty_content(self) -> None:
@@ -175,7 +175,9 @@ class TestLxmfRenderer:
             RenderingContext(target_adapter="lxmf_node", delivery_strategy="direct"),
         )
         assert "body" not in result.payload
-        assert result.payload["content"] == "specific body"
+        assert (
+            result.payload["content"] == f"{event.source_transport_id}: specific body"
+        )
 
     async def test_render_falls_back_to_text_field(self) -> None:
         renderer = LxmfRenderer()
@@ -184,7 +186,9 @@ class TestLxmfRenderer:
             event,
             RenderingContext(target_adapter="lxmf_node", delivery_strategy="direct"),
         )
-        assert result.payload["content"] == "fallback text"
+        assert (
+            result.payload["content"] == f"{event.source_transport_id}: fallback text"
+        )
 
     async def test_render_payload_has_content_not_text_key(self) -> None:
         """Payload uses 'content' key, not 'text'."""
@@ -290,7 +294,7 @@ class TestLxmfRenderer:
             event,
             RenderingContext(target_adapter="lxmf_node", delivery_strategy="direct"),
         )
-        assert result.payload["content"] == long_text
+        assert result.payload["content"] == f"{event.source_transport_id}: {long_text}"
         assert result.truncated is False
 
     async def test_fallback_text_omits_relations_from_envelope(self) -> None:
@@ -554,7 +558,7 @@ class TestLxmfTargetSelectionRules:
             event,
             RenderingContext(target_adapter="lxmf_node", delivery_strategy="direct"),
         )
-        assert result.payload["content"] == "hello"
+        assert result.payload["content"] == f"{event.source_transport_id}: hello"
         fields = result.payload["fields"]
         envelope = fields[FIELD_MEDRE_ENVELOPE][LXMF_NAMESPACE]
         assert len(envelope["relations"]) == 1
@@ -588,7 +592,7 @@ class TestLxmfRelayPrefix:
     """Relay prefix prepended to human-readable body text."""
 
     async def test_empty_prefix_preserves_body(self) -> None:
-        """Default empty prefix leaves content unchanged."""
+        """An explicitly disabled prefix leaves content unchanged."""
         renderer = LxmfRenderer(
             configs={"lxmf_node": LxmfConfig(adapter_id="lxmf_node", relay_prefix="")}
         )
@@ -784,8 +788,10 @@ class TestLxmfRelayPrefix:
         assert result.metadata["relay_prefix_rendered"] == "<DEV> "
 
     async def test_prefix_metadata_absent_when_empty(self) -> None:
-        """No prefix metadata keys when prefix is empty (default)."""
-        renderer = LxmfRenderer()
+        """An explicitly disabled prefix omits all prefix diagnostics."""
+        renderer = LxmfRenderer(
+            configs={"lxmf_node": LxmfConfig(adapter_id="lxmf_node", relay_prefix="")}
+        )
         event = _make_event()
         result = await renderer.render(
             event,

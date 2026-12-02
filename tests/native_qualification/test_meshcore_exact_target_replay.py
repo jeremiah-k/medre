@@ -308,7 +308,7 @@ async def test_core_replay_companion_acceptance(
         if multipart:
             assert len(wire_texts) > 1
         else:
-            assert wire_texts == [case.body]
+            assert wire_texts == [f"proof: {case.body}"]
         provider = _provider_row()
         evidence = NativeEvidenceObservation(
             event_id=receipt.event_id,

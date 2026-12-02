@@ -96,35 +96,32 @@ def test_all_adapter_arms_reject_undeclared_properties() -> None:
 
 
 @pytest.mark.parametrize(
-    "module,class_name,old_field,default",
+    "module,class_name,old_field",
     [
         (
             "medre.config.adapters.meshtastic",
             "MeshtasticConfig",
             "radio_relay_prefix",
-            None,
         ),
         (
             "medre.config.adapters.meshcore",
             "MeshCoreConfig",
             "meshcore_relay_prefix",
-            "",
         ),
         (
             "medre.config.adapters.lxmf",
             "LxmfConfig",
             "lxmf_relay_prefix",
-            "",
         ),
     ],
 )
 def test_pinned_adapter_rejects_old_key_and_accepts_new_key(
-    module: str, class_name: str, old_field: str, default: str | None
+    module: str, class_name: str, old_field: str
 ) -> None:
     # The core tier runs without adapter distributions installed; the
     # pinned dataclass contract is only asserted where the module exists.
     config_type = getattr(pytest.importorskip(module), class_name)
-    assert config_type(adapter_id="test-radio").relay_prefix == default
+    assert config_type(adapter_id="test-radio").relay_prefix is None
     assert (
         config_type(adapter_id="test-radio", relay_prefix="").validate().relay_prefix
         == ""

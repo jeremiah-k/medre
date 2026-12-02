@@ -532,23 +532,16 @@ class TestByteBudgetTruncation:
             assert ch == "😀"
         assert len(text.encode("utf-8")) <= 227
 
-    async def test_max_text_bytes_zero_renders_empty(self) -> None:
-        """max_text_bytes == 0 renders empty text."""
+    async def test_zero_byte_budget_refuses_nonempty_body(self) -> None:
+        """A zero byte budget cannot carry a nonempty body."""
         renderer = _make_renderer("mesh-1", max_text_bytes=0)
 
         event = _make_event(payload={"body": "hello world"})
-        result = await renderer.render(
-            event, RenderingContext(target_adapter="mesh-1", delivery_strategy="direct")
-        )
-        assert result.payload["text"] == ""
-        assert result.truncated is True
-        # Metadata reflects the zero-budget truncation.
-        assert result.metadata["max_text_bytes"] == 0
-        assert result.metadata["truncated"] is True
-        assert result.metadata["rendered_text_bytes"] == 0
-        assert result.metadata["original_text_bytes"] == 11
-        assert result.metadata["rendered_length"] == 0
-        assert result.metadata["original_length"] == 11
+        with pytest.raises(ValueError, match="no room for the message body"):
+            await renderer.render(
+                event,
+                RenderingContext(target_adapter="mesh-1", delivery_strategy="direct"),
+            )
 
     async def test_truncation_metadata_keys(self) -> None:
         """Metadata includes byte-budget evidence keys."""

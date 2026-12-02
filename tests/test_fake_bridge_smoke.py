@@ -975,7 +975,9 @@ class TestReplyRelationPreservation:
             assert len(mesh.delivered_payloads) == 1
             rendered = mesh.delivered_payloads[0]
             rendered_text = str(rendered.payload.get("text", ""))
-            assert rendered_text == "[replying to: Original message] My reply"
+            assert (
+                rendered_text == "[MA] fake_: [replying to: Original message] My reply"
+            )
         finally:
             await _clean_stop(app)
 
@@ -1023,7 +1025,7 @@ class TestRenderingContract:
             await _clean_stop(app)
 
     @pytest.mark.asyncio
-    async def test_empty_payload_renders_empty_text(
+    async def test_body_only_payload_renders_with_attribution(
         self,
         tmp_paths: MedrePaths,
     ) -> None:
@@ -1040,15 +1042,14 @@ class TestRenderingContract:
             event = mx.make_event("Payload body only")
             outcomes = await app.pipeline_runner.handle_ingress(event)
 
-            # Delivery succeeds — TextRenderer reads payload["body"] as fallback.
+            # Body-only ingress still reaches the destination.
             assert len(outcomes) == 1
             assert outcomes[0].status == "success"
 
             mesh = app.adapters["fake_meshtastic"]
             assert isinstance(mesh, FakeMeshtasticAdapter)
             result = mesh.delivered_payloads[0]
-            # TextRenderer now checks "body" when "text" is absent.
-            assert result.payload.get("text") == "Payload body only"
+            assert result.payload.get("text") == "[MA] fake_: Payload body only"
         finally:
             await _clean_stop(app)
 
@@ -1105,9 +1106,10 @@ class TestRenderingContract:
 
             mesh = app.adapters["fake_meshtastic"]
             result = mesh.delivered_payloads[0]
+            full_text = f"[MA] fake_: {long_text}"
             assert result.truncated is True
-            assert len(result.payload.get("text", "").encode("utf-8")) <= 227
-            assert result.metadata.get("original_length") == 600
+            assert result.payload["text"] == full_text[:227]
+            assert result.metadata.get("original_length") == len(full_text)
             assert result.metadata.get("rendered_length") == 227
         finally:
             await _clean_stop(app)

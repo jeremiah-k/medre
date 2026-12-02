@@ -651,7 +651,7 @@ def test_admitted_ingress_delivered_when_source_start_fails(
             # already-admitted input.
             await wait_until(lambda: len(target.delivered_payloads) >= 1, timeout=5.0)
             assert any(
-                result.payload.get("text") == "admitted before outage"
+                result.payload.get("text") == "[MA] t-evt: admitted before outage"
                 for result in target.delivered_payloads
             )
 

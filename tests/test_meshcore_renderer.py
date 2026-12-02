@@ -213,16 +213,16 @@ class TestMeshCoreRendererBasic:
         assert result.payload["text"] == "hello meshcore"
         assert result.payload["channel_index"] == 0
 
-    async def test_render_empty_text(self) -> None:
+    async def test_refuses_empty_text(self) -> None:
         renderer = _make_renderer()
         event = _make_event(payload={"body": ""})
-        result = await renderer.render(
-            event,
-            RenderingContext(
-                target_adapter="meshcore_node", delivery_strategy="direct"
-            ),
-        )
-        assert result.payload["text"] == ""
+        with pytest.raises(ValueError, match="requires a nonempty body"):
+            await renderer.render(
+                event,
+                RenderingContext(
+                    target_adapter="meshcore_node", delivery_strategy="direct"
+                ),
+            )
 
     async def test_render_extracts_body_field(self) -> None:
         renderer = _make_renderer()
@@ -506,31 +506,29 @@ class TestMeshCoreRendererTruncation:
         assert result.payload["text"] == "hello worl"
         assert result.truncated is True
 
-    async def test_zero_byte_budget_produces_empty_text(self) -> None:
-        """max_text_bytes=0 produces empty string."""
+    async def test_zero_byte_budget_refuses_body(self) -> None:
+        """A zero byte budget cannot carry the body."""
         renderer = _make_renderer(max_text_bytes=0)
         event = _make_event(payload={"body": "hello"})
-        result = await renderer.render(
-            event,
-            RenderingContext(
-                target_adapter="meshcore_node", delivery_strategy="direct"
-            ),
-        )
-        assert result.payload["text"] == ""
-        assert result.truncated is True
+        with pytest.raises(ValueError, match="no room for the message body"):
+            await renderer.render(
+                event,
+                RenderingContext(
+                    target_adapter="meshcore_node", delivery_strategy="direct"
+                ),
+            )
 
-    async def test_zero_byte_budget_empty_input(self) -> None:
-        """max_text_bytes=0 with empty input: not truncated (0→0)."""
+    async def test_zero_byte_budget_refuses_empty_input(self) -> None:
+        """An empty body is refused even with a zero byte budget."""
         renderer = _make_renderer(max_text_bytes=0)
         event = _make_event(payload={"body": ""})
-        result = await renderer.render(
-            event,
-            RenderingContext(
-                target_adapter="meshcore_node", delivery_strategy="direct"
-            ),
-        )
-        assert result.payload["text"] == ""
-        assert result.truncated is False
+        with pytest.raises(ValueError, match="requires a nonempty body"):
+            await renderer.render(
+                event,
+                RenderingContext(
+                    target_adapter="meshcore_node", delivery_strategy="direct"
+                ),
+            )
 
     async def test_utf8_multibyte_no_split(self) -> None:
         """Truncation never splits a multi-byte UTF-8 codepoint."""
@@ -624,18 +622,17 @@ class TestMeshCoreRendererTruncation:
         assert len(rendered.encode("utf-8")) <= 5
         assert result.truncated is True
 
-    async def test_all_multibyte_string_budget_too_small(self) -> None:
-        """Budget of 1 byte with 4-byte emoji produces empty string."""
+    async def test_refuses_budget_smaller_than_first_code_point(self) -> None:
+        """One byte cannot carry the first four-byte code point."""
         renderer = _make_renderer(max_text_bytes=1)
         event = _make_event(payload={"body": "😀hello"})
-        result = await renderer.render(
-            event,
-            RenderingContext(
-                target_adapter="meshcore_node", delivery_strategy="direct"
-            ),
-        )
-        assert result.payload["text"] == ""
-        assert result.truncated is True
+        with pytest.raises(ValueError, match="no room for the message body"):
+            await renderer.render(
+                event,
+                RenderingContext(
+                    target_adapter="meshcore_node", delivery_strategy="direct"
+                ),
+            )
 
     async def test_single_multibyte_fits_exactly(self) -> None:
         """A single 3-byte CJK char fits exactly in a 3-byte budget."""
@@ -726,20 +723,17 @@ class TestMeshCoreRendererPrefixFormatting:
         )
         assert set(result.payload.keys()) == {"text", "channel_index"}
 
-    async def test_max_text_bytes_zero_with_multibyte(self) -> None:
-        """max_text_bytes=0 produces empty text even with multibyte input."""
+    async def test_zero_budget_refuses_multibyte_body(self) -> None:
+        """A zero byte budget cannot carry multibyte input."""
         renderer = _make_renderer(max_text_bytes=0)
         event = _make_event(payload={"body": "中é😀abc"})
-        result = await renderer.render(
-            event,
-            RenderingContext(
-                target_adapter="meshcore_node", delivery_strategy="direct"
-            ),
-        )
-        assert result.payload["text"] == ""
-        assert result.truncated is True
-        assert result.metadata["original_text_bytes"] == len("中é😀abc".encode("utf-8"))
-        assert result.metadata["rendered_text_bytes"] == 0
+        with pytest.raises(ValueError, match="no room for the message body"):
+            await renderer.render(
+                event,
+                RenderingContext(
+                    target_adapter="meshcore_node", delivery_strategy="direct"
+                ),
+            )
 
 
 # ===================================================================
@@ -1228,8 +1222,8 @@ class TestMeshCoreRendererRelayPrefix:
         assert result.payload["text"] == "plain message"
         assert result.truncated is False
 
-    async def test_prefix_with_zero_budget_produces_empty(self) -> None:
-        """Non-empty prefix with zero budget produces empty text."""
+    async def test_prefix_with_zero_budget_is_refused(self) -> None:
+        """Attribution cannot turn a zero byte budget into a send."""
         cfg = _make_config(
             "mc-relay",
             max_text_bytes=0,
@@ -1242,13 +1236,11 @@ class TestMeshCoreRendererRelayPrefix:
                 sender="@alice:matrix.org", sender_display_name="Alice"
             ),
         )
-        result = await renderer.render(
-            event,
-            RenderingContext(target_adapter="mc-relay", delivery_strategy="direct"),
-        )
-        assert result.payload["text"] == ""
-        assert result.truncated is True
-        assert result.metadata["relay_prefix_rendered"] == "[Alice] "
+        with pytest.raises(ValueError, match="no room for the message body"):
+            await renderer.render(
+                event,
+                RenderingContext(target_adapter="mc-relay", delivery_strategy="direct"),
+            )
 
     async def test_prefix_exact_budget_fits(self) -> None:
         """Prefix + body exactly at budget: not truncated."""
