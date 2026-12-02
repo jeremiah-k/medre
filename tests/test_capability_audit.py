@@ -136,7 +136,7 @@ def _get_real_caps(transport: str) -> AdapterCapabilities | None:
                 return None
             raise
         return _MESHCORE_CAPS_BASE
-    if transport in {"xmpp", "chatmail", "simplexchat"}:
+    if transport in {"xmpp", "chatmail", "simplexchat", "bitchat"}:
         try:
             return default_provider_capabilities(transport)
         except ImportError as exc:
@@ -172,7 +172,14 @@ def _get_fake_caps(transport: str) -> AdapterCapabilities:
         from medre.adapters.fakes.lxmf import _FAKE_LXMF_CAPABILITIES
 
         return _FAKE_LXMF_CAPABILITIES
-    if transport in {"xmpp", "chatmail", "simplexchat", "telegram", "discord"}:
+    if transport in {
+        "xmpp",
+        "chatmail",
+        "simplexchat",
+        "telegram",
+        "discord",
+        "bitchat",
+    }:
         spec = get_adapter_spec(transport)
         assert spec is not None and spec.fake_adapter is not None
         return spec.fake_adapter.load()(adapter_id="audit_test")._capabilities

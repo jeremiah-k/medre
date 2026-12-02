@@ -82,6 +82,36 @@ def test_current_schema_contains_only_reviewed_changes():
         expected_arm = next(x for x in expected["anyOf"] if x["title"] == title)
         assert expected_arm["description"] != description
         expected_arm["description"] = description
+    # Description-only rewordings of copied frozen fields: the matrix and
+    # meshtastic renderers compose the default relay prefix from the
+    # shared origin-code variables, while the frozen baseline text names
+    # the automatic per-transport templates.
+    for title, description in (
+        (
+            "MatrixConfig",
+            "Target-local Matrix prefix. Omitted/null selects the composed"
+            " origin-code attribution ([{origin_code}] {sender}/{origin_label}:"
+            " , or [{origin_code}] {sender}: without a resolved origin label;"
+            " the same transport and unknown origins render the untagged"
+            " sender); an empty string disables it. A string is a custom"
+            " generic template.",
+        ),
+        (
+            "MeshtasticConfig",
+            "Target-local relay prefix. Omitted/null selects the composed"
+            " origin-code attribution ([{origin_code}] {sender5}/{origin_label}:"
+            " , or [{origin_code}] {sender5}: without a resolved origin label;"
+            " the same transport and unknown origins render the generic"
+            " sender_short template). An empty string disables it. Declared"
+            " sender, sender_short, and origin_label placeholders support"
+            " {nameN} Unicode-code-point truncation (N >= 1); the final text"
+            " uses the max_text_bytes UTF-8 budget.",
+        ),
+    ):
+        expected_arm = next(x for x in expected["anyOf"] if x["title"] == title)
+        field_desc = expected_arm["properties"]["relay_prefix"]["description"]
+        assert field_desc != description
+        expected_arm["properties"]["relay_prefix"]["description"] = description
     # Registered Telegram and Discord providers: whole arms are additive
     # deltas over the released snapshot. The canonical adapter_id shape is
     # copied from the released Matrix arm; the reviewed change names each
@@ -175,6 +205,156 @@ def test_current_schema_contains_only_reviewed_changes():
                     },
                 },
                 "required": ["adapter_id", "channel_allowlist"],
+                "additionalProperties": False,
+            },
+            {
+                "title": "BitchatConfig",
+                "description": (
+                    "Immutable configuration for the Bitchat adapter: one"
+                    " headless Witchat backend connection serving a single"
+                    " public mesh channel. Installed-adapter validation also"
+                    " checks backend selection, budgets and cross-field"
+                    " constraints."
+                ),
+                "type": "object",
+                "properties": {
+                    "adapter_id": adapter_id,
+                    "connection_type": {
+                        "type": "string",
+                        "enum": ["fake", "subprocess"],
+                        "default": "fake",
+                        "description": (
+                            "Backend selection. 'fake' spawns the bundled"
+                            " deterministic fake backend process, which speaks"
+                            " the same v1 newline-delimited JSON contract"
+                            " without Bluetooth or hardware; 'subprocess'"
+                            " spawns the operator-supplied Witchat headless"
+                            " binary through backend_command."
+                        ),
+                    },
+                    "backend_command": {
+                        "type": ["array", "null"],
+                        "items": {"type": "string", "minLength": 1},
+                        "default": None,
+                        "description": (
+                            "Explicit argv used to spawn the backend when"
+                            " connection_type is 'subprocess'; required and"
+                            " used verbatim there, and rejected for the fake"
+                            " selection, which always runs the bundled in-repo"
+                            " backend."
+                        ),
+                    },
+                    "channel": {
+                        "type": "string",
+                        "default": "#mesh",
+                        "description": (
+                            "The single public mesh room this adapter serves."
+                            " The Witchat headless interface carries public"
+                            " broadcast text; MEDRE addresses it as one"
+                            " channel."
+                        ),
+                    },
+                    "max_text_bytes": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 32768,
+                        "default": 32768,
+                        "description": (
+                            "Application-text budget for outbound public"
+                            " text. The backend rejects bodies above its"
+                            " 32768-byte bound with 'too_large'; the renderer"
+                            " truncates within this budget first."
+                        ),
+                    },
+                    "startup_timeout_seconds": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "default": 10.0,
+                        "description": (
+                            "Bounded wait for the backend 'hello' line and"
+                            " the first 'radio_state' observation after"
+                            " spawn."
+                        ),
+                    },
+                    "send_result_timeout_seconds": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "default": 10.0,
+                        "description": (
+                            "Bounded wait for one terminal 'send_result'."
+                            " When only 'queued' admission is observed when"
+                            " the budget expires, the delivery is reported"
+                            " through the deferred contract with attempt"
+                            " provenance instead of blocking the pipeline."
+                        ),
+                    },
+                    "shutdown_timeout_seconds": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "default": 5.0,
+                        "description": (
+                            "Bounded wait for the backend 'goodbye' with"
+                            " 'radio_released' after the 'shutdown' command."
+                        ),
+                    },
+                    "max_pending_ingress_callbacks": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "default": 100,
+                        "description": (
+                            "Producer-side bound on inbound publication tasks"
+                            " scheduled from the transport's reader loop. At"
+                            " the bound a message is refused without admission"
+                            " as retryable producer pressure with the"
+                            " 'callback_capacity' reason."
+                        ),
+                    },
+                    "origin_label": {
+                        "type": "string",
+                        "default": "",
+                        "description": (
+                            "Operator-facing human-readable source label for"
+                            " relay prefixes."
+                        ),
+                    },
+                    "relay_prefix": {
+                        "type": ["string", "null"],
+                        "default": None,
+                        "description": (
+                            "Relay prefix control for outbound text."
+                            " Omitted/null selects the renderer-composed"
+                            " cross-transport attribution ([{origin_code}]"
+                            " {sender}/{origin_label}: , omitting the"
+                            " /{origin_label} segment when no label resolved;"
+                            " the same transport and unknown origins render"
+                            " the untagged sender). An empty string disables"
+                            " attribution. Any other string is a strict"
+                            " custom template; declared sender, sender_short,"
+                            " and origin_label placeholders support {nameN}"
+                            " Unicode-code-point truncation."
+                        ),
+                    },
+                    "identity": {
+                        "type": ["string", "null"],
+                        "default": None,
+                        "description": (
+                            "Optional expected node nickname for operator"
+                            " display. The backend reports its own identity"
+                            " on 'hello'; this value never overrides the"
+                            " reported peer identity."
+                        ),
+                    },
+                    "node_config": {
+                        "type": "object",
+                        "default": {},
+                        "description": (
+                            "Opaque mapping for future node-specific"
+                            " settings. Must not contain secret or private-key"
+                            " fields; validation rejects forbidden keys."
+                        ),
+                    },
+                },
+                "required": ["adapter_id"],
                 "additionalProperties": False,
             },
         ]

@@ -1627,14 +1627,17 @@ For the Matrix outbound prefix specifically, `MatrixConfig.relay_prefix`
 renderer reads this field from its own config (target-local), not from the
 source adapter's config. New configurations SHOULD use `MatrixConfig.relay_prefix`.
 
-Omitted/null Matrix prefix configuration MUST select full bracketed sender and
-origin attribution (`"[sender/origin]: "`), omitting the slash/origin when absent.
-Omitted/null Meshtastic prefix configuration MUST use the five-character Matrix
-display-name prefix followed by `"[M]: "` for Matrix sources; other source
-platforms retain generic short-name attribution. An explicit empty string MUST
-disable the prefix, and a nonempty custom template MUST override automatic
-presentation. The final radio prefix and body MUST share the configured UTF-8
-byte budget. Plain and HTML Matrix bodies MUST show consistent attribution.
+Omitted/null Matrix prefix configuration MUST select the composed origin-code
+attribution (`"[{origin_code}] {sender}/{origin_label}: "`), omitting the
+slash/origin segment when no origin label resolved and rendering the untagged
+sender for the same transport and unknown origins. Omitted/null Meshtastic
+prefix configuration MUST use the five-code-point sender label with the
+origin-code tag (`"[{origin_code}] {sender5}/{origin_label}: "`); the same
+transport and unknown origins retain generic short-name attribution. An
+explicit empty string MUST disable the prefix, and a nonempty custom template
+MUST override automatic presentation. The final radio prefix and body MUST share
+the configured UTF-8 byte budget. Plain and HTML Matrix bodies MUST show
+consistent attribution.
 
 For Meshtastic, MeshCore, and LXMF outbound prefixes, the prefix template
 lives on the respective target adapter config (Meshtastic, MeshCore, and
@@ -1645,12 +1648,13 @@ includes `source_origin_label` resolved through the precedence chain above.
 
 The shared prefix formatter (`format_relay_prefix` in
 `src/medre/core/rendering/attribution.py`) defines a single set of template
-variables (canonical `source_*` fields plus preferred aliases
+variables (canonical `source_*` fields, derived variables, and preferred aliases
 `sender`, `sender_short`, `sender_id`, `sender_handle`, `platform`,
-`route_id`, `channel`, `origin_label`). All seven transport
-renderers use the same formatter and the same variable schema. The
-authoritative variable list is documented in the Meshtastic Transport
-Profile §Relay Attribution Prefix.
+`route_id`, `channel`, `origin_label`). The derived variable `{origin_code}`
+names the source transport and resolves to an empty string for unknown or absent
+platforms. A custom template's literal brackets and separators remain in its
+output when a value is empty. The Meshtastic Transport Profile §Relay
+Attribution Prefix lists the available variables.
 
 Formatting rules: `None`/missing values format as empty strings. Unknown
 placeholders are left unchanged in the low-level formatter result and

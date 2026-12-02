@@ -177,3 +177,17 @@ distribution through the bridge environment, and address discovery stay
 explicit operator actions outside startup. Neither adapter reports diagnostics
 parity claims or native peer evidence yet; independent recipient receipt
 remains unqualified for both.
+
+## Bitchat qualification
+
+The curated compatibility snapshot also includes Bitchat at its merged
+default-branch commit. The adapter imports and runs SDK-free: the core
+compatibility suite exercises it against the bundled deterministic Witchat
+fake backend, and its own repository qualifies the headless wire contract.
+
+Bitchat routes plain text on one public mesh channel through a local headless
+process. Operators select the executable for a live connection. Witchat handles
+device discovery and identity. The adapter requires a backend handshake and
+reports the radio's readiness separately. Public broadcast supplies local
+handoff evidence. Independent receiver observation is required to establish
+recipient receipt.

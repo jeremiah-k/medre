@@ -87,9 +87,31 @@ _PREFERRED_ALIASES: dict[str, str] = {
     "origin_label": "source_origin_label",
 }
 
+# Derived formatter variables — computed from canonical fields rather than
+# copied.  ``origin_code`` resolves the two-letter origin transport tag from
+# ``source_platform``.
+_DERIVED_NAMES = frozenset({"sender_compact", "origin_code"})
+
 _ALL_KNOWN_NAMES = (
-    _CANONICAL_NAMES | frozenset(_PREFERRED_ALIASES.keys()) | {"sender_compact"}
+    _CANONICAL_NAMES | frozenset(_PREFERRED_ALIASES.keys()) | _DERIVED_NAMES
 )
+
+# Origin codes by source platform.  The tag names the ORIGIN transport of a
+# relayed message: ``[BC]`` marks a Bitchat source even on a Matrix target.
+# Unknown or absent platforms coalesce to the empty string, consistent with
+# the formatter's None-coalescing policy.
+_ORIGIN_CODES: dict[str, str] = {
+    "matrix": "MA",
+    "bitchat": "BC",
+    "telegram": "TG",
+    "discord": "DS",
+    "meshcore": "MC",
+    "meshtastic": "MT",
+    "lxmf": "LX",
+    "xmpp": "XM",
+    "simplexchat": "SC",
+    "chatmail": "CM",
+}
 
 
 # Constrained-display providers use exactly this common declaration.
@@ -233,6 +255,12 @@ def _build_variable_map(attr: RelayAttribution) -> dict[str, str]:
         canon[alias] = canon[canonical]
     # Compact display abbreviation uses Unicode code points, not bytes.
     canon["sender_compact"] = canon["source_sender_label_raw"][:5]
+    # Two-letter origin transport tag; unknown or absent platforms
+    # coalesce to the empty string.
+    platform = attr.source_platform
+    canon["origin_code"] = (
+        _ORIGIN_CODES.get(platform, "") if platform is not None else ""
+    )
 
     return canon
 

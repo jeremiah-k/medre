@@ -198,10 +198,12 @@ schema; baseline hash checks continue to protect every released artifact.
 
 The current adapter schema includes the optional Meshtastic
 `startup_packet_drain_seconds` field (default 15 seconds, zero disables), the
-optional Matrix `trusted_relays` field, and Telegram and Discord configurations.
-Telegram requires a nonempty `chat_allowlist`, and Discord requires a nonempty
-`channel_allowlist`. Both accept bot tokens supplied through the environment.
-These additions leave the canonical event and SQLite versions unchanged. Use
+optional Matrix `trusted_relays` field, and Telegram, Discord, and Bitchat
+configurations. Telegram requires a nonempty `chat_allowlist`, and Discord
+requires a nonempty `channel_allowlist`; both accept bot tokens supplied
+through the environment. Bitchat selects its headless backend explicitly and
+defaults to the bundled deterministic fake. These additions leave the
+canonical event and SQLite versions unchanged. Use
 the schema that matches the installation you are configuring. Both
 configuration schemas ship in current and frozen forms. Support bundles
 report the current runtime and adapter schemas when available. Future

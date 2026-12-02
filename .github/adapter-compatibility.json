@@ -2,7 +2,7 @@
   {
     "transport": "matrix",
     "repository": "jeremiah-k/medre-adapter-matrix",
-    "ref": "c3249ed2316c93539f43836c0268a0d2793f233d",
+    "ref": "734a3b32170b49f415ab95a408eff212c66626b8",
     "extras": "e2e",
     "local_integration": false,
     "distribution": "medre-adapter-matrix",
@@ -11,7 +11,7 @@
   {
     "transport": "meshtastic",
     "repository": "jeremiah-k/medre-adapter-meshtastic",
-    "ref": "fee59add50ea094066c328a3605a3bdffabe9d16",
+    "ref": "58423e735a80c789145ed143e25366525b224a7b",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-meshtastic"
@@ -72,5 +72,13 @@
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-discord"
+  },
+  {
+    "transport": "bitchat",
+    "repository": "jeremiah-k/medre-adapter-bitchat",
+    "ref": "88f8789690de3318259e9bd50aa87857095f7726",
+    "extras": "",
+    "local_integration": false,
+    "distribution": "medre-adapter-bitchat"
   }
 ]
