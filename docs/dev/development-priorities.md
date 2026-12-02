@@ -11,6 +11,19 @@ this program advances.
 
 ## Coordinated work program
 
+The next presentation increment verifies sender fidelity through installed
+provider registration, configured routes, and destination rendering. Use the
+result to promote adapter pins and reconcile the current schemas and samples.
+Release the common default formatter before providers depend on it. Qualify
+mesh-only routes, restart with a completed sibling, and attachment fallback
+against an explicitly recorded lab selection.
+
+The [compatibility manifest](../../.github/adapter-compatibility.json) records
+the selected adapter source revisions. Released wheels must satisfy their own
+declared dependencies. Record the lab and backend commits and independent
+receiver evidence for each tested configuration in the
+[native evidence index](native-evidence-index.json).
+
 | Order | Work package                                    | User-visible outcome                                                                                             | Acceptance boundary                                                                                                                                                                 |
 | ----- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 1     | Current recovery guidance                       | Explain whether each destination is waiting, active, uncertain or finished, and offer a scoped preview.          | Shared authority for recover/evidence, admitted-before-receipt work, no native resend, schema and SQLite/CLI regressions.                                                           |
@@ -91,6 +104,25 @@ reset, not silently discarded.
 
 ## Architecture decisions
 
+MEDRE remains independently installable. The supervisor, radio, and native
+sender vary by deployment. Core owns canonical admission, configured routing,
+retention, and durable work for each destination in all of them.
+
+| Deployment         | Process and transport ownership                                                                                                              |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Standalone         | The operator's service manager supervises MEDRE. Each adapter uses the configured native account or device.                                  |
+| Radio-only         | The service manager supervises MEDRE. Each selected radio endpoint owns its own link and identity.                                           |
+| openHop-managed    | openHop supervises the MEDRE service and owns the companion and radio it provides. MEDRE connects through the existing MeshCore adapter.     |
+| Shared Matrix room | Each bridge has its own supervisor and authenticated Matrix account. Each applies its own route policy and explicitly configured peer trust. |
+
+Adapters interpret native handoffs. Independent receiver observations establish
+recipient receipt. Recovery decisions remain scoped to the local owner and
+the exact destination and generation.
+
+- Continue qualifying the existing openHop managed service. Revisit a general
+  MEDRE event-plugin host under [G04](contract-gap-status.md#register) when two
+  independent deployments need the same transport-neutral decision and can
+  specify its authority, failure policy, and restart behavior.
 - Reuse `DeliveryAuthorityResolver` for present delivery state. Receipt append
   order remains historical evidence where a mutable generation owns the target.
 - Keep guidance read-only. Execution requires a separate decision interface;
