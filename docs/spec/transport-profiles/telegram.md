@@ -46,7 +46,9 @@ forum topics is supported. Replies, reactions, edits, deletes, attachments,
 typing, presence, and store-and-forward are unsupported. Telegram's documented
 4,096-character message budget is enforced before native submission.
 
-The renderer preserves source attribution in plain text and binds sends to the
+The renderer uses [composed source attribution](../routing-delivery.md#1754-renderer-lookup)
+when `relay_prefix` is unset. An empty string disables the prefix, and a
+nonempty template overrides it. The renderer binds sends to the
 allowlisted chat or topic address. Platform IDs stay in native metadata and
 correlation references rather than being inferred from visible text.
 

@@ -35,7 +35,7 @@
   {
     "transport": "xmpp",
     "repository": "jeremiah-k/medre-adapter-xmpp",
-    "ref": "a4baaff557912fe8902c8208816911616c6fff0c",
+    "ref": "83dddf3bc853fe8e688e04389c5c99ea0fdeb803",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-xmpp",
@@ -44,7 +44,7 @@
   {
     "transport": "chatmail",
     "repository": "jeremiah-k/medre-adapter-chatmail",
-    "ref": "3a71f66e6ea3af1584fd4c3fefa6e8992c41a1a6",
+    "ref": "ec8de04c609661306f3b5dbddc88ad1bea29c12e",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-chatmail"
@@ -52,7 +52,7 @@
   {
     "transport": "simplexchat",
     "repository": "jeremiah-k/medre-adapter-simplexchat",
-    "ref": "4c53bdacc4a7ace71c23e1de6edd22be6ca04c9a",
+    "ref": "248a9e1513171ba108344b0d074ddb0b4644dc0e",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-simplexchat"
@@ -60,7 +60,7 @@
   {
     "transport": "telegram",
     "repository": "jeremiah-k/medre-adapter-telegram",
-    "ref": "caea1cdb270f4aa0269d4eb6da37b199c97fdbd0",
+    "ref": "e2c089bff1131c88f3fb4fc5b70983bd0ef50366",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-telegram"
@@ -68,7 +68,7 @@
   {
     "transport": "discord",
     "repository": "jeremiah-k/medre-adapter-discord",
-    "ref": "90b612d76c5c908801b4b1ef8a043071de2608c7",
+    "ref": "8a8ee9e7e78de8bc18f90a48184f2494d4832019",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-discord"

@@ -767,9 +767,12 @@
           "description": "Operator-facing human-readable source label for relay prefixes."
         },
         "relay_prefix": {
-          "type": "string",
-          "default": "[{origin_label}] {sender}: ",
-          "description": "Relay prefix template prepended to outbound text. Placeholders resolve from per-message relay attribution: sender, sender_short, sender_id, sender_handle, platform, channel, route_id, origin_label (this transport declares no {nameN} truncation variables). An empty string disables prefixing. Unknown placeholders or formatting errors fail the delivery instead of emitting a malformed prefix."
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "description": "Outbound attribution. Omitted or null selects the composed default. An empty string disables it. A nonempty string is a strict relay template."
         },
         "metadata_embedding": {
           "type": "boolean",
@@ -862,9 +865,12 @@
           "description": "Operator-facing human-readable source label for relay prefixes."
         },
         "relay_prefix": {
-          "type": "string",
-          "default": "[{origin_label}] {sender}: ",
-          "description": "Relay prefix template prepended to outbound text. Placeholders resolve from per-message relay attribution: sender, sender_short, sender_id, sender_handle, platform, channel, route_id, origin_label (this transport declares no {nameN} truncation variables). An empty string disables prefixing. Unknown placeholders or formatting errors fail the delivery instead of emitting a malformed prefix."
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "description": "Outbound attribution. Omitted or null selects the composed default. An empty string disables it. A nonempty string is a strict relay template."
         },
         "native_sender_attribution": {
           "type": "boolean",
@@ -961,9 +967,12 @@
           "description": "Operator-facing human-readable source label for relay prefixes."
         },
         "relay_prefix": {
-          "type": "string",
-          "default": "[{origin_label}] {sender}: ",
-          "description": "Relay prefix template prepended to outbound text. Placeholders resolve from per-message relay attribution: sender, sender_short, sender_id, sender_handle, platform, channel, route_id, origin_label (this transport declares no {nameN} truncation variables). An empty string disables prefixing. Unknown placeholders or formatting errors fail the delivery instead of emitting a malformed prefix."
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "description": "Outbound attribution. Omitted or null selects the composed default. An empty string disables it. A nonempty string is a strict relay template."
         }
       },
       "required": [
@@ -998,6 +1007,19 @@
           "writeOnly": true,
           "default": "",
           "description": "BotFather bot token for the adapter instance; sensitive \u2014 supplied through the bridge environment, never exposed in diagnostics, logs, or errors."
+        },
+        "origin_label": {
+          "type": "string",
+          "default": "",
+          "description": "Operator-facing human-readable source label for relay prefixes."
+        },
+        "relay_prefix": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "description": "Outbound attribution. Omitted or null selects the composed default. An empty string disables it. A nonempty string is a strict relay template."
         }
       },
       "required": [
@@ -1033,6 +1055,19 @@
           "writeOnly": true,
           "default": "",
           "description": "Discord bot token for the adapter instance; sensitive \u2014 supplied through the bridge environment, never exposed in diagnostics, logs, or errors."
+        },
+        "origin_label": {
+          "type": "string",
+          "default": "",
+          "description": "Operator-facing human-readable source label for relay prefixes."
+        },
+        "relay_prefix": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "description": "Outbound attribution. Omitted or null selects the composed default. An empty string disables it. A nonempty string is a strict relay template."
         }
       },
       "required": [
