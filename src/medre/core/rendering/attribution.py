@@ -30,6 +30,7 @@ __all__ = [
     "build_relay_attribution",
     "format_relay_prefix",
     "format_checked_relay_prefix",
+    "format_default_relay_prefix",
     "validate_relay_prefix",
     "resolve_relay_attribution",
     "TRUNCATABLE_RELAY_LABELS",
@@ -257,10 +258,7 @@ def _build_variable_map(attr: RelayAttribution) -> dict[str, str]:
     canon["sender_compact"] = canon["source_sender_label_raw"][:5]
     # Two-letter origin transport tag; unknown or absent platforms
     # coalesce to the empty string.
-    platform = attr.source_platform
-    canon["origin_code"] = (
-        _ORIGIN_CODES.get(platform, "") if platform is not None else ""
-    )
+    canon["origin_code"] = _ORIGIN_CODES.get(attr.source_platform or "", "")
 
     return canon
 
@@ -468,6 +466,60 @@ def format_checked_relay_prefix(
             formatting_error=f"unsupported placeholder {field!r}",
         )
     return format_relay_prefix(template, attr, truncatable=truncatable)
+
+
+def format_default_relay_prefix(
+    attr: RelayAttribution, *, target_platform: str, compact_sender: bool = False
+) -> PrefixFormatterResult:
+    """Format the composed default for an already-resolved attribution snapshot.
+
+    Known foreign sources carry the origin code and any resolved origin label.
+    Same-transport and unknown sources carry the sender alone. Compact displays
+    use five Unicode code points for tagged senders and prefer the short label
+    for untagged senders. Destination escaping and the final message budget
+    remain the renderer's responsibility.
+    """
+    code = (
+        _ORIGIN_CODES.get(attr.source_platform or "", "")
+        if attr.source_platform != target_platform
+        else ""
+    )
+    use_short = compact_sender and not code
+    full_label, short_label = attr.source_sender_label, attr.source_sender_short_label
+    labels = (short_label, full_label) if use_short else (full_label, short_label)
+    candidates = (
+        *labels,
+        attr.source_sender_id,
+        attr.source_transport,
+        attr.source_adapter_id,
+    )
+    sender = next(
+        (
+            value
+            for value in candidates
+            if value and value.strip() and value.isprintable()
+        ),
+        None,
+    )
+    if sender is None:
+        return format_checked_relay_prefix("", attr)
+
+    if use_short:
+        return format_checked_relay_prefix(
+            "{sender_short}: ", replace(attr, source_sender_short_label=sender)
+        )
+
+    resolved = replace(attr, source_sender_label=sender)
+    if not code:
+        return format_checked_relay_prefix("{sender}: ", resolved)
+
+    sender_variable = "{sender5}" if compact_sender else "{sender}"
+    origin = "/{origin_label}" if attr.source_origin_label else ""
+    return format_checked_relay_prefix(
+        f"[{code}] {sender_variable}{origin}: ",
+        resolved,
+        truncatable=TRUNCATABLE_RELAY_LABELS if compact_sender else (),
+    )
 
 
 def validate_relay_prefix(
