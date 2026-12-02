@@ -47,9 +47,11 @@ deletions, reactions, typing, presence, and puppeting are unsupported. Private
 group support chats and live partial messages do not enter fresh-message
 admission.
 
-The compatibility renderer applies source attribution and the configured relay
-prefix to plain text. Its configured limit defaults to 16,384 UTF-8 bytes and is
-enforced before native submission.
+The compatibility renderer applies source attribution to plain text. It uses
+[composed source attribution](../routing-delivery.md#1754-renderer-lookup)
+when `relay_prefix` is unset; an empty string disables the prefix, and a
+nonempty template overrides it. Its configured limit defaults to 16,384 UTF-8
+bytes and is enforced before native submission.
 
 ## Admission, recovery, and evidence
 
