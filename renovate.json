@@ -155,6 +155,42 @@
     },
     {
       "customType": "regex",
+      "description": "Track medre-adapter-telegram main in the adapter compatibility snapshot",
+      "managerFilePatterns": ["/^\\.github/adapter-compatibility\\.json$/"],
+      "matchStrings": [
+        "\"transport\": \"telegram\",[\\s\\S]*?\"ref\": \"(?<currentDigest>[0-9a-f]{40})\""
+      ],
+      "datasourceTemplate": "git-refs",
+      "depNameTemplate": "medre-adapter-telegram",
+      "packageNameTemplate": "https://github.com/jeremiah-k/medre-adapter-telegram",
+      "currentValueTemplate": "main"
+    },
+    {
+      "customType": "regex",
+      "description": "Track medre-adapter-discord main in the adapter compatibility snapshot",
+      "managerFilePatterns": ["/^\\.github/adapter-compatibility\\.json$/"],
+      "matchStrings": [
+        "\"transport\": \"discord\",[\\s\\S]*?\"ref\": \"(?<currentDigest>[0-9a-f]{40})\""
+      ],
+      "datasourceTemplate": "git-refs",
+      "depNameTemplate": "medre-adapter-discord",
+      "packageNameTemplate": "https://github.com/jeremiah-k/medre-adapter-discord",
+      "currentValueTemplate": "main"
+    },
+    {
+      "customType": "regex",
+      "description": "Track medre-adapter-bitchat main in the adapter compatibility snapshot",
+      "managerFilePatterns": ["/^\\.github/adapter-compatibility\\.json$/"],
+      "matchStrings": [
+        "\"transport\": \"bitchat\",[\\s\\S]*?\"ref\": \"(?<currentDigest>[0-9a-f]{40})\""
+      ],
+      "datasourceTemplate": "git-refs",
+      "depNameTemplate": "medre-adapter-bitchat",
+      "packageNameTemplate": "https://github.com/jeremiah-k/medre-adapter-bitchat",
+      "currentValueTemplate": "main"
+    },
+    {
+      "customType": "regex",
       "description": "Track Trunk CLI, plugins and linters from their declared upstream package sources",
       "managerFilePatterns": ["/^\\.trunk/trunk\\.yaml$/"],
       "matchStrings": [
@@ -216,7 +252,10 @@
         "medre-adapter-lxmf",
         "medre-adapter-xmpp",
         "medre-adapter-simplexchat",
-        "medre-adapter-chatmail"
+        "medre-adapter-chatmail",
+        "medre-adapter-telegram",
+        "medre-adapter-discord",
+        "medre-adapter-bitchat"
       ],
       "matchUpdateTypes": ["pin", "digest", "pinDigest"],
       "automerge": true
@@ -230,7 +269,10 @@
         "medre-adapter-lxmf",
         "medre-adapter-xmpp",
         "medre-adapter-simplexchat",
-        "medre-adapter-chatmail"
+        "medre-adapter-chatmail",
+        "medre-adapter-telegram",
+        "medre-adapter-discord",
+        "medre-adapter-bitchat"
       ],
       "groupName": "medre family"
     },

@@ -51,3 +51,41 @@ def test_renovate_extracts_every_annotated_tool_pin():
     registry = config["customDatasources"]["trunk-cli"]["defaultRegistryUrlTemplate"]
     assert registry in (ROOT / ".trunk/trunk").read_text()
     assert config["customDatasources"]["trunk-cli"]["format"] == "yaml"
+
+
+def test_renovate_tracks_every_pin_in_the_adapter_family():
+    manifest_path = ".github/adapter-compatibility.json"
+    manifest = (ROOT / manifest_path).read_text()
+    entries = json.loads(manifest)
+    config = json.loads((ROOT / "renovate.json").read_text())
+    managers = {
+        item["depNameTemplate"]: item
+        for item in config["customManagers"]
+        if item.get("datasourceTemplate") == "git-refs"
+        and item["managerFilePatterns"] == [r"/^\.github/adapter-compatibility\.json$/"]
+    }
+    distributions = {entry["distribution"] for entry in entries}
+    assert managers.keys() == distributions
+    for entry in entries:
+        manager = managers[entry["distribution"]]
+        assert manager["currentValueTemplate"] == "main"
+        assert (
+            manager["packageNameTemplate"]
+            == f"https://github.com/{entry['repository']}"
+        )
+        pattern = manager["matchStrings"][0].replace(
+            "(?<currentDigest>", "(?P<currentDigest>"
+        )
+        assert re.findall(pattern, manifest) == [entry["ref"]]
+    family = next(
+        rule
+        for rule in config["packageRules"]
+        if rule.get("groupName") == "medre family"
+    )
+    assert set(family["matchDepNames"]) == distributions
+    assert any(
+        rule.get("automerge")
+        and set(rule.get("matchDepNames", ())) >= distributions
+        and "digest" in rule.get("matchUpdateTypes", ())
+        for rule in config["packageRules"]
+    )
