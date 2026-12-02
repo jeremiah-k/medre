@@ -585,10 +585,10 @@ class TestLxmfRelayPrefixWiring:
         assert "lxmf_a" in renderer._configs
         assert renderer._configs["lxmf_a"].relay_prefix == ("[{sender}] ")
 
-    def test_empty_configs_default_when_not_configured(
+    def test_composed_prefix_default_reaches_renderer(
         self, tmp_paths: MedrePaths
     ) -> None:
-        """Default empty prefix when relay_prefix is not set."""
+        """The renderer receives the composed default when relay_prefix is omitted."""
         lxmf_cfg = LxmfConfig(
             adapter_id="lxmf_b",
             connection_type="fake",
@@ -609,7 +609,7 @@ class TestLxmfRelayPrefixWiring:
         renderer = self._find_lxmf_renderer(app)
         assert renderer is not None
         assert "lxmf_b" in renderer._configs
-        assert renderer._configs["lxmf_b"].relay_prefix == ""
+        assert renderer._configs["lxmf_b"].relay_prefix is None
 
     def test_multi_lxmf_adapters_each_get_own_config(
         self, tmp_paths: MedrePaths

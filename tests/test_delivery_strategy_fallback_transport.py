@@ -384,7 +384,7 @@ class TestLxmflFallbackText:
 
         result = await renderer.render(event, ctx)
 
-        assert result.payload.get("content") == "hello lxmf"
+        assert result.payload.get("content") == "node-1: hello lxmf"
         assert result.fallback_applied is None
 
 

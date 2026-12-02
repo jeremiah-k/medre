@@ -77,6 +77,8 @@ def make_context(
 def make_meshtastic_renderer(
     adapter_id: str = "mesh-target",
     max_text_bytes: int = 227,
+    *,
+    relay_prefix: str | None = None,
 ) -> MeshtasticRenderer:
     from medre.adapters.meshtastic.renderer import MeshtasticRenderer
     from medre.config.adapters.meshtastic import MeshtasticConfig
@@ -84,6 +86,7 @@ def make_meshtastic_renderer(
     config = MeshtasticConfig(
         adapter_id=adapter_id,
         max_text_bytes=max_text_bytes,
+        relay_prefix=relay_prefix,
     )
     return MeshtasticRenderer(configs={adapter_id: config})
 
@@ -91,6 +94,8 @@ def make_meshtastic_renderer(
 def make_meshcore_renderer(
     adapter_id: str = "mc-target",
     max_text_bytes: int = 512,
+    *,
+    relay_prefix: str | None = None,
 ) -> MeshCoreRenderer:
     from medre.adapters.meshcore.renderer import MeshCoreRenderer
     from medre.config.adapters.meshcore import MeshCoreConfig
@@ -98,6 +103,7 @@ def make_meshcore_renderer(
     config = MeshCoreConfig(
         adapter_id=adapter_id,
         max_text_bytes=max_text_bytes,
+        relay_prefix=relay_prefix,
     )
     return MeshCoreRenderer(configs={adapter_id: config})
 

@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from medre.core.events import EventRelation
 from medre.core.rendering.evidence import (
     RenderingEvidence,
@@ -37,21 +39,16 @@ from tests.helpers.rendering_evidence import (
 class TestByteTruncationEdgeCases:
     """Edge cases for byte truncation metadata."""
 
-    async def test_zero_byte_budget_produces_empty_text(self) -> None:
-        """Zero max_text_bytes renders empty text with correct metadata."""
+    async def test_zero_byte_budget_refuses_body(self) -> None:
+        """A zero byte budget cannot produce rendering evidence."""
         renderer = make_meshcore_renderer(max_text_bytes=0)
         event = make_event(payload={"text": "hello"})
         ctx = make_context(
             target_adapter="mc-target",
             target_platform="meshcore",
         )
-        result = await renderer.render(event, ctx)
-
-        assert result.payload["text"] == ""
-        assert result.truncated is True
-        assert isinstance(result.metadata["original_text_bytes"], int)
-        assert result.metadata["original_text_bytes"] > 0
-        assert result.metadata["rendered_text_bytes"] == 0
+        with pytest.raises(ValueError, match="no room for the message body"):
+            await renderer.render(event, ctx)
 
     async def test_multibyte_utf8_not_split(self) -> None:
         """UTF-8 multi-byte characters are never split in truncation.
@@ -59,7 +56,7 @@ class TestByteTruncationEdgeCases:
         Uses MeshCore renderer (no prefix formatting) to get clean output.
         """
         text = "🎉" * 50  # 200 bytes
-        renderer = make_meshcore_renderer(max_text_bytes=10)
+        renderer = make_meshcore_renderer(max_text_bytes=10, relay_prefix="")
         event = make_event(payload={"text": text})
         ctx = make_context(
             target_adapter="mc-target",
@@ -73,22 +70,20 @@ class TestByteTruncationEdgeCases:
         assert isinstance(result.metadata["rendered_text_bytes"], int)
         assert result.metadata["rendered_text_bytes"] == 8
 
-    async def test_meshcore_zero_byte_budget(self) -> None:
-        """MeshCore with zero byte budget also produces empty text."""
+    async def test_zero_byte_budget_with_attribution_is_refused(self) -> None:
+        """Attribution cannot produce a result in a zero byte budget."""
         renderer = make_meshcore_renderer(max_text_bytes=0)
         event = make_event(payload={"text": "data"})
         ctx = make_context(
             target_adapter="mc-target",
             target_platform="meshcore",
         )
-        result = await renderer.render(event, ctx)
-
-        assert result.payload["text"] == ""
-        assert result.truncated is True
+        with pytest.raises(ValueError, match="no room for the message body"):
+            await renderer.render(event, ctx)
 
     async def test_context_byte_budget_overrides_config(self) -> None:
         """RenderingContext.max_text_bytes takes precedence over config."""
-        renderer = make_meshcore_renderer(max_text_bytes=1000)
+        renderer = make_meshcore_renderer(max_text_bytes=1000, relay_prefix="")
         event = make_event(payload={"text": "D" * 100})
         ctx = make_context(
             target_adapter="mc-target",
@@ -152,7 +147,7 @@ class TestMeshCoreByteBudgetTruncationEvidence:
 
     async def test_meshcore_context_budget_overrides_config_evidence(self) -> None:
         """MeshCore respects context budget over config, reflected in evidence."""
-        renderer = make_meshcore_renderer(max_text_bytes=1000)
+        renderer = make_meshcore_renderer(max_text_bytes=1000, relay_prefix="")
         event = make_event(payload={"text": "B" * 100})
         ctx = make_context(
             target_adapter="mc-target",
@@ -173,7 +168,7 @@ class TestMeshCoreByteBudgetTruncationEvidence:
     async def test_meshcore_multibyte_truncation_evidence(self) -> None:
         """MeshCore truncation with multi-byte UTF-8 produces safe evidence."""
         text = "🎉" * 50  # 200 bytes
-        renderer = make_meshcore_renderer(max_text_bytes=10)
+        renderer = make_meshcore_renderer(max_text_bytes=10, relay_prefix="")
         event = make_event(payload={"text": text})
         ctx = make_context(
             target_adapter="mc-target",
@@ -190,24 +185,16 @@ class TestMeshCoreByteBudgetTruncationEvidence:
         assert evidence.rendered_text_bytes == 8
         assert evidence.original_text_bytes == 200
 
-    async def test_meshcore_zero_budget_evidence(self) -> None:
-        """MeshCore zero byte budget produces empty text with correct evidence."""
+    async def test_meshcore_zero_budget_has_no_rendering_result(self) -> None:
+        """A refused render supplies no successful truncation evidence."""
         renderer = make_meshcore_renderer(max_text_bytes=0)
         event = make_event(payload={"text": "hello"})
         ctx = make_context(
             target_adapter="mc-target",
             target_platform="meshcore",
         )
-        result = await renderer.render(event, ctx)
-        evidence = RenderingEvidence.from_context_and_result(
-            renderer_name="meshcore",
-            ctx=ctx,
-            result=result,
-        )
-        assert evidence.truncated is True
-        assert evidence.rendered_text_bytes == 0
-        assert evidence.original_text_bytes is not None
-        assert evidence.original_text_bytes > 0
+        with pytest.raises(ValueError, match="no room for the message body"):
+            await renderer.render(event, ctx)
 
 
 # ===================================================================
@@ -232,7 +219,9 @@ class TestLxmfBudgetEnforcement:
 
         assert result.truncated is True
         assert len(str(result.payload["content"])) == 16384
-        assert result.metadata["original_length"] == 20000
+        assert result.metadata["original_length"] == len(
+            f"{event.source_transport_id}: {long_text}"
+        )
 
     async def test_lxmf_no_truncation_when_under_budget(self) -> None:
         """LXMF renderer does not truncate when text fits within budget."""
@@ -247,8 +236,10 @@ class TestLxmfBudgetEnforcement:
         result = await renderer.render(event, ctx)
 
         assert result.truncated is False
-        assert result.payload["content"] == short_text
-        assert result.metadata["original_length"] == len(short_text)
+        assert result.payload["content"] == f"{event.source_transport_id}: {short_text}"
+        assert result.metadata["original_length"] == len(
+            f"{event.source_transport_id}: {short_text}"
+        )
 
     async def test_lxmf_no_truncation_without_budget(self) -> None:
         """LXMF renderer does not truncate when max_text_chars is None."""
@@ -263,7 +254,7 @@ class TestLxmfBudgetEnforcement:
         result = await renderer.render(event, ctx)
 
         assert result.truncated is False
-        assert result.payload["content"] == long_text
+        assert result.payload["content"] == f"{event.source_transport_id}: {long_text}"
 
     async def test_lxmf_truncation_evidence_records_metrics(self) -> None:
         """LXMF truncation evidence records original and rendered metrics."""
@@ -284,7 +275,9 @@ class TestLxmfBudgetEnforcement:
 
         assert evidence.truncated is True
         assert evidence.max_text_chars == 100
-        assert evidence.original_text_chars == 20000
+        assert evidence.original_text_chars == len(
+            f"{event.source_transport_id}: {long_text}"
+        )
         assert evidence.rendered_text_chars is not None
         assert evidence.rendered_text_chars == 100
 
@@ -506,7 +499,7 @@ class TestRenderingResultTruncationMetadata:
 
     async def test_meshtastic_truncation_records_actual_truncation(self) -> None:
         """When text exceeds byte budget, truncation metadata reports it."""
-        renderer = make_meshtastic_renderer(max_text_bytes=10)
+        renderer = make_meshtastic_renderer(max_text_bytes=10, relay_prefix="")
         event = make_event(payload={"text": "A" * 100})
         ctx = make_context(
             target_adapter="mesh-target",
@@ -540,7 +533,7 @@ class TestRenderingResultTruncationMetadata:
 
     async def test_meshcore_truncation_records_actual_truncation(self) -> None:
         """When MeshCore text exceeds byte budget, metadata reports it."""
-        renderer = make_meshcore_renderer(max_text_bytes=5)
+        renderer = make_meshcore_renderer(max_text_bytes=5, relay_prefix="")
         event = make_event(payload={"text": "B" * 50})
         ctx = make_context(
             target_adapter="mc-target",
@@ -568,7 +561,7 @@ class TestRenderingResultTruncationMetadata:
 
     async def test_byte_budget_from_context_overrides_config(self) -> None:
         """RenderingContext.max_text_bytes overrides the adapter config budget."""
-        renderer = make_meshtastic_renderer(max_text_bytes=500)
+        renderer = make_meshtastic_renderer(max_text_bytes=500, relay_prefix="")
         event = make_event(payload={"text": "C" * 100})
         ctx = make_context(
             target_adapter="mesh-target",

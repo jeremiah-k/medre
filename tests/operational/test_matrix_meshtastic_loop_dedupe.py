@@ -10,6 +10,7 @@ All tests use fakes -- no real Matrix homeserver, no real Meshtastic radio.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -334,7 +335,7 @@ class TestByteBudgetTruncation:
 
     @pytest.mark.asyncio
     async def test_multibyte_utf8_truncation_safe(self) -> None:
-        config = _make_meshtastic_config(max_text_bytes=10)
+        config = replace(_make_meshtastic_config(max_text_bytes=10), relay_prefix="")
         renderer = MeshtasticRenderer(configs={"test_mesh": config})
         event = _matrix_inbound_event(body="\U0001f389\U0001f38a\U0001f381\U0001f388")
         ctx = _mesh_rendering_context(max_text_bytes=10)
@@ -342,8 +343,8 @@ class TestByteBudgetTruncation:
         result = await renderer.render(event, ctx)
         text = result.payload["text"]
         decoded = text.encode("utf-8").decode("utf-8")
-        assert decoded == text
-        assert len(text.encode("utf-8")) <= 10
+        assert decoded == "🎉🎊"
+        assert len(text.encode("utf-8")) == 8
 
     @pytest.mark.asyncio
     async def test_truncation_metadata_in_result(self) -> None:

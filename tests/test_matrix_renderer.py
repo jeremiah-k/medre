@@ -887,7 +887,7 @@ class TestMatrixFallbackText:
             RenderingContext(
                 target_adapter="matrix-1",
                 delivery_strategy="fallback_text",
-                max_text_chars=5,
+                max_text_chars=len(prefix) + 1,
             ),
         )
         # original_length should be the full prefixed body length

@@ -441,17 +441,15 @@ class TestEmptyPayloadHandling:
         assert content["msgtype"] == "m.text"
 
     @pytest.mark.asyncio
-    async def test_empty_payload_meshcore(self) -> None:
-        """Empty payload produces empty text for MeshCore target."""
+    async def test_empty_payload_meshcore_is_refused(self) -> None:
+        """MeshCore requires authored body text or a relation fallback."""
         event = _make_event(
             source_adapter="matrix-src",
             payload={},
         )
         pipeline = _make_pipeline()
-        result = await _render(pipeline, event, "meshcore-target", "meshcore")
-
-        assert result.payload["text"] == ""
-        assert result.payload["channel_index"] == 0
+        with pytest.raises(ValueError, match="requires a nonempty body"):
+            await _render(pipeline, event, "meshcore-target", "meshcore")
 
     @pytest.mark.asyncio
     async def test_empty_payload_lxmf(self) -> None:

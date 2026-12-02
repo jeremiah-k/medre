@@ -35,21 +35,28 @@ SOURCE_CHANNEL = CHANNELS["simplexchat"]
 BODY = "Hello from SimpleX"
 
 # A wire field and the omitted-prefix output for each pinned destination.
-# MeshCore and LXMF still use the empty default on this selection.
 EXPECTED = {
     "bitchat": ("text", "[SC] Alice/Source Room: "),
     "chatmail": ("text", "[SC] Alice/Source Room: "),
     "discord": ("text", "[SC] Alice/Source Room: "),
-    "lxmf": ("content", ""),
+    "lxmf": ("content", "[SC] Alice/Source Room: "),
     "matrix": ("body", "[SC] Alice/Source Room: "),
-    "meshcore": ("text", ""),
+    "meshcore": ("text", "[SC] Alice/Source Room: "),
     "meshtastic": ("text", "[SC] Alice/Source Room: "),
     "simplexchat": ("text", "Alice: "),
     "telegram": ("text", "[SC] Alice/Source Room: "),
     "xmpp": ("body", "[SC] Alice/Source Room: "),
 }
 # Providers whose current schema adds or changes the nullable prefix field.
-NULLABLE_PREFIX_TARGETS = ("chatmail", "discord", "simplexchat", "telegram", "xmpp")
+NULLABLE_PREFIX_TARGETS = (
+    "chatmail",
+    "discord",
+    "lxmf",
+    "meshcore",
+    "simplexchat",
+    "telegram",
+    "xmpp",
+)
 
 
 def _runtime_for(

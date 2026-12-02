@@ -141,7 +141,7 @@ async def test_meshcore_direct_no_reply_id() -> None:
     result = await renderer.render(event, _meshcore_ctx())
 
     assert "reply_id" not in result.payload
-    assert result.payload.get("text") == "hello"
+    assert result.payload.get("text") == "node-1: hello"
 
 
 async def test_meshcore_direct_no_emoji() -> None:
@@ -201,7 +201,7 @@ async def test_meshcore_no_relations_plain_text() -> None:
     event = _event()
     result = await renderer.render(event, _meshcore_ctx())
 
-    assert result.payload.get("text") == "hello"
+    assert result.payload.get("text") == "node-1: hello"
 
 
 # ===========================================================================
@@ -250,7 +250,7 @@ async def test_lxmf_direct_no_inline_relation_text() -> None:
 
     content = str(result.payload.get("content", ""))
     assert "[replying to:" not in content
-    assert content == "hello"
+    assert content == "node-1: hello"
 
 
 # ---------------------------------------------------------------------------
@@ -305,7 +305,7 @@ async def test_lxmf_no_relations_plain_text() -> None:
     event = _event()
     result = await renderer.render(event, _lxmf_ctx())
 
-    assert result.payload.get("content") == "hello"
+    assert result.payload.get("content") == "node-1: hello"
 
 
 async def test_lxmf_no_relations_envelope_empty_relations() -> None:

@@ -127,7 +127,7 @@ class TestRenderingResultSerialization:
 
     async def test_truncation_metadata_json_serializable(self) -> None:
         """Byte truncation metadata (int values) serializes cleanly."""
-        renderer = make_meshtastic_renderer(max_text_bytes=10)
+        renderer = make_meshtastic_renderer(max_text_bytes=10, relay_prefix="")
         event = make_event(payload={"text": "A" * 100})
         ctx = make_context(
             target_adapter="mesh-target",
