@@ -34,10 +34,12 @@ monotonicity), 7 (strict schema refusal).
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -625,6 +627,36 @@ async def test_unknown_schema_refusal_unexpected_table_refuses_open_and_worker_c
 # CorruptContentThroughRealStorage
 
 
+async def _start_with_corrupt_candidates(
+    store: SQLiteStorage, worker: ContentCollectionWorker, first_index: int
+) -> None:
+    seeded = asyncio.Event()
+    page = store.page_collection_candidates
+
+    async def page_after_seed(**selection: Any):
+        await seeded.wait()
+        return await page(**selection)
+
+    # The worker establishes its real epoch first. Hold paging until the
+    # entire corrupt cohort is visible so all three refusals share one sweep.
+    with patch.object(store, "page_collection_candidates", page_after_seed):
+        try:
+            await worker.start()
+            await wait_for_worker_epoch(worker)
+            for index in range(first_index, first_index + 3):
+                event_id = f"corrupt-{index}"
+                await _seed(
+                    store, event_id, f"2026-11-02T10:0{index}:00+00:00", body=None
+                )
+                await store._write(
+                    "INSERT INTO event_body_content(event_id,field,body,created_at) "
+                    "VALUES (?, 'body', ?, '2026-11-02')",
+                    (event_id, f"DO-NOT-DELETE-{event_id}"),
+                )
+        finally:
+            seeded.set()
+
+
 async def test_corrupt_content_through_real_storage_three_consecutive_corrupt_events_restrict_the_worker(
     tmp_path,
 ) -> None:
@@ -645,19 +677,7 @@ async def test_corrupt_content_through_real_storage_three_consecutive_corrupt_ev
             ContentRetentionPolicy(mode="relay-only", interval_seconds=1),
             now=FakeClock(),
         )
-        # The started worker establishes its own epoch on the empty
-        # store first; the corrupt events are admitted after that
-        # boundary so the selector pages them.
-        await worker.start()
-        await wait_for_worker_epoch(worker)
-        for index in range(3):
-            event_id = f"corrupt-{index}"
-            await _seed(store, event_id, f"2026-11-02T10:0{index}:00+00:00", body=None)
-            await store._write(
-                "INSERT INTO event_body_content(event_id,field,body,created_at) "
-                "VALUES (?, 'body', ?, '2026-11-02')",
-                (event_id, f"DO-NOT-DELETE-{event_id}"),
-            )
+        await _start_with_corrupt_candidates(store, worker, first_index=0)
         assert await wait_until(lambda: worker.state.restricted, timeout=5.0)
         assert worker.state.failed == 3
         assert worker.state.running is False
@@ -684,22 +704,8 @@ async def test_corrupt_content_through_real_storage_three_consecutive_corrupt_ev
             FakeClock(),
             policy=ContentRetentionPolicy(mode="relay-only", interval_seconds=1),
         )
-        await worker2.start()
         try:
-            await wait_for_worker_epoch(worker2)
-            for index in range(3, 6):
-                event_id = f"corrupt-{index}"
-                await _seed(
-                    restarted,
-                    event_id,
-                    f"2026-11-02T10:0{index}:00+00:00",
-                    body=None,
-                )
-                await restarted._write(
-                    "INSERT INTO event_body_content(event_id,field,body,created_at) "
-                    "VALUES (?, 'body', ?, '2026-11-02')",
-                    (event_id, f"DO-NOT-DELETE-{event_id}"),
-                )
+            await _start_with_corrupt_candidates(restarted, worker2, first_index=3)
             assert await wait_until(lambda: worker2.state.restricted, timeout=5.0)
             assert worker2.state.failed == 3
             assert record2.collects == [f"corrupt-{i}" for i in range(3, 6)]
