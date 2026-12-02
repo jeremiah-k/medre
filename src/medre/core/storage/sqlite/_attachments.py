@@ -1,4 +1,4 @@
-"""Retained attachment content access for ``SQLiteStorage``.
+"""Attachment write validation and retained-content access for SQLite.
 
 Loading is association-scoped: an event may only read the content it was
 admitted with, and every load re-verifies size and digest.  Missing or
@@ -16,11 +16,19 @@ import hashlib
 import threading
 from typing import TYPE_CHECKING, Any
 
+from medre.core.events.attachments import (
+    AttachmentDescriptorError,
+    attachment_descriptor_from_event_payload,
+)
+from medre.core.events.kinds import EventKind
 from medre.core.ingress import (
     AttachmentPolicyState,
     StoredAttachmentContent,
 )
 from medre.core.ingress.content import AttachmentContentUnavailableError
+
+if TYPE_CHECKING:
+    from medre.core.events import CanonicalEvent
 
 _SELECT_ASSOCIATION = """
 SELECT a.content_ref AS association_ref, b.content_ref AS blob_ref,
@@ -29,6 +37,17 @@ FROM event_attachment_associations a
 LEFT JOIN attachment_blobs b ON b.content_ref = a.content_ref
 WHERE a.event_id = ?
 """
+
+
+def validate_attachment_without_bytes(event: CanonicalEvent) -> None:
+    """Validate descriptor-only writes before they reach SQLite."""
+    if event.event_kind != EventKind.MESSAGE_FILE:
+        return
+    descriptor = attachment_descriptor_from_event_payload(event.payload)
+    if descriptor is not None and descriptor.retained:
+        raise AttachmentDescriptorError(
+            "a retained attachment requires atomic admission with bytes"
+        )
 
 
 class _AttachmentsMixin:

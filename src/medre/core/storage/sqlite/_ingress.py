@@ -30,6 +30,7 @@ from medre.core.ingress import (
 )
 from medre.core.ingress.types import AttachmentAdmissionFact
 from medre.core.storage.backend import DuplicateEventError, StorageError
+from medre.core.storage.sqlite._attachments import validate_attachment_without_bytes
 from medre.core.storage.sqlite._content_identity import (
     body_admission_op,
     body_content_ops,
@@ -183,6 +184,8 @@ class _IngressMixin:
             raise ValueError(f"unsupported ingress provenance: {provenance!r}")
         if inbound_ref is not None and inbound_ref.event_id != event.event_id:
             raise ValueError("inbound_ref.event_id must match event.event_id")
+        if attachment is None:
+            validate_attachment_without_bytes(event)
 
         observed_at = datetime.now(timezone.utc)
         now = observed_at.isoformat(timespec="microseconds")

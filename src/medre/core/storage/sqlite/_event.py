@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, AsyncGenerator
 
 from medre.core.events import CanonicalEvent, EventRelation
 from medre.core.storage.backend import EventFilter
+from medre.core.storage.sqlite._attachments import validate_attachment_without_bytes
 from medre.core.storage.sqlite._content_identity import (
     body_admission_op,
     body_content_ops,
@@ -70,6 +71,7 @@ class _EventMixin:
 
         Authority: **create** (append-only).
         """
+        validate_attachment_without_bytes(event)
         snr = event.source_native_ref
         ops: list[tuple[str, tuple[Any, ...]]] = [
             (

@@ -1085,7 +1085,8 @@ class StorageBackend(Protocol):
 
         Authority: **create** (append-only).  Raises
         :class:`DuplicateEventError` when *event.event_id* already exists
-        in the store.
+        in the store. A supplied ``message.file`` descriptor must be
+        unavailable because this method does not admit bytes.
         """
         ...
 
@@ -1212,7 +1213,8 @@ class StorageBackend(Protocol):
 
         When *attachment* bytes are supplied, the event's content blob,
         event/content association, and payload descriptor rewrite commit in
-        the same transaction, bounded by *attachment_limits*.
+        the same transaction, bounded by *attachment_limits*. Without bytes,
+        a supplied ``message.file`` descriptor must be unavailable.
 
         When *content_deadline* is supplied, the mandatory content
         dependency deadline and the immutable event ceiling row commit in

@@ -24,6 +24,7 @@ import hashlib
 from datetime import UTC, datetime
 
 import pytest
+from msgspec import structs
 
 from medre.core.events.attachments import (
     ATTACHMENT_KINDS,
@@ -254,6 +255,53 @@ async def _admit(
 
 
 class TestAtomicAdmission:
+    @pytest.mark.parametrize("durable", [False, True], ids=["append", "admit"])
+    @pytest.mark.parametrize(
+        "claims_retention", [False, True], ids=["pending", "retained"]
+    )
+    async def test_file_writes_without_bytes_require_unavailable_descriptor(
+        self, temp_storage: SQLiteStorage, durable: bool, claims_retention: bool
+    ) -> None:
+        declared = _declared()
+        event = _file_event("evt-without-bytes", declared)
+        if claims_retention:
+            event = structs.replace(
+                event,
+                payload={
+                    **event.payload,
+                    "attachment": declared.with_retained_content(
+                        "sha256:" + "a" * 64, 11
+                    ).to_payload(),
+                },
+            )
+
+        async def write(candidate: CanonicalEvent) -> None:
+            if durable:
+                await temp_storage.admit_ingress(candidate, None, "live")
+            else:
+                await temp_storage.append(candidate)
+
+        with pytest.raises(AttachmentDescriptorError):
+            await write(event)
+        assert not await temp_storage.event_exists(event.event_id)
+        assert not await temp_storage.count_ingress_work_by_status()
+        assert await temp_storage.attachment_retained_bytes() == 0
+
+        unavailable = structs.replace(
+            event,
+            payload={
+                **event.payload,
+                "attachment": declared.with_unavailable("not_retained").to_payload(),
+            },
+        )
+        await write(unavailable)
+        stored = await temp_storage.read_event_for_replay(
+            event.event_id, now=datetime.now(UTC)
+        )
+        assert stored.event is not None
+        assert stored.event.payload["attachment"] == unavailable.payload["attachment"]
+        assert await temp_storage.attachment_retained_bytes() == 0
+
     async def test_retained_admission_associates_verified_bytes(self) -> None:
         storage = SQLiteStorage(":memory:")
         await storage.initialize()

@@ -22,9 +22,9 @@ Descriptor states are explicit:
   was never verified against retained bytes.
 * **declared (in-flight only)** — the wire-declared form produced by a
   decoding adapter before retention is decided.  It never persists: core
-  admission rewrites it to a retained descriptor when bytes are admitted
-  atomically, and the adapter rewrites it to an unavailable descriptor
-  before any descriptor-only admission.
+  admission resolves it against supplied bytes and retention limits.
+  For a descriptor-only write, the adapter must supply an unavailable
+  descriptor.
 
 Content is never fabricated: an unavailable descriptor describes the
 attachment honestly and carries no usable content reference.
@@ -292,9 +292,8 @@ class AttachmentDescriptor:
 
         Only declared metadata fields are emitted — no ``content_ref`` and
         no ``unavailable_reason``.  This form exists solely on the in-flight
-        decoded event between an adapter and core admission; admission
-        always rewrites it to a retained descriptor before the event
-        persists, so no persisted event ever carries it.
+        decoded event between an adapter and core admission. Admission
+        with bytes resolves it to a retained or unavailable descriptor.
         """
         self._validate_declared()
         result: dict[str, object] = {"kind": self.kind}
