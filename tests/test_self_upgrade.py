@@ -101,10 +101,16 @@ def test_catalog_changes_are_explicit_and_keep_installed_extras(tool):
     )
     unchanged = upgrade.plan_upgrade(tool, selections=("room",), catalog=catalog)
     assert not any("https://new/" in arg for arg in unchanged.command)
+    assert "--reinstall-package" not in unchanged.command
     changed = upgrade.plan_upgrade(tool, catalog=catalog, sync_sources=True)
     assert "medre @ git+https://new/core@stable" in changed.command
     assert "custom-matrix[e2e,proxy] @ git+https://new/matrix@main" in changed.command
     assert "other<3 ; python_version >= '3.11'" in changed.command
+    assert [
+        name
+        for flag, name in zip(changed.command[:-1], changed.command[1:], strict=True)
+        if flag == "--reinstall-package"
+    ] == ["medre", "custom-matrix"]
 
 
 def test_adapter_source_sync_cannot_redirect_core(tool):

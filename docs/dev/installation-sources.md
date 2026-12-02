@@ -57,8 +57,9 @@ for execution, scopes and complete examples.
 
 Source catalogs configure aliases and explicit synchronization preferences.
 A switch preserves them and delegates the installed request to uv's receipt.
-Plain upgrades retain that receipt; reinstalling from a catalog or requesting
-`--sync-sources` deliberately reapplies catalog intent. A successful switch is
+Explicit source changes reinstall the selected packages so a matching version
+cannot keep the previous source artifact. Plain upgrades retain the receipt;
+installing from a catalog or requesting `--sync-sources` applies catalog intent. A successful switch is
 not an update to deployment lockfiles or CI compatibility pins.
 
 `medre sources show` distinguishes configured choices, the supported tool
