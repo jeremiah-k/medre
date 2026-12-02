@@ -71,6 +71,11 @@ def test_switch_to_git_retains_extras_python_and_unrelated_request(
     assert "medre==0.1.0" in plan.command
     assert "unrelated>=2 ; python_version >= '3.11'" in plan.command
     assert plan.packages == ("medre-adapter-matrix",)
+    assert [
+        name
+        for flag, name in zip(plan.command[:-1], plan.command[1:], strict=True)
+        if flag == "--reinstall-package"
+    ] == ["medre-adapter-matrix"]
 
 
 def test_custom_git_uses_remote_head_or_explicit_immutable_commit(

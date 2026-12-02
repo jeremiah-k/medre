@@ -241,7 +241,9 @@ def plan_source_switch(
         changes.append(f"{name}: {redact_source(previous)} -> {redact_source(target)}")
         desired[name] = target
         editables[name] = editable
-    command = installation.install_request(list(desired.values()), editable=editables)
+    command = installation.install_request(
+        list(desired.values()), editable=editables, reinstall=selected
+    )
     for name in selected:
         command.extend(["--upgrade-package", name])
     return UpgradePlan(

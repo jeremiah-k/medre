@@ -144,6 +144,11 @@ def test_real_uv_roundtrips_git_editable_git_and_index(tmp_path, target):
 
     wheelhouse = tmp_path / "wheels"
     wheelhouse.mkdir()
+    # Give the index wheel distinct bytes without changing its version.
+    module = selected.replace("-", "_")
+    (packages / selected / f"{module}.py").write_text(
+        "def main(): pass\nSOURCE = 'index'\n"
+    )
     run(
         [
             sys.executable,
@@ -158,6 +163,19 @@ def test_real_uv_roundtrips_git_editable_git_and_index(tmp_path, target):
     run([*plan.command, "--no-index", "--find-links", str(wheelhouse)], env=env)
     assert request(selected) == {"name": selected, "specifier": "==1.0"}
     assert request(unselected) == unchanged
+    run(
+        [
+            str(python),
+            "-c",
+            (
+                f"from importlib.metadata import distribution; import {module} as p; "
+                f"assert distribution({selected!r}).version == '1.0'; "
+                f"assert distribution({selected!r}).read_text('direct_url.json') is None; "
+                "assert p.SOURCE == 'index'"
+            ),
+        ],
+        env=env,
+    )
     # uv persists custom wheelhouse settings; do not discard them on later replay.
     with pytest.raises(ToolManagementError, match="custom uv settings"):
         installation().requirements()

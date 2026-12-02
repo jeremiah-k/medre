@@ -8,8 +8,9 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
     project = tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]
     name, version = project["name"].replace("-", "_"), project["version"]
     info = name + "-" + version + ".dist-info"
+    module = pathlib.Path(name + ".py")
     files = {
-        name + ".py": "def main(): pass\\n",
+        module.name: module.read_text() if module.is_file() else "def main(): pass\\n",
         info + "/METADATA": "Metadata-Version: 2.3\\nName: " + project["name"] + "\\nVersion: " + version + "\\n",
         info + "/WHEEL": "Wheel-Version: 1.0\\nGenerator: medre-uv-contract\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n",
         info + "/entry_points.txt": "[console_scripts]\\nmedre = medre:main\\n" if name == "medre" else "[medre.adapters]\\n" + name + " = " + name + ":main\\n",

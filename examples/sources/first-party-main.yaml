@@ -1,0 +1,13 @@
+# Package source overlay for testing first-party adapters. The saved Core source
+# stays in effect. Use full Git commit SHAs in place of main for repeatable runs.
+adapters:
+  matrix: medre-adapter-matrix @ git+https://github.com/jeremiah-k/medre-adapter-matrix.git@main
+  meshtastic: medre-adapter-meshtastic @ git+https://github.com/jeremiah-k/medre-adapter-meshtastic.git@main
+  meshcore: medre-adapter-meshcore @ git+https://github.com/jeremiah-k/medre-adapter-meshcore.git@main
+  lxmf: medre-adapter-lxmf @ git+https://github.com/jeremiah-k/medre-adapter-lxmf.git@main
+  xmpp: medre-adapter-xmpp @ git+https://github.com/jeremiah-k/medre-adapter-xmpp.git@main
+  chatmail: medre-adapter-chatmail @ git+https://github.com/jeremiah-k/medre-adapter-chatmail.git@main
+  simplexchat: medre-adapter-simplexchat @ git+https://github.com/jeremiah-k/medre-adapter-simplexchat.git@main
+  telegram: medre-adapter-telegram @ git+https://github.com/jeremiah-k/medre-adapter-telegram.git@main
+  discord: medre-adapter-discord @ git+https://github.com/jeremiah-k/medre-adapter-discord.git@main
+  bitchat: medre-adapter-bitchat @ git+https://github.com/jeremiah-k/medre-adapter-bitchat.git@main

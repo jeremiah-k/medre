@@ -85,14 +85,25 @@ indexes rather than overriding private-index policy. Source kind and release
 version are separate choices. Git branches, tags, immutable commits and forks
 use the same Git source kind.
 
-```bash
-# Preview and switch the installed first-party stack to index releases.
-medre sources switch --all --from index --dry-run
-medre sources switch --all --from index
+Switch an entire installed first-party stack between main and your configured
+index. Add `--dry-run` to preview either operation.
 
-# Select an index source, or follow upstream development.
-medre sources switch core --from index --dry-run
-medre sources switch matrix --from git --ref main --dry-run
+```bash
+medre sources switch --all --from git
+medre sources show
+medre sources switch --all --from pypi
+medre sources show
+```
+
+Use `--all` when every selected package is available from the destination
+source. If you installed a Git-only adapter just for testing, remove that
+request before switching the entire stack back. Otherwise switch only the
+published packages by name.
+
+```bash
+# Switch selected adapters while retaining the saved core request.
+medre sources switch matrix meshcore --from git
+medre sources switch matrix meshcore --from pypi
 
 # Fork branch; omit --ref to follow a custom repository's default HEAD.
 medre sources switch core --from git --git-url https://github.com/EXAMPLE/medre.git --ref feature/source-work --dry-run
@@ -122,8 +133,10 @@ community and unrelated requests. Repository, ref, version, path and explicit
 requirement options select exactly one package. For a community Git adapter,
 supply its repository explicitly; MEDRE does not invent an upstream URL.
 
-uv stores successful choices in its tool receipt. Ordinary `medre upgrade`
-retains them. Catalog files are not edited: a later `adapters install ALIAS` or
+An explicit switch reinstalls the selected packages, including when a Git
+build and a published wheel report the same version. Verify installed
+provenance with `medre sources show`. uv stores successful choices in its
+tool receipt. Ordinary `medre upgrade` retains them. Catalog files are not edited: a later `adapters install ALIAS` or
 explicit `--sync-sources` deliberately applies that catalog's choice instead.
 Use `sources show` to see both authorities. Existing catalog overrides are not
 automatically migrated to index defaults.
@@ -163,7 +176,7 @@ catalog and never installs packages or generates a runtime bridge configuration.
 Ordinary upgrades use uv's recorded core source. An optional core requirement in
 this catalog is applied only by an explicit --sync-sources upgrade. Ordinary
 commands do not create source files automatically.
-Overrides merge with the seven first-party package-index defaults. Set an alias to `null` to remove it from the catalog.
+Overrides merge with the first-party package-index defaults. Set an alias to `null` to remove it from the catalog.
 
 ```yaml
 # Optional: deliberately choose this core source with upgrade --sync-sources.
@@ -189,67 +202,51 @@ sources. Keep credentials out of requirement URLs. The source file is deployment
 configuration, separate from bridge YAML, and is read only by explicit management
 commands. Loading a bridge config or starting MEDRE never installs packages.
 
-## Test a branch and return to main
+## Share an adapter testing overlay
 
-Select a development branch in a separate source catalog:
+Download [first-party-main.yaml](../../examples/sources/first-party-main.yaml)
+or copy the entries you want into a separate YAML file. Use `@main` to follow
+development, or substitute full commit SHAs for a reproducible test selection.
 
-```yaml
-adapters:
-  matrix: medre-adapter-matrix[integration] @ git+https://github.com/jeremiah-k/medre-adapter-matrix.git@integration/medre-matrix-continuity
-```
-
-Select only extras actually provided by that branch. Full commit SHAs freeze a
-qualified combination; moving branch names follow subsequent branch updates.
-Install the selection explicitly:
+Apply the file to installed adapters. This keeps Matrix's installed extras
+and the saved core source. Use `medre adapters install ALIAS --sources PATH`
+if the adapter is absent.
 
 ```bash
-medre adapters install 'matrix[integration]' --sources candidate-sources.yaml --dry-run
-medre adapters install 'matrix[integration]' --sources candidate-sources.yaml
-medre update
+medre upgrade matrix meshcore --sync-sources --sources first-party-main.yaml --dry-run
+medre upgrade matrix meshcore --sync-sources --sources first-party-main.yaml
+medre sources show
 ```
 
-The installation records the branch in uv's request, so ordinary updates follow
-it. Editing the catalog alone does not change installed sources. Return selected
-adapters, or every installed first-party adapter, to their default main sources:
+For all installed adapters in the file, omit the adapter names. The
+whole-tool upgrade follows the saved core request unless the file supplies a
+`core` requirement. Catalog files merge with built-in index defaults, so
+specify the adapter names when a partial file should affect only those packages.
+Scoped operations may refuse if an unselected package follows a moving Git
+branch or local source. In that case review the whole-tool dry run or select
+the moving packages together with `sources switch`.
 
-```bash
-medre adapters reset matrix --dry-run
-medre adapters reset matrix
-medre adapters reset matrix meshtastic
-medre adapters reset
-```
+Return to the configured index with `medre sources switch matrix meshcore --from pypi`.
+Use `--version` with a single package to recover an exact released version. For
+a known set of release versions, save them as named requirements in a second
+catalog and apply it with the same `upgrade --sync-sources` command. Ordinary
+updates follow the source recorded by the last successful switch.
 
-Reset uses MEDRE's built-in first-party source defaults, independently of saved
-catalog overrides. It removes the development-only `integration` extra while
-retaining other extras such as `e2e`. It selects only installed adapters and
-retains the core request, community adapters and unrelated package requests.
-Community adapters have no host-owned default: select their source explicitly
-with `install`. uv may re-resolve shared dependencies and other moving sources
-when rebuilding the complete tool request.
+If an older MEDRE build reports an index request while an equal-version Git
+artifact remains installed, copy the unredacted `uv tool install` command
+printed by `medre sources switch ... --dry-run`. Append
+`--reinstall-package DISTRIBUTION` for each selected package, run that command,
+then check `medre sources show` again.
 
-If uv cannot fetch a deleted core branch, adapter reset still retains that
-saved core requirement. Explicitly restore core to main as well:
+`medre adapters reset` restores Git main and drops the `integration` extra from
+selected first-party adapters. `medre adapters reset --include-core` also
+restores Git main for core. Both accept `--dry-run`.
 
-```bash
-medre adapters reset --include-core --dry-run
-medre adapters reset --include-core
-```
-
-This preserves core extras, unrelated package requests, and saved catalogs.
-Omit `--include-core` to retain a deliberate core pin. On older installations
-without this option, use `medre upgrade --sync-sources --sources PATH` with a
-catalog whose `core` requirement explicitly names main; inspect its dry-run first.
-
-Saved source catalogs remain available for later experiments. An explicit
-`--sync-sources` can apply their overrides again; ordinary `medre update` follows
-the newly recorded main sources. Package source changes do not restore older
-persistent state. Back up state and stop the bridge before switching sources,
-then validate the configuration and restart. The Windows command handoff and
-uv-tool ownership checks described above also apply to reset.
-
-For source checkout development, use `medre dev sync --sources PATH` or
-`--editable ALIAS=PATH`. That manages a checkout's environment separately from
-the persistent CLI installation.
+Back up persistent state before a downgrade. Package switching preserves the
+bridge files and database. Check their compatibility with the selected build
+before restarting. To keep a published bridge available while testing extra
+Git-only adapters, use a [locked test deployment project](adapter-installation.md#recommended-one-locked-deployment-project-per-bridge)
+with separate MEDRE state.
 
 ## Upgrade core and adapters
 

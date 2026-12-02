@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from collections.abc import Collection
 from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
@@ -475,6 +476,7 @@ class ToolInstallation:
         """Build uv's complete desired tool request, retaining unrelated packages."""
         requirements = self.requirements()
         desired = {package_name(r): r for r in requirements[1:]}
+        reinstall: set[str] = set()
         for selection in selections:
             if (
                 remove
@@ -492,10 +494,17 @@ class ToolInstallation:
                 del desired[name]
             else:
                 desired[name] = requirement
-        return self.install_request([requirements[0], *desired.values()])
+                reinstall.add(name)
+        return self.install_request(
+            [requirements[0], *desired.values()], reinstall=reinstall
+        )
 
     def install_request(
-        self, requirements: list[str], *, editable: dict[str, bool] | None = None
+        self,
+        requirements: list[str],
+        *,
+        editable: dict[str, bool] | None = None,
+        reinstall: Collection[str] = (),
     ) -> list[str]:
         """Recreate a verified request without introducing temporary source pins."""
         previous_requirements = self.requirements()  # Refuse unreplayable settings.
@@ -551,6 +560,11 @@ class ToolInstallation:
             )
         if "medre" in editable_names:
             command.append("--editable")
+        # uv can reuse an installed Git build when the index has the same
+        # version. Explicit source selections must install the chosen artifact.
+        for name in names:
+            if name in reinstall:
+                command.extend(("--reinstall-package", name))
         command.append(requirements[0])
         return command
 

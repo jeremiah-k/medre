@@ -181,8 +181,8 @@ def plan_upgrade(
     notes = [
         "Only selected packages are requested for upgrade; uv may adjust shared dependencies for compatibility."
     ]
+    changes: dict[str, str] = {}
     if sync_sources:
-        changes = {}
         if "medre" in packages and catalog.core is not None:
             changes["medre"] = catalog.core
         for requirement in catalog.adapters.values():
@@ -205,7 +205,7 @@ def plan_upgrade(
         )
     else:
         notes.append("Keep installed sources and version constraints, including pins.")
-    command = installation.install_request(list(desired.values()))
+    command = installation.install_request(list(desired.values()), reinstall=changes)
     if core_only or only_adapters:
         for name in packages:
             command.extend(["--upgrade-package", name])
@@ -266,7 +266,7 @@ def plan_adapter_reset(
     if include_core:
         desired["medre"] = _retain_extras(GIT_CORE_SOURCE, desired["medre"])
     packages = (["medre"] if include_core else []) + names
-    command = installation.install_request(list(desired.values()))
+    command = installation.install_request(list(desired.values()), reinstall=packages)
     for name in packages:
         command.extend(["--upgrade-package", name])
     notes = [
