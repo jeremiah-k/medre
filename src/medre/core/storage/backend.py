@@ -1213,8 +1213,9 @@ class StorageBackend(Protocol):
 
         When *attachment* bytes are supplied, the event's content blob,
         event/content association, and payload descriptor rewrite commit in
-        the same transaction, bounded by *attachment_limits*. Without bytes,
-        a supplied ``message.file`` descriptor must be unavailable.
+        the same transaction, bounded by *attachment_limits*. For a new
+        event without bytes, a supplied ``message.file`` descriptor must be
+        unavailable. A duplicate returns the original admission.
 
         When *content_deadline* is supplied, the mandatory content
         dependency deadline and the immutable event ceiling row commit in

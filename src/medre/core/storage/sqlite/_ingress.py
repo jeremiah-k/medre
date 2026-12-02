@@ -17,6 +17,7 @@ from medre.core.events.attachments import (
     AttachmentDescriptor,
     declared_descriptor_from_event_payload,
 )
+from medre.core.events.kinds import EventKind
 from medre.core.ingress import (
     INGRESS_PROVENANCE_VALUES,
     INGRESS_WORK_STATUS_VALUES,
@@ -184,8 +185,6 @@ class _IngressMixin:
             raise ValueError(f"unsupported ingress provenance: {provenance!r}")
         if inbound_ref is not None and inbound_ref.event_id != event.event_id:
             raise ValueError("inbound_ref.event_id must match event.event_id")
-        if attachment is None:
-            validate_attachment_without_bytes(event)
 
         observed_at = datetime.now(timezone.utc)
         now = observed_at.isoformat(timespec="microseconds")
@@ -254,6 +253,11 @@ class _IngressMixin:
                 now_iso=now,
                 attachment_plan=attachment_plan,
                 content_ceiling=content_ceiling,
+                validate_new_event=(
+                    (lambda: validate_attachment_without_bytes(event))
+                    if attachment is None and event.event_kind == EventKind.MESSAGE_FILE
+                    else None
+                ),
             )
             if not created:
                 return await self._admission_result_for_existing(

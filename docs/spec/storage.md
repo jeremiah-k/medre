@@ -1370,9 +1370,11 @@ Ordinary event queries never select `data`.
 
 Retention policy is quota-shaped and operator-owned:
 
-- A descriptor supplied with a `message.file` write without bytes MUST be
-  unavailable. Both append and durable ingress reject pending descriptors
-  and claims of retained bytes before writing any event state.
+- A descriptor supplied for a new `message.file` event without bytes MUST
+  be unavailable. Append and durable ingress resolve duplicate identity in
+  the write transaction before validating this descriptor. Durable ingress
+  returns the original admission for a duplicate. Append raises
+  `DuplicateEventError`.
 - Admission counts the **total of unique retained bytes**; new content is
   admitted only when the total plus the new content's measured length fits
   within the configured `attachments.max_retained_bytes`.

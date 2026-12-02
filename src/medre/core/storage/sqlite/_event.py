@@ -9,10 +9,13 @@ Authority surface:
 
 from __future__ import annotations
 
+import sqlite3
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, AsyncGenerator
 
 from medre.core.events import CanonicalEvent, EventRelation
-from medre.core.storage.backend import EventFilter
+from medre.core.events.kinds import EventKind
+from medre.core.storage.backend import DuplicateEventError, EventFilter
 from medre.core.storage.sqlite._attachments import validate_attachment_without_bytes
 from medre.core.storage.sqlite._content_identity import (
     body_admission_op,
@@ -45,7 +48,10 @@ class _EventMixin:
     if TYPE_CHECKING:
 
         async def _write_batch(
-            self, ops: list[tuple[str, tuple[Any, ...]]]
+            self,
+            ops: list[tuple[str, tuple[Any, ...]]],
+            *,
+            preflight: Callable[[sqlite3.Connection], None] | None = None,
         ) -> None: ...
 
         async def _read_one(
@@ -71,7 +77,17 @@ class _EventMixin:
 
         Authority: **create** (append-only).
         """
-        validate_attachment_without_bytes(event)
+
+        def validate_new_event(db: sqlite3.Connection) -> None:
+            if (
+                db.execute(
+                    "SELECT 1 FROM canonical_events WHERE event_id=?", (event.event_id,)
+                ).fetchone()
+                is not None
+            ):
+                raise DuplicateEventError(f"Duplicate event: {event.event_id}")
+            validate_attachment_without_bytes(event)
+
         snr = event.source_native_ref
         ops: list[tuple[str, tuple[Any, ...]]] = [
             (
@@ -111,7 +127,14 @@ class _EventMixin:
             if excerpt_op is not None:
                 ops.append(excerpt_op)
         ops.append(ingress_dependency_op(event, _now_iso(), owner_kind="append"))
-        await self._write_batch(ops)
+        await self._write_batch(
+            ops,
+            preflight=(
+                validate_new_event
+                if event.event_kind == EventKind.MESSAGE_FILE
+                else None
+            ),
+        )
 
     async def get_envelope(self, event_id: str) -> CanonicalEvent | None:
         """Fetch an event's metadata-only projection; no content grant implied."""

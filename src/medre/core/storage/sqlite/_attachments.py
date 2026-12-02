@@ -40,7 +40,7 @@ WHERE a.event_id = ?
 
 
 def validate_attachment_without_bytes(event: CanonicalEvent) -> None:
-    """Validate descriptor-only writes before they reach SQLite."""
+    """Validate descriptor-only writes before committing a new event."""
     if event.event_kind != EventKind.MESSAGE_FILE:
         return
     descriptor = attachment_descriptor_from_event_payload(event.payload)
