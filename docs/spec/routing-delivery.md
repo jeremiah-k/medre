@@ -1677,9 +1677,8 @@ on formatting errors (including when called directly with an unvalidated config)
 **Truncation variables.** Each renderer declares which variables are
 truncatable for its transport: a declared name additionally resolves
 `{nameN}` placeholders to the first N Unicode code points of its value
-(N ≥ 1; code points, never bytes). Radio-facing transports with
-constrained displays declare truncatable sender labels; roomy transports
-declare none, so numeric-suffixed placeholders are rejected there. Invalid names in a renderer's truncatable
+(N ≥ 1; code points, never bytes). A transport profile lists any supported
+truncatable labels. A numeric suffix on an undeclared variable is rejected. Invalid names in a renderer's truncatable
 declaration are reported in the formatter's `formatting_error` without
 raising.
 
@@ -1714,21 +1713,24 @@ Unicode code points plus an ellipsis when shortened; an unavailable preview
 is described as `an earlier message`, never the reaction payload. Renderer
 inputs contain already-authorized context; renderer helpers do not read storage
 or confer quote authority. Byte limits apply to composed output, with the
-transport deciding whether to truncate, segment, or reject.
+transport deciding whether to truncate, segment, or reject. Renderers that
+prepend attribution MUST leave at least one complete Unicode code point of
+the prepared body or reject before dispatch. Prepare authored text, captions
+and any relation fallback before applying the prefix. Empty prepared text
+MUST NOT produce a prefix-only payload. The transport defines when an empty
+text field is valid, for example when the destination carries media separately.
 
 ### 17.5.6 Relay-Prefix Metadata Keys
 
-Every renderer that supports a relay prefix MUST emit the following
-normalized metadata keys when a prefix template is configured on the
-target adapter. The keys are always present when the prefix template is
-non-empty, regardless of whether the prefix is prepended to the payload
-text (e.g. native tapbacks populate metadata without modifying text). An
-explicitly empty template disables the prefix and omits these diagnostics;
-automatic non-empty templates report their resolved template and values.
+A renderer MUST emit these keys when it evaluates a nonempty custom or
+automatically composed template for the result. A transport may evaluate
+the template for diagnostics even when a native payload carries attribution
+separately. Omit the keys when attribution is disabled or automatic
+composition yields no template.
 
 | Key                              | Type              | Description                                                         |
 | -------------------------------- | ----------------- | ------------------------------------------------------------------- |
-| `relay_prefix_template`          | `str`             | The raw template string from adapter config.                        |
+| `relay_prefix_template`          | `str`             | The explicit template or the automatically selected template.       |
 | `relay_prefix_rendered`          | `str`             | The fully resolved prefix after variable substitution.              |
 | `relay_prefix_variables_used`    | `tuple[str, ...]` | Variables that were resolved from event context.                    |
 | `relay_prefix_missing_variables` | `tuple[str, ...]` | Variables whose source values were `None`, absent, or empty string. |

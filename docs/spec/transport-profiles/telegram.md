@@ -48,7 +48,9 @@ typing, presence, and store-and-forward are unsupported. Telegram's documented
 
 The renderer uses [composed source attribution](../routing-delivery.md#1754-renderer-lookup)
 when `relay_prefix` is unset. An empty string disables the prefix, and a
-nonempty template overrides it. The renderer binds sends to the
+nonempty template overrides it. Custom templates may truncate
+`sender`, `sender_short`, and `origin_label` by Unicode code point,
+for example with `{sender5}`. The renderer binds sends to the
 allowlisted chat or topic address. Platform IDs stay in native metadata and
 correlation references rather than being inferred from visible text.
 
