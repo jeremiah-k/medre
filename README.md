@@ -1,92 +1,112 @@
 # MEDRE
 
-Bridge conversations across Matrix, Meshtastic, MeshCore, LXMF, XMPP, Chatmail,
-and SimpleX Chat. Connect rooms, chats, and radio channels with configurable
-one-way or two-way routes. Independent adapters let you install just the
-networks you need.
+MEDRE is a self-hosted bridge for chat platforms and mesh networks. Put a
+Meshtastic channel in a Matrix room, connect a Discord channel to a Telegram
+group, or let two radio networks exchange messages. People keep using the apps
+and radios they already have.
 
-## Install MEDRE
+You choose which rooms, chats, and channels to connect and which way messages
+can travel. Install an adapter for each network you use. The `medre` package
+runs the routes and keeps their delivery records on your host.
 
-Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and MEDRE.
+## Try it locally
+
+Install MEDRE with [uv](https://docs.astral.sh/uv/getting-started/installation/).
+Python 3.12 works for the Matrix and Meshtastic example below. See the
+[installation guide](docs/ops/install.md) for pip and other deployment options.
 
 ```bash
-uv tool install medre
+uv tool install --python 3.12 medre
 ```
 
-Matrix requires Python 3.12 or later. Use `uv tool install --python 3.12 medre`
-for that adapter. To add the Matrix and Meshtastic adapters:
+Run a one-way test route with simulated adapters. The demo runs on your machine
+and needs no accounts or radios.
+
+```bash
+medre config sample > sample.yaml
+medre config check --config sample.yaml
+medre smoke --config sample.yaml --storage-path smoke.sqlite3 --json
+```
+
+## Run a bridge
+
+For a Matrix and Meshtastic bridge, add both adapters to the MEDRE environment.
 
 ```bash
 medre adapters install matrix meshtastic
 ```
 
-See [installation options](docs/ops/install.md) for interpreter and platform
-setup.
-
-## Run a bridge
-
-Use [Getting Started](docs/ops/getting-started.md#3-connect-your-accounts-or-devices)
-to connect your accounts or devices and create `bridge.yaml`. Then run:
+Follow [Getting Started](docs/ops/getting-started.md) to connect your account
+and radio and generate `bridge.yaml`. You can also start from a
+[worked example](examples/configs/README.md). Check the config and preview
+its routes before going live.
 
 ```bash
 medre config check --config bridge.yaml
+medre routes plan --config bridge.yaml
 medre run --config bridge.yaml
 ```
 
-Leave MEDRE running to keep the bridge connected. Press **Ctrl+C** to stop it.
-For container deployments, see [Docker](docs/ops/docker.md).
-
-### Optional: try an offline demo
-
-```bash
-medre config sample > sample.yaml
-medre config check --config sample.yaml
-medre smoke --config sample.yaml --storage-path smoke.sqlite3
-```
-
-The sample sends a test message through a one-way route using simulated adapters.
-It runs locally without accounts or radios.
+Use a test room or channel first and send a message in each configured
+direction. Leave MEDRE running to keep the bridge connected. Press **Ctrl+C**
+to stop it. For containers, see the [Docker guide](docs/ops/docker.md).
 
 ## Adapters
 
-Use each adapter's setup guide to prepare the connection. The
-[transport profiles](docs/spec/transport-profiles/README.md) describe supported
-features.
+| Transport                                                               | What you can connect                        | Python requirement | Setup                                                                                 |
+| ----------------------------------------------------------------------- | ------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------- |
+| [Matrix](https://github.com/jeremiah-k/medre-adapter-matrix)            | Rooms                                       | 3.12+              | [Guide](docs/ops/transport-setup/matrix.md)                                           |
+| [Meshtastic](https://github.com/jeremiah-k/medre-adapter-meshtastic)    | Radio channels                              | 3.11+              | [Guide](docs/ops/transport-setup/meshtastic.md)                                       |
+| [MeshCore](https://github.com/jeremiah-k/medre-adapter-meshcore)        | Companion channels and contacts             | 3.11+              | [Guide](docs/ops/transport-setup/meshcore.md)                                         |
+| [LXMF](https://github.com/jeremiah-k/medre-adapter-lxmf)                | Reticulum destinations                      | 3.11+              | [Guide](docs/ops/transport-setup/lxmf.md)                                             |
+| [XMPP](https://github.com/jeremiah-k/medre-adapter-xmpp)                | Rooms and direct conversations              | 3.13+              | [Guide](docs/ops/transport-setup/xmpp.md)                                             |
+| [Chatmail](https://github.com/jeremiah-k/medre-adapter-chatmail)        | Accepted groups and direct chats            | 3.11+              | [Guide](docs/ops/transport-setup/chatmail.md)                                         |
+| [SimpleX Chat](https://github.com/jeremiah-k/medre-adapter-simplexchat) | Allowlisted groups and direct conversations | 3.11+              | [Guide](docs/ops/transport-setup/simplexchat.md)                                      |
+| [Telegram](https://github.com/jeremiah-k/medre-adapter-telegram)        | Bot chats, groups and forum topics          | 3.11–3.15          | [Guide](https://github.com/jeremiah-k/medre-adapter-telegram/blob/main/docs/setup.md) |
+| [Discord](https://github.com/jeremiah-k/medre-adapter-discord)          | Server text channels                        | 3.11–3.15          | [Guide](https://github.com/jeremiah-k/medre-adapter-discord/blob/main/docs/setup.md)  |
+| [Bitchat](https://github.com/jeremiah-k/medre-adapter-bitchat)          | Public Bluetooth mesh text                  | 3.11+              | [Guide](https://github.com/jeremiah-k/medre-adapter-bitchat#set-up-a-bridge)          |
 
-| Adapter                                                                 | Transport                                              | Setup                                            |
-| ----------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------ |
-| [Matrix](https://github.com/jeremiah-k/medre-adapter-matrix)            | Accounts, rooms, optional E2EE                         | [Guide](docs/ops/transport-setup/matrix.md)      |
-| [Meshtastic](https://github.com/jeremiah-k/medre-adapter-meshtastic)    | Radio nodes and channels                               | [Guide](docs/ops/transport-setup/meshtastic.md)  |
-| [MeshCore](https://github.com/jeremiah-k/medre-adapter-meshcore)        | Companion nodes, contacts and channels                 | [Guide](docs/ops/transport-setup/meshcore.md)    |
-| [LXMF](https://github.com/jeremiah-k/medre-adapter-lxmf)                | Reticulum identities and destinations                  | [Guide](docs/ops/transport-setup/lxmf.md)        |
-| [XMPP](https://github.com/jeremiah-k/medre-adapter-xmpp)                | Multi-user rooms and direct conversations              | [Guide](docs/ops/transport-setup/xmpp.md)        |
-| [Chatmail](https://github.com/jeremiah-k/medre-adapter-chatmail)        | Accepted groups and direct chats through Chatmail core | [Guide](docs/ops/transport-setup/chatmail.md)    |
-| [SimpleX Chat](https://github.com/jeremiah-k/medre-adapter-simplexchat) | Allowlisted groups and direct conversations            | [Guide](docs/ops/transport-setup/simplexchat.md) |
+Core requires Python 3.11 or later. Pick one Python version that satisfies the
+requirements of all adapters in your bridge. See
+[package management](docs/ops/package-management.md) for upgrades and switching
+between PyPI, Git, and local builds.
 
-For more adapters, package updates, or Git and local sources, see
-[package management](docs/ops/package-management.md) and
-[adapter installation](docs/ops/adapter-installation.md).
+## What to expect
+
+A relayed message can show up as `[MT] River: Meet at the trailhead` so a Matrix
+reader knows who sent it and where it came from. Set a source label when you
+bridge several channels from one network. The destination's `relay_prefix`
+controls how that attribution appears. On short radio links, the prefix and
+message share the same byte budget.
+
+MEDRE records what happened at each destination. A chat server accepting a
+message and a radio taking a packet for transmission are different results.
+SQLite keeps inbound identities and pending delivery work across restarts.
+See [recovery and replay](docs/ops/recovery-and-replay.md) for how MEDRE
+handles a send whose outcome could not be confirmed.
+
+Text is the common path across the ten adapters. Replies and other features
+depend on the destination, and the released Matrix adapter supports media in
+unencrypted rooms when attachments are enabled. The
+[transport profiles](docs/spec/transport-profiles/README.md) describe what each
+adapter can carry and what delivery evidence it provides.
 
 ## Documentation
 
-| Start here                                     | For                                           |
-| ---------------------------------------------- | --------------------------------------------- |
-| [Getting Started](docs/ops/getting-started.md) | Install MEDRE and connect your first networks |
-| [Operator guides](docs/ops/README.md)          | Run, update, and troubleshoot a bridge        |
-| [Developer guides](docs/dev/README.md)         | Contribute, test, and build adapters          |
-| [Technical specification](docs/spec/README.md) | Event formats, routing, and storage contracts |
+- [Getting Started](docs/ops/getting-started.md) walks through a first bridge.
+- [Operator guides](docs/ops/README.md) cover configuration, upgrades and troubleshooting.
+- [Developer guides](docs/dev/README.md) cover testing and writing adapters.
+- [Technical specification](docs/spec/README.md) defines the routing, rendering and storage contracts.
+- [Schemas](docs/schemas/README.md) describe the published JSON formats.
 
-## Community and testing
+## Community
 
-Join [#medre:matrix.org](https://matrix.to/#/#medre:matrix.org) for setup help,
-development discussion, and testing feedback. Try MEDRE with your accounts and
-hardware, share what works, and help improve the adapters and documentation.
-
-[Report issues](https://github.com/jeremiah-k/medre/issues) with your installed
-versions, the networks involved, and relevant sanitized logs.
+Join [#medre:matrix.org](https://matrix.to/#/#medre:matrix.org) to ask for setup
+help or share what you connected. For a [bug report](https://github.com/jeremiah-k/medre/issues),
+include your installed versions, the transports involved, and relevant sanitized logs.
 
 ## License
 
-MEDRE-owned core source is [MIT-licensed](LICENSE). Adapter source and its SDKs
-retain their respective terms, which may include GPL and the Reticulum License.
-See [dependency licensing](docs/dev/licensing.md) before redistribution.
+MEDRE core is [MIT-licensed](LICENSE). Adapters and their SDKs carry
+their own terms. See [dependency licensing](docs/dev/licensing.md)
+for details before redistribution.

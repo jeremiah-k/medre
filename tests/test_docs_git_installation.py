@@ -96,7 +96,7 @@ def test_matrix_tool_examples_select_a_compatible_python() -> None:
         assert "uv tool install --python 3.12" in _doc(path)
     readme = (_ROOT / "README.md").read_text(encoding="utf-8")
     assert "Python 3.12" in readme
-    assert "```bash\nuv tool install medre\n```" in readme
+    assert "uv tool install --python 3.12 medre" in readme
     assert "medre adapters install matrix meshtastic" in readme
 
 
