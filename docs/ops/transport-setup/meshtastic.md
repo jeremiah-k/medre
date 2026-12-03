@@ -177,6 +177,8 @@ The renderer applies a UTF-8 byte budget of 227 bytes (`max_text_bytes=227` defa
 | `port`                             | SDK (4403) | TCP port of the node API                                                   | Non-default node port                                  |
 | `serial_port`                      | unset      | Serial device path (required for `serial`)                                 | Serial connections                                     |
 | `ble_address`                      | unset      | BLE MAC address (required for `ble`)                                       | BLE connections                                        |
+| `websocket_url`                    | unset      | WebSocket endpoint URL (`ws://` or `wss://`; required for `websocket`)     | WebSocket connections                                  |
+| `websocket_ca`                     | unset      | Optional custom CA bundle path for `wss://` WebSocket connections          | Custom TLS CA for `wss://` endpoints                   |
 | `outbound_mode`                    | `enabled`  | `listen_only` suppresses all outbound sends before RF transmission         | Receive-only monitoring                                |
 | `max_text_bytes`                   | `227`      | UTF-8 byte budget for rendered radio text                                  | Longer payloads on LoRa                                |
 | `message_delay_seconds`            | `2.2`      | Minimum spacing between outbound messages                                  | Congested channels                                     |
@@ -195,14 +197,19 @@ The renderer applies a UTF-8 byte budget of 227 bytes (`max_text_bytes=227` defa
 
 `MeshtasticConfig.validate()` enforces:
 
-| Connection type | Required fields             |
-| --------------- | --------------------------- |
-| `fake`          | `adapter_id` only           |
-| `tcp`           | `adapter_id`, `host`        |
-| `serial`        | `adapter_id`, `serial_port` |
-| `ble`           | `adapter_id`, `ble_address` |
+| Connection type | Required fields               |
+| --------------- | ----------------------------- |
+| `fake`          | `adapter_id` only             |
+| `tcp`           | `adapter_id`, `host`          |
+| `serial`        | `adapter_id`, `serial_port`   |
+| `ble`           | `adapter_id`, `ble_address`   |
+| `websocket`     | `adapter_id`, `websocket_url` |
 
 Invalid configurations raise `MeshtasticConfigError` before any connection attempt.
+WebSocket connections use the opt-in `[websocket]` extra on
+`medre-adapter-meshtastic` (mapping to `mtjk[websocket]`). The WebSocket
+interface is imported lazily at connect time and raises an actionable error if
+the installed client library lacks WebSocket transport support.
 
 The startup drain and reconnect receive watermark behavior behind
 `startup_packet_drain_seconds` and `startup_backlog_suppress_seconds` is

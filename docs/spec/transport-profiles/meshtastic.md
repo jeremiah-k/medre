@@ -2,7 +2,7 @@
 
 ## Purpose and Role
 
-The Meshtastic adapter is a **transport adapter** (`AdapterRole.TRANSPORT`) that connects to a Meshtastic radio node via TCP, serial, BLE, or a test fake. It bridges inbound radio packets into the MEDRE canonical event stream and enqueues outbound rendered payloads for paced delivery through an internal outbound queue.
+The Meshtastic adapter is a **transport adapter** (`AdapterRole.TRANSPORT`) that connects to a Meshtastic radio node via TCP, serial, BLE, WebSocket, or a test fake. It bridges inbound radio packets into the MEDRE canonical event stream and enqueues outbound rendered payloads for paced delivery through an internal outbound queue.
 
 The adapter delegates raw transport lifecycle to `MeshtasticSession`. The session owns the SDK client; the adapter owns semantic conversion (classification, codec decode, event publishing, queue management).
 
@@ -12,32 +12,34 @@ The adapter delegates raw transport lifecycle to `MeshtasticSession`. The sessio
 
 ## Configuration Fields
 
-| Field                               | Type                                   | Default      | Description                                                                          |
-| ----------------------------------- | -------------------------------------- | ------------ | ------------------------------------------------------------------------------------ |
-| `adapter_id`                        | `str`                                  | _(required)_ | Unique adapter instance identifier                                                   |
-| `connection_type`                   | `Literal["fake","tcp","serial","ble"]` | `"fake"`     | Connection mode                                                                      |
-| `host`                              | `str \| None`                          | `None`       | Hostname/IP for TCP (required when `connection_type="tcp"`)                          |
-| `port`                              | `int \| None`                          | `None`       | Port for TCP (default 4403)                                                          |
-| `serial_port`                       | `str \| None`                          | `None`       | Serial device path (required when `connection_type="serial"`)                        |
-| `ble_address`                       | `str \| None`                          | `None`       | BLE MAC address (required when `connection_type="ble"`)                              |
-| `origin_label`                      | `str`                                  | `""`         | Platform-neutral operator-defined source label for relay prefixes                    |
-| `default_channel`                   | `int`                                  | `0`          | Default radio channel index for outbound                                             |
-| `channel_mapping`                   | `dict[int, str]`                       | `{}`         | Display-label map (NOT a relay allowlist)                                            |
-| `message_delay_seconds`             | `float`                                | `2.2`        | Minimum seconds between outbound messages                                            |
-| `startup_backlog_suppress_seconds`  | `float`                                | `5.0`        | Stale `rxTime` tolerance behind each connection watermark                            |
-| `startup_packet_drain_seconds`      | `float`                                | `15.0`       | Initial-connect relay packet drain; `0` also disables the reconnect bootstrap window |
-| `sync_timeout_ms`                   | `int`                                  | `30000`      | Initial wait budget and SDK phase timeout in milliseconds                            |
-| `relay_prefix`                      | `str \| None`                          | `None`       | Automatic attribution; `""` disables or supply a template                            |
-| `max_text_bytes`                    | `int`                                  | `227`        | UTF-8 byte budget for final radio text                                               |
-| `queue_send_max_attempts`           | `int`                                  | `3`          | Max send attempts per queued item                                                    |
-| `queue_max_size`                    | `int`                                  | `1024`       | Hard adapter-local outbound queue capacity                                           |
-| `queue_warning_threshold_pct`       | `float`                                | `75.0`       | Advisory queue-pressure threshold                                                    |
-| `queue_critical_threshold_pct`      | `float`                                | `90.0`       | Health-degrading queue-pressure threshold                                            |
-| `reconnect_backoff_initial_seconds` | `float`                                | `10.0`       | Initial session-level reconnect delay                                                |
-| `reconnect_backoff_max_seconds`     | `float`                                | `300.0`      | Maximum session-level reconnect delay                                                |
-| `tcp_liveness_interval_seconds`     | `float`                                | `60.0`       | TCP round-trip probe interval; `0` disables                                          |
-| `tcp_liveness_timeout_seconds`      | `float`                                | `30.0`       | TCP round-trip probe timeout                                                         |
-| `outbound_mode`                     | `Literal["enabled","listen_only"]`     | `"enabled"`  | `"listen_only"` suppresses all radio sends                                           |
+| Field                               | Type                                               | Default      | Description                                                                               |
+| ----------------------------------- | -------------------------------------------------- | ------------ | ----------------------------------------------------------------------------------------- |
+| `adapter_id`                        | `str`                                              | _(required)_ | Unique adapter instance identifier                                                        |
+| `connection_type`                   | `Literal["fake","tcp","serial","ble","websocket"]` | `"fake"`     | Connection mode                                                                           |
+| `host`                              | `str \| None`                                      | `None`       | Hostname/IP for TCP (required when `connection_type="tcp"`)                               |
+| `port`                              | `int \| None`                                      | `None`       | Port for TCP (default 4403)                                                               |
+| `serial_port`                       | `str \| None`                                      | `None`       | Serial device path (required when `connection_type="serial"`)                             |
+| `ble_address`                       | `str \| None`                                      | `None`       | BLE MAC address (required when `connection_type="ble"`)                                   |
+| `websocket_url`                     | `str \| None`                                      | `None`       | WebSocket endpoint URL (`ws://` or `wss://`; required when `connection_type="websocket"`) |
+| `websocket_ca`                      | `str \| None`                                      | `None`       | Optional custom CA bundle path for `wss://` WebSocket connections                         |
+| `origin_label`                      | `str`                                              | `""`         | Platform-neutral operator-defined source label for relay prefixes                         |
+| `default_channel`                   | `int`                                              | `0`          | Default radio channel index for outbound                                                  |
+| `channel_mapping`                   | `dict[int, str]`                                   | `{}`         | Display-label map (NOT a relay allowlist)                                                 |
+| `message_delay_seconds`             | `float`                                            | `2.2`        | Minimum seconds between outbound messages                                                 |
+| `startup_backlog_suppress_seconds`  | `float`                                            | `5.0`        | Stale `rxTime` tolerance behind each connection watermark                                 |
+| `startup_packet_drain_seconds`      | `float`                                            | `15.0`       | Initial-connect relay packet drain; `0` also disables the reconnect bootstrap window      |
+| `sync_timeout_ms`                   | `int`                                              | `30000`      | Initial wait budget and SDK phase timeout in milliseconds                                 |
+| `relay_prefix`                      | `str \| None`                                      | `None`       | Automatic attribution; `""` disables or supply a template                                 |
+| `max_text_bytes`                    | `int`                                              | `227`        | UTF-8 byte budget for final radio text                                                    |
+| `queue_send_max_attempts`           | `int`                                              | `3`          | Max send attempts per queued item                                                         |
+| `queue_max_size`                    | `int`                                              | `1024`       | Hard adapter-local outbound queue capacity                                                |
+| `queue_warning_threshold_pct`       | `float`                                            | `75.0`       | Advisory queue-pressure threshold                                                         |
+| `queue_critical_threshold_pct`      | `float`                                            | `90.0`       | Health-degrading queue-pressure threshold                                                 |
+| `reconnect_backoff_initial_seconds` | `float`                                            | `10.0`       | Initial session-level reconnect delay                                                     |
+| `reconnect_backoff_max_seconds`     | `float`                                            | `300.0`      | Maximum session-level reconnect delay                                                     |
+| `tcp_liveness_interval_seconds`     | `float`                                            | `60.0`       | TCP round-trip probe interval; `0` disables                                               |
+| `tcp_liveness_timeout_seconds`      | `float`                                            | `30.0`       | TCP round-trip probe timeout                                                              |
+| `outbound_mode`                     | `Literal["enabled","listen_only"]`                 | `"enabled"`  | `"listen_only"` suppresses all radio sends                                                |
 
 ### Firmware pacing
 
@@ -587,15 +589,19 @@ deterministically degraded to inline fallback text.
 
 ## Reference Libraries
 
-| Library               | Purpose                                             | Optional                          |
-| --------------------- | --------------------------------------------------- | --------------------------------- |
-| `meshtastic` / `mtjk` | Meshtastic Python SDK (TCP, serial, BLE interfaces) | Yes (`medre-adapter-meshtastic`)  |
-| `pubsub` (pypubsub)   | Meshtastic SDK callback subscription                | Yes (via `meshtastic` dependency) |
-| `meshtastic.protobuf` | Protobuf `MeshPacket` / `Data` for structured send  | Yes (via `meshtastic` dependency) |
+| Library               | Purpose                                                                                                                              | Optional                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `meshtastic` / `mtjk` | Meshtastic Python SDK (TCP, serial, BLE, and WebSocket interfaces; WebSocket is lazily imported and requires client-library support) | Yes (`medre-adapter-meshtastic`; opt-in `[websocket]` extra maps to `mtjk[websocket]`) |
+| `pubsub` (pypubsub)   | Meshtastic SDK callback subscription                                                                                                 | Yes (via `meshtastic` dependency)                                                      |
+| `meshtastic.protobuf` | Protobuf `MeshPacket` / `Data` for structured send                                                                                   | Yes (via `meshtastic` dependency)                                                      |
 
 ## Configuration schema selection
 
 The [current adapter configuration schema](../../schemas/current/adapter-config.schema.json)
-includes `startup_packet_drain_seconds`. The frozen top-level 0.1.0 schema
-remains the released baseline and does not accept that field. This optional
-configuration addition changes no canonical envelope or native metadata shape.
+includes `startup_packet_drain_seconds` as well as the `websocket` connection
+type and its `websocket_url` / `websocket_ca` fields. The frozen top-level 0.1.0
+schema remains the released baseline and does not accept those fields. These
+optional configuration additions change no canonical envelope or native metadata
+shape. When `connection_type="websocket"` is selected, the adapter lazily
+imports the WebSocket interface and raises an actionable error if the installed
+client library does not include WebSocket transport support.
