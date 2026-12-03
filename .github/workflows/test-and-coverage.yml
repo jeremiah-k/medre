@@ -296,7 +296,7 @@ jobs:
     name: Local integration (${{ matrix.transport }})
     needs: adapter-plan
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.adapter-plan.outputs.local_adapters) }}
@@ -321,7 +321,7 @@ jobs:
           uv pip install -e ".adapter[test]"
       - name: Run deterministic local integration
         working-directory: .adapter
-        run: ../.venv/bin/python -m pytest -v -m "local_integration and not soak"
+        run: ../.venv/bin/python -m pytest -v -s -m "local_integration and not soak"
       - name: Qualify core-authorized MeshCore replay
         if: matrix.transport == 'meshcore'
         env:
@@ -373,7 +373,7 @@ jobs:
     name: Core-owned LXMF native integration
     needs: adapter-plan
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     defaults:
       run:
         shell: bash

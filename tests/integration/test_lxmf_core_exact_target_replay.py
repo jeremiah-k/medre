@@ -37,6 +37,7 @@ pytestmark = [
 _PREFIX = "MEDRE_LXMF_CORE_REPLAY_RESULT="
 
 
+@pytest.mark.timeout(720)
 async def test_core_replay_binds_one_lxmf_target_to_independent_recipient(
     tmp_path: Path,
 ) -> None:
@@ -56,7 +57,7 @@ async def test_core_replay_binds_one_lxmf_target_to_independent_recipient(
                 str(receiver),
             ],
             env={**os.environ, "PYTHONUTF8": "1", "PYTHONPATH": pythonpath},
-            timeout=300.0,
+            timeout=670.0,
         )
     except subprocess.TimeoutExpired:
         pytest.fail("core-authorized native replay exceeded its process deadline")

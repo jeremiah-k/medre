@@ -99,6 +99,9 @@ pytestmark = [
 
 _RESULT_PREFIX = "MEDRE_EXACT_TARGET_PROPAGATION_RESULT="
 _SCENARIO_TIMEOUT = 300.0
+# Independent, finite cold preparation allowance for the delivery and PN
+# destinations. It is not an extension to the existing send/receipt gates.
+_COLD_PREPARATION_TIMEOUT = 2 * 180.0 + 10.0
 
 
 @pytest.fixture(autouse=True)
@@ -131,6 +134,8 @@ config_dir = base / "home-b" / ".reticulum"
 stop_path = base / "stop"
 received_path = base / "b-received.json"
 ready_path = base / "b-ready.json"
+started_path = base / "b-started.json"
+prepare_stamps = len(sys.argv) == 2
 
 import LXMF
 import RNS
@@ -196,15 +201,35 @@ if delivery_destination is None:
 router.register_delivery_callback(_on_delivery)
 router.enable_propagation()
 
-_write_json(
-    {
-        "delivery_hash": delivery_destination.hash.hex(),
-        "propagation_hash": router.propagation_destination.hash.hex(),
-        "lxmf_version": str(LXMF.__version__),
-        "rns_version": str(RNS.__version__),
-    },
-    ready_path,
-)
+inventory = {
+    "delivery_hash": delivery_destination.hash.hex(),
+    "propagation_hash": router.propagation_destination.hash.hex(),
+    "lxmf_version": str(LXMF.__version__),
+    "rns_version": str(RNS.__version__),
+}
+_write_json(inventory, started_path)
+# Do not consume the sender's exact-path or delivery deadlines with first
+# generation of the receiver's two independent network stamps. Older SDKs
+# that do not generate these stamps keep their original preparation path.
+cold = {}
+if prepare_stamps and getattr(RNS.Transport, "STAMP_DESTINATIONS", False):
+    from RNS.Stamps import load_destination_stamp
+
+    for label, destination, request in (
+        ("delivery", delivery_destination, lambda: router.announce(delivery_destination.hash)),
+        ("propagation", router.propagation_destination, router.announce_propagation_node),
+    ):
+        started = time.monotonic()
+        request()
+        while load_destination_stamp(
+            destination.hash, destination.stamp_material(), destination.target_value
+        ) is None:
+            if stop_path.is_file() or time.monotonic() - started >= 180.0:
+                _write_json({"error": f"{label} cold stamp preparation failed"}, ready_path)
+                raise SystemExit(1)
+            time.sleep(0.25)
+        cold[label] = time.monotonic() - started
+_write_json({**inventory, "cold_stamp_seconds": cold}, ready_path)
 
 deadline = time.monotonic() + 150.0
 next_announce = 0.0
@@ -213,7 +238,7 @@ while time.monotonic() < deadline:
     if stop_path.is_file():
         break
     now = time.monotonic()
-    if now >= next_announce:
+    if prepare_stamps and now >= next_announce:
         try:
             router.announce(delivery_destination.hash)
         except Exception:
@@ -351,7 +376,8 @@ def _main():
     child_log = open(log_path, "wb")
     try:
         child = subprocess.Popen(
-            [sys.executable, str(receiver_path), str(base)],
+            [sys.executable, str(receiver_path), str(base)]
+            + (["unobserved"] if missing_destination is not None else []),
             env={**os.environ, "HOME": str(home_b)},
             stdout=child_log,
             stderr=subprocess.STDOUT,
@@ -361,7 +387,9 @@ def _main():
         raise
 
     try:
-        ready = _await_json(ready_path, 60.0, child)
+        _await_json(base / "b-started.json", 60.0, child)
+        ready = _await_json(ready_path, 370.0 if missing_destination is None else 60.0, child)
+        print("Receiver cold stamp preparation:", ready.get("cold_stamp_seconds"), flush=True)
         if "error" in ready:
             _fail(f"receiver readiness failed: {ready['error']}")
         b_delivery = str(ready["delivery_hash"])
@@ -610,12 +638,13 @@ async def _run_scenario(
         command.append(missing_destination)
     env = dict(os.environ)
     env["PYTHONUTF8"] = "1"
+    timeout = _SCENARIO_TIMEOUT + (
+        _COLD_PREPARATION_TIMEOUT if missing_destination is None else 0.0
+    )
     try:
-        completed = await run_owned_scenario(
-            command, timeout=_SCENARIO_TIMEOUT, env=env
-        )
+        completed = await run_owned_scenario(command, timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
-        pytest.fail(f"LXMF scenario timed out after {_SCENARIO_TIMEOUT}s")
+        pytest.fail(f"LXMF scenario timed out after {timeout}s")
     if completed.returncode != 0:
         pytest.fail(
             "LXMF exact-target propagation scenario failed with exit code "
@@ -638,6 +667,7 @@ async def _run_scenario(
     return json.loads(result_line[len(_RESULT_PREFIX) :])
 
 
+@pytest.mark.timeout(720)
 async def test_propagated_delivery_reaches_independent_receiver(tmp_path: Path) -> None:
     """A propagated handoff reaches the independent second instance.
 

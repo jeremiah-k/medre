@@ -383,7 +383,13 @@ async def _main(base: Path, receiver: Path) -> None:
         receiver_log.close()
         raise
     try:
-        ready = await _await_json(base / "b-ready.json", 60.0)
+        await _await_json(base / "b-started.json", 60.0)
+        ready = await _await_json(base / "b-ready.json", 370.0)
+        print(
+            "Receiver cold stamp preparation:",
+            ready.get("cold_stamp_seconds"),
+            flush=True,
+        )
         assert "error" not in ready, ready
         os.environ["HOME"] = str(home_a)
         verdict = await _replay_core(
