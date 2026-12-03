@@ -74,8 +74,8 @@ config = MeshtasticConfig(
 
 ### WebSocket Mode
 
-Connects via WebSocket (`ws://` or `wss://`) using the opt-in `[websocket]` extra
-on `medre-adapter-meshtastic` (which maps to `mtjk[websocket]`).
+Connects via WebSocket (`ws://` or `wss://`). The WebSocket interface ships with
+the `mtjk` client library; no optional extra is involved.
 
 ```python
 config = MeshtasticConfig(
@@ -87,7 +87,7 @@ config = MeshtasticConfig(
 ```
 
 - The WebSocket interface is imported lazily when a `websocket` session connects.
-- If the installed client library does not provide WebSocket transport support, the adapter raises an actionable error at connect time rather than failing at module import time.
+- If the installed client library does not provide WebSocket transport support, the installation is broken or predates the transport: the adapter raises an actionable error at connect time directing an upgrade or reinstall of the client library, rather than failing at module import time or retrying.
 
 ## Manual Adapter Wiring
 

@@ -80,13 +80,12 @@ no traceback. Raw secrets are not echoed; diagnostics may include safe IDs, key 
 
 ### What it does not check
 
-- **SDK availability** — whether optional transport SDKs (`mindroom-nio`,
-  `mtjk`, or opt-in transport extras such as Meshtastic `[websocket]` mapping
-  to `mtjk[websocket]`) are importable is checked at `medre run` startup, not
-  here. A fake-only config validates regardless of installed SDKs; a `real`
-  adapter config validates structurally even when the SDK or transport extra
-  is missing (the adapter lazily imports the transport interface at startup
-  and raises an actionable error if the installed client library lacks it).
+- **SDK availability** — whether optional transport SDKs (`mindroom-nio` or
+  `mtjk`) are importable is checked at `medre run` startup, not here. A
+  fake-only config validates regardless of installed SDKs; a `real` adapter
+  config validates structurally even when the SDK is missing (the adapter
+  lazily imports the transport interface at startup and raises an actionable
+  error if the installed client library lacks it).
 - **Storage path writability** — the storage directory is created at
   `medre run` startup, not at `medre config check`.
 

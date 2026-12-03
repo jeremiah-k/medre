@@ -206,10 +206,11 @@ The renderer applies a UTF-8 byte budget of 227 bytes (`max_text_bytes=227` defa
 | `websocket`     | `adapter_id`, `websocket_url` |
 
 Invalid configurations raise `MeshtasticConfigError` before any connection attempt.
-WebSocket connections use the opt-in `[websocket]` extra on
-`medre-adapter-meshtastic` (mapping to `mtjk[websocket]`). The WebSocket
-interface is imported lazily at connect time and raises an actionable error if
-the installed client library lacks WebSocket transport support.
+The WebSocket interface ships with the `mtjk` client library; no optional extra
+is involved. It is imported lazily at connect time and treats an installed
+client library without WebSocket transport support as a broken installation,
+raising an actionable error that directs an upgrade or reinstall of the
+client library.
 
 The startup drain and reconnect receive watermark behavior behind
 `startup_packet_drain_seconds` and `startup_backlog_suppress_seconds` is

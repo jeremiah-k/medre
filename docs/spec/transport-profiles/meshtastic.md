@@ -589,11 +589,11 @@ deterministically degraded to inline fallback text.
 
 ## Reference Libraries
 
-| Library               | Purpose                                                                                                                              | Optional                                                                               |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| `meshtastic` / `mtjk` | Meshtastic Python SDK (TCP, serial, BLE, and WebSocket interfaces; WebSocket is lazily imported and requires client-library support) | Yes (`medre-adapter-meshtastic`; opt-in `[websocket]` extra maps to `mtjk[websocket]`) |
-| `pubsub` (pypubsub)   | Meshtastic SDK callback subscription                                                                                                 | Yes (via `meshtastic` dependency)                                                      |
-| `meshtastic.protobuf` | Protobuf `MeshPacket` / `Data` for structured send                                                                                   | Yes (via `meshtastic` dependency)                                                      |
+| Library               | Purpose                                                                                                                              | Optional                                                                                       |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `meshtastic` / `mtjk` | Meshtastic Python SDK (TCP, serial, BLE, and WebSocket interfaces; WebSocket is lazily imported and requires client-library support) | Yes (`medre-adapter-meshtastic`; the WebSocket transport ships with the `mtjk` client library) |
+| `pubsub` (pypubsub)   | Meshtastic SDK callback subscription                                                                                                 | Yes (via `meshtastic` dependency)                                                              |
+| `meshtastic.protobuf` | Protobuf `MeshPacket` / `Data` for structured send                                                                                   | Yes (via `meshtastic` dependency)                                                              |
 
 ## Configuration schema selection
 
@@ -603,5 +603,6 @@ type and its `websocket_url` / `websocket_ca` fields. The frozen top-level 0.1.0
 schema remains the released baseline and does not accept those fields. These
 optional configuration additions change no canonical envelope or native metadata
 shape. When `connection_type="websocket"` is selected, the adapter lazily
-imports the WebSocket interface and raises an actionable error if the installed
-client library does not include WebSocket transport support.
+imports the WebSocket interface and treats an installed client library without
+WebSocket transport support as a broken installation, raising an actionable
+error that directs an upgrade or reinstall of the client library.
