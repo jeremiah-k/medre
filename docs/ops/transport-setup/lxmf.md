@@ -40,7 +40,7 @@ Reticulum's optional network-interface discovery and autoconnection are separate
 from AutoInterface LAN neighbor discovery and LXMF delivery-destination announces.
 With discovered-interface autoconnection enabled, the pinned SDK's default policy
 requires advertised `transport=True`, a recognized `RNS` implementation, and an
-advertised version at least `1.5.2`. Missing or false transport metadata prevents
+advertised version at least `1.6.1`. Missing or false transport metadata prevents
 automatic attachment, as does missing, unrecognized, or older version metadata.
 Other eligibility checks still apply; passing these checks does not establish a
 connection.
@@ -53,9 +53,10 @@ version filter, but does not bypass the advertised transport requirement; MEDRE
 does not enable it.
 
 When a non-transport Reticulum instance configures an interface with
-`discoverable = Yes`, the SDK automatically enables a static transport identity.
-This makes the advertising identity persist across process restarts without
-enabling transport routing. Reticulum owns this identity; it is separate from
+`discoverable = Yes`, set `static_transport_identity = Yes` explicitly in the
+native `[reticulum]` section. Without it RNS disables discoverability for a
+non-routing instance. This makes the advertising identity persist across
+process restarts without enabling transport routing. Reticulum owns this identity; it is separate from
 MEDRE's LXMF delivery identity. A discoverable non-transport instance still does
 not qualify for automatic attachment by other nodes under the transport filter.
 
@@ -69,6 +70,17 @@ not qualify for automatic attachment by other nodes under the transport filter.
 | Radio link                  | Both have RNode or compatible radio hardware                  | High       |
 
 **Simplest viable topology:** two machines on the same LAN with default AutoInterface configs.
+
+#### Network stamp preparation
+
+RNS generates and enforces network stamps. Local adapter startup does not prove
+that an announce has reached a peer. The first announce of a fresh destination
+may require substantial proof-of-work, and RNS persists its validated stamp in
+the selected Reticulum profile under `storage/stamps`. Preserve that profile
+across restarts. The MEDRE endpoint snapshot does not own this network cache.
+A missing or invalid cache is a cold start, not a warm recovery. The adapter's
+`stamp_cost` only advertises an LXMF message cost; zero does not disable network
+stamps. Do not lower or disable SDK enforcement to accelerate qualification.
 
 #### Path Discovery Timeline
 

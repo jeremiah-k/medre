@@ -72,7 +72,7 @@ registered. The router only applies that setter to a known destination hash.
 MEDRE instead passes `stamp_cost` directly to
 `register_delivery_identity(...)`, whose public API applies the cost to the
 newly created local destination. Zero remains the unset `None` value, and
-MEDRE now rejects configured costs above `254` instead of allowing the SDK to
+MEDRE now rejects configured costs above the SDK's accepted cap (99 under the enforced network-stamp releases) instead of allowing the SDK to
 ignore them.
 
 ### Identity and destination behavior

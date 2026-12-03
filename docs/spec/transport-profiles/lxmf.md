@@ -17,7 +17,7 @@ The adapter delegates all SDK interaction to `LxmfSession`. The session is the *
 | `adapter_id`                | `str`                                                    | _(required)_ | Unique adapter instance identifier                                                                                                                  |
 | `connection_type`           | `Literal["fake","reticulum"]`                            | `"fake"`     | Connection mode                                                                                                                                     |
 | `display_name`              | `str`                                                    | `""`         | Display name for LXMF announces                                                                                                                     |
-| `stamp_cost`                | `int`                                                    | `8`          | Inbound stamp cost (0 = no stamp; valid range 0..254)                                                                                               |
+| `stamp_cost`                | `int`                                                    | `8`          | Advertised LXMF message stamp cost (0 = unset; valid range 0..99)                                                                                   |
 | `default_delivery_method`   | `Literal["direct","opportunistic","propagated","paper"]` | `"direct"`   | Default LXMF delivery method                                                                                                                        |
 | `outbound_propagation_node` | `str \| None`                                            | `None`       | 16-byte outbound propagation-node destination hash encoded as 32 hex characters                                                                     |
 | `origin_label`              | `str`                                                    | `""`         | Platform-neutral operator-defined source label for relay prefixes                                                                                   |
@@ -27,7 +27,7 @@ The adapter delegates all SDK interaction to `LxmfSession`. The session is the *
 | `identity_path`             | `str \| None`                                            | `None`       | Path to Reticulum identity file; auto-generated if `None`                                                                                           |
 | `reticulum_config_dir`      | `str \| None`                                            | `None`       | Explicit Reticulum configuration directory for embedded/local isolation (e.g. one RNodeInterface, `share_instance = No`); `None` = SDK discovery    |
 | `storage_path`              | `str \| None`                                            | `None`       | **Required** when `connection_type="reticulum"` — config validation raises `LxmfConfigError`; session start raises `LxmfConnectionError` without it |
-| `announce_interval_seconds` | `float`                                                  | `600.0`      | Interval in seconds between periodic LXMF announces; `0` disables                                                                                   |
+| `announce_interval_seconds` | `float`                                                  | `600.0`      | Interval between announce requests after the initial request; `0` disables                                                                          |
 | `relay_prefix`              | `str \| None`                                            | null         | Relay prefix template for outbound body text (empty = no prefix; see §Relay Attribution Prefix)                                                     |
 
 ---
@@ -419,6 +419,8 @@ Neither local acceptance nor absent failure callbacks establishes reachability.
 | `session.permanent_delivery_failures` | `int`         | Permanent send errors                                                                           |
 | `session.last_error`                  | `str \| None` | Last error description                                                                          |
 | `session.mode`                        | `str`         | Config connection type (mirrored)                                                               |
+| `session.announces_sent`              | `int`         | Announce requests the SDK accepted without a synchronous error; not an emission acknowledgment  |
+| `session.destination_stamp_state`     | `str`         | Local destination stamp evidence: `unknown`, `disabled`, `missing`, or `available`              |
 
 Session also exposes `diagnostics()` and `delivery_state_counts()` with additional fields: `last_message_time`, `known_path_count`, `propagation_enabled`, `pending_delivery_count`.
 
@@ -482,8 +484,10 @@ deterministically degraded to inline fallback text.
   so a persistent identity can restart in the same process. The router daemon
   job loop has no public join/stop primitive and remains dormant until process
   exit.
-- **stamp_cost follows the LXMF SDK range.** `0` disables stamps; positive
-  values are limited to `1..254`.
+- **stamp_cost follows the LXMF SDK range.** `0` leaves the advertised message
+  cost unset; positive integer values are limited to `1..99`. This does not
+  disable RNS network stamps. The new non-expanded stamp format changes the
+  cost scale; reassess operator-selected costs.
 - **Propagated delivery requires an outbound node.** `LXMRouter` starts with
   no outbound propagation node selected. MEDRE configures
   `outbound_propagation_node` through `set_outbound_propagation_node()` and
@@ -537,7 +541,7 @@ proof.
 
 - Config validation enforces: non-empty `adapter_id`, valid `connection_type`
   (`fake`/`reticulum`), valid `default_delivery_method`, non-negative numerics,
-  `stamp_cost` range `0..254`, optional 32-hex-character
+  `stamp_cost` range `0..99`, optional 32-hex-character
   `outbound_propagation_node`, a required outbound node for real-mode propagated
   defaults, `identity_path` string-or-None, and `storage_path` required for
   `reticulum` mode.

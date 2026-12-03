@@ -394,6 +394,29 @@ def test_current_schema_contains_only_reviewed_changes():
                     " support {nameN} Unicode-code-point truncation (N >= 1)."
                 ),
             }
+    for arm in expected["anyOf"]:
+        if arm["title"] != "LxmfConfig":
+            continue
+        arm["properties"]["stamp_cost"] = {
+            "type": "integer",
+            "default": 8,
+            "minimum": 0,
+            "maximum": 99,
+            "description": (
+                "Advertised LXMF message stamp cost. 0 leaves the cost"
+                " unset; 1..99 are valid. Independent of RNS network stamps."
+            ),
+        }
+        arm["properties"]["announce_interval_seconds"] = {
+            "type": "number",
+            "default": 600.0,
+            "minimum": 0,
+            "description": (
+                "Interval between LXMF announce requests after the initial"
+                " request. 0 disables automatic requests. RNS may defer"
+                " emission."
+            ),
+        }
     assert current == expected
     assert current["$id"].endswith("/current/adapter-config.schema.json")
 
