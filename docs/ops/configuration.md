@@ -430,7 +430,7 @@ adapters:
 | `adapter_id`                | string   | instance name | Unique identifier.                                                                                  |
 | `connection_type`           | string   | `"fake"`      | `fake` or `reticulum`.                                                                              |
 | `display_name`              | string   | `""`          | Display name for LXMF announces.                                                                    |
-| `stamp_cost`                | int      | `8`           | Stamp cost. `0` disables stamps; valid positive values are `1..254`.                                |
+| `stamp_cost`                | int      | `8`           | Advertised message stamp cost. `0` leaves it unset; positive values are `1..99`.                    |
 | `default_delivery_method`   | string   | `"direct"`    | `direct`, `opportunistic`, `propagated`, or `paper`.                                                |
 | `outbound_propagation_node` | string   | `None`        | 32-hex-character LXMF propagation-node destination hash; required for real-mode propagated default. |
 | `origin_label`              | string   | `""`          | Platform-neutral source label for relay prefixes.                                                   |

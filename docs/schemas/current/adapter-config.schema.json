@@ -558,8 +558,8 @@
           "type": "integer",
           "default": 8,
           "minimum": 0,
-          "maximum": 254,
-          "description": "LXMF inbound stamp cost. 0 disables stamps; valid positive range is 1..254."
+          "maximum": 99,
+          "description": "Advertised LXMF message stamp cost. 0 leaves the cost unset; 1..99 are valid. Independent of RNS network stamps."
         },
         "default_delivery_method": {
           "type": "string",
@@ -631,7 +631,7 @@
           "type": "number",
           "default": 600.0,
           "minimum": 0,
-          "description": "Interval in seconds between periodic LXMF announces for mesh path discovery. 0 disables."
+          "description": "Interval between LXMF announce requests after the initial request. 0 disables automatic requests. RNS may defer emission."
         },
         "relay_prefix": {
           "type": [
