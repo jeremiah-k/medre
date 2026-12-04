@@ -5,22 +5,21 @@ Install the adapter in the same environment as MEDRE using the
 invoking CLI tools; persistent uv tools already expose `medre` on PATH.
 The adapter supplies both its SDK-free fake and its native SDK dependencies.
 
-Setting up and running the MEDRE Meshtastic adapter against a real radio node.
-
-Fake mode is the default and recommended path for all development and testing. Real connectivity modes (TCP, serial) are opt-in for live validation only.
+Connect MEDRE to a Meshtastic node over TCP, serial, BLE, or WebSocket.
+Use fake mode for development and tests that do not require a radio.
 
 ## Before you begin
 
 ### Prerequisites
 
-| Requirement          | Details                                                                                      |
-| -------------------- | -------------------------------------------------------------------------------------------- |
-| Meshtastic node      | A real radio node (e.g. LilyGO T-Beam, Heltec v3, RAK WisBlock) accessible via TCP or serial |
-| Python               | 3.11 or later                                                                                |
-| Package install      | Install the adapter in the MEDRE environment; see [installation](../install.md)              |
-| Network access (TCP) | Your machine can reach the node's IP address on port 4403                                    |
-| Serial access        | USB cable connecting the node; user in `dialout` group on Linux                              |
-| Radio channel        | A channel index (default 0) not used for critical or emergency communications                |
+| Requirement          | Details                                                                         |
+| -------------------- | ------------------------------------------------------------------------------- |
+| Meshtastic node      | A radio node reachable over TCP, serial, BLE, or the WebSocket PhoneAPI         |
+| Python               | 3.11 or later                                                                   |
+| Package install      | Install the adapter in the MEDRE environment; see [installation](../install.md) |
+| Network access (TCP) | Your machine can reach the node's IP address on port 4403                       |
+| Serial access        | USB cable connecting the node; user in `dialout` group on Linux                 |
+| Radio channel        | A channel index (default 0) not used for critical or emergency communications   |
 
 ### Node Setup
 
@@ -107,6 +106,31 @@ routes: {}
 
 Add another adapter instance (a second radio, or a different transport), then
 build routes with [guided configuration](../guided-configuration.md).
+
+### WebSocket connectivity
+
+Use a Meshtastic adapter build with WebSocket support and a node that exposes
+the WebSocket PhoneAPI at `/api/v1/ws`. Set the WebSocket listener's port if
+it differs from the URL scheme's default. Edit the radio instance in your
+connections file:
+
+```yaml
+adapters:
+  meshtastic:
+    radio-a:
+      connection_type: websocket
+      websocket_url: wss://meshtastic.example.net:8443
+routes: {}
+```
+
+A URL with no path uses `/api/v1/ws`. For a server whose certificate is signed
+by a private CA, set `websocket_ca` to that CA bundle's path in the MEDRE
+environment. When set, the bundle replaces the system trust store for this
+connection.
+
+Dedicate the endpoint to one client. A second client displaces the first with
+close code 4001. MEDRE automatically reconnects, so two clients configured to
+reconnect can repeatedly take the slot from each other.
 
 ### Environment Overrides
 
