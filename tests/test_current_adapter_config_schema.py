@@ -37,6 +37,27 @@ def test_current_schema_contains_only_reviewed_changes():
         == 15
     )
     arm["properties"]["startup_packet_drain_seconds"] = field
+    arm["properties"]["connection_type"]["enum"] = [
+        "fake",
+        "tcp",
+        "serial",
+        "ble",
+        "websocket",
+    ]
+    arm["properties"]["websocket_url"] = {
+        "type": ["string", "null"],
+        "default": None,
+        "description": (
+            "WebSocket endpoint URL (ws:// or wss://) for WebSocket connections."
+        ),
+    }
+    arm["properties"]["websocket_ca"] = {
+        "type": ["string", "null"],
+        "default": None,
+        "description": (
+            "Path to a custom CA certificate bundle for wss:// WebSocket connections."
+        ),
+    }
     matrix_arm = next(x for x in expected["anyOf"] if x["title"] == "MatrixConfig")
     matrix_arm["properties"]["trusted_relays"] = {
         "type": "array",
@@ -492,5 +513,73 @@ def test_current_schema_rejects_invalid_drain_values(window):
             "adapter_id": "radio",
             "connection_type": "fake",
             "startup_packet_drain_seconds": window,
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"adapter_id": "radio", "connection_type": "fake"},
+        {"adapter_id": "radio", "connection_type": "tcp", "host": "127.0.0.1"},
+        {
+            "adapter_id": "radio",
+            "connection_type": "serial",
+            "serial_port": "/dev/ttyUSB0",
+        },
+        {
+            "adapter_id": "radio",
+            "connection_type": "ble",
+            "ble_address": "AA:BB:CC:DD:EE:FF",
+        },
+    ],
+)
+def test_current_schema_preserves_existing_meshtastic_connection_types(config):
+    assert Draft202012Validator(schema()).is_valid(config)
+    assert Draft202012Validator(schema(True)).is_valid(config)
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {
+            "adapter_id": "radio",
+            "connection_type": "websocket",
+            "websocket_url": "ws://127.0.0.1:4403/ws",
+        },
+        {
+            "adapter_id": "radio",
+            "connection_type": "websocket",
+            "websocket_url": "wss://mesh.example.invalid/ws",
+            "websocket_ca": "/etc/ssl/certs/custom-ca.pem",
+        },
+        {
+            "adapter_id": "radio",
+            "connection_type": "websocket",
+            "websocket_url": None,
+            "websocket_ca": None,
+        },
+    ],
+)
+def test_current_schema_accepts_meshtastic_websocket_without_changing_baseline(config):
+    assert not Draft202012Validator(schema()).is_valid(config)
+    assert Draft202012Validator(schema(True)).is_valid(config)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("websocket_url", 4403),
+        ("websocket_url", True),
+        ("websocket_ca", 123),
+        ("websocket_ca", False),
+    ],
+)
+def test_current_schema_rejects_invalid_meshtastic_websocket_fields(field, value):
+    assert not Draft202012Validator(schema(True)).is_valid(
+        {
+            "adapter_id": "radio",
+            "connection_type": "websocket",
+            field: value,
         }
     )

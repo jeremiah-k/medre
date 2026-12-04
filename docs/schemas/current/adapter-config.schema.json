@@ -191,7 +191,8 @@
             "fake",
             "tcp",
             "serial",
-            "ble"
+            "ble",
+            "websocket"
           ],
           "default": "fake",
           "description": "Connection mode."
@@ -227,6 +228,22 @@
           ],
           "default": null,
           "description": "BLE MAC address for BLE connections."
+        },
+        "websocket_url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "description": "WebSocket endpoint URL (ws:// or wss://) for WebSocket connections."
+        },
+        "websocket_ca": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null,
+          "description": "Path to a custom CA certificate bundle for wss:// WebSocket connections."
         },
         "origin_label": {
           "type": "string",

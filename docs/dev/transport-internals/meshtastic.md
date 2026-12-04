@@ -72,6 +72,23 @@ config = MeshtasticConfig(
 )
 ```
 
+### WebSocket Mode
+
+Connects via WebSocket (`ws://` or `wss://`). The WebSocket interface ships with
+the `mtjk` client library; no optional extra is involved.
+
+```python
+config = MeshtasticConfig(
+    adapter_id="mesh-alpha",
+    connection_type="websocket",
+    websocket_url="wss://mesh.example.invalid/ws",
+    websocket_ca="/etc/ssl/certs/custom-ca.pem",  # optional, for wss://
+)
+```
+
+- The WebSocket interface is imported lazily when a `websocket` session connects.
+- If the installed client library does not provide WebSocket transport support, the installation is broken or predates the transport: the adapter raises an actionable error at connect time directing an upgrade or reinstall of the client library, rather than failing at module import time or retrying.
+
 ## Manual Adapter Wiring
 
 There is no dedicated Meshtastic runner. Wire the adapter manually:

@@ -156,15 +156,15 @@ Adapter-specific keys convey transport-unique state beyond the common set. Shape
 
 Adapter-level keys:
 
-| Key                  | Type  | Semantics                                 |
-| -------------------- | ----- | ----------------------------------------- |
-| `adapter_id`         | `str` | Adapter identifier                        |
-| `platform`           | `str` | Always `"meshtastic"`                     |
-| `connection_type`    | `str` | `"fake"`, `"tcp"`, `"serial"`, or `"ble"` |
-| `queue_pending`      | `int` | Current outbound queue depth              |
-| `queue_total_sent`   | `int` | Lifetime successful sends via queue       |
-| `queue_total_failed` | `int` | Lifetime failures via queue               |
-| `background_tasks`   | `int` | Tracked asyncio tasks                     |
+| Key                  | Type  | Semantics                                                |
+| -------------------- | ----- | -------------------------------------------------------- |
+| `adapter_id`         | `str` | Adapter identifier                                       |
+| `platform`           | `str` | Always `"meshtastic"`                                    |
+| `connection_type`    | `str` | `"fake"`, `"tcp"`, `"serial"`, `"ble"`, or `"websocket"` |
+| `queue_pending`      | `int` | Current outbound queue depth                             |
+| `queue_total_sent`   | `int` | Lifetime successful sends via queue                      |
+| `queue_total_failed` | `int` | Lifetime failures via queue                              |
+| `background_tasks`   | `int` | Tracked asyncio tasks                                    |
 
 Session sub-dict keys (`session.*`):
 

@@ -80,10 +80,12 @@ no traceback. Raw secrets are not echoed; diagnostics may include safe IDs, key 
 
 ### What it does not check
 
-- **SDK availability** — whether optional transport SDKs (`mindroom-nio`,
-  `mtjk`, etc.) are importable is checked at `medre run` startup, not here.
-  A fake-only config validates regardless of installed SDKs; a `real`
-  adapter config validates structurally even when the SDK is missing.
+- **SDK availability** — whether optional transport SDKs (`mindroom-nio` or
+  `mtjk`) are importable is checked at `medre run` startup, not here. A
+  fake-only config validates regardless of installed SDKs; a `real` adapter
+  config validates structurally even when the SDK is missing (the adapter
+  lazily imports the transport interface at startup and raises an actionable
+  error if the installed client library lacks it).
 - **Storage path writability** — the storage directory is created at
   `medre run` startup, not at `medre config check`.
 
@@ -340,11 +342,13 @@ adapters:
 | `enabled`                          | bool               | `true`        | Active status.                                                                                          |
 | `adapter_kind`                     | string             | `"real"`      | `"real"` or `"fake"`.                                                                                   |
 | `adapter_id`                       | string             | instance name | Unique identifier.                                                                                      |
-| `connection_type`                  | string             | `"fake"`      | `fake`, `tcp`, `serial`, or `ble`.                                                                      |
+| `connection_type`                  | string             | `"fake"`      | `fake`, `tcp`, `serial`, `ble`, or `websocket`.                                                         |
 | `host`                             | string             | `None`        | Hostname or IP for TCP. Required when `connection_type="tcp"`.                                          |
 | `port`                             | int                | `None`        | Port for TCP.                                                                                           |
 | `serial_port`                      | string             | `None`        | Serial device path. Required when `connection_type="serial"`.                                           |
 | `ble_address`                      | string             | `None`        | BLE MAC address. Required when `connection_type="ble"`.                                                 |
+| `websocket_url`                    | string             | `None`        | WebSocket endpoint URL (`ws://` or `wss://`). Required when `connection_type="websocket"`.              |
+| `websocket_ca`                     | string             | `None`        | Optional custom CA bundle path for `wss://` WebSocket connections.                                      |
 | `origin_label`                     | string             | `""`          | Platform-neutral source label for relay prefixes.                                                       |
 | `default_channel`                  | int                | `0`           | Default radio channel index for outbound messages.                                                      |
 | `channel_mapping`                  | dict of int→string | `{}`          | Maps channel indices to human-readable names.                                                           |
