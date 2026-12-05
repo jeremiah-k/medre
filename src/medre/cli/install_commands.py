@@ -283,10 +283,10 @@ def _run_source_state(
         capture_requirements,
         completed_overlay_record,
         overlay_leftovers,
+        peek_overlay_state,
         plan_overlay_apply,
         plan_overlay_restore,
         plan_state_switch,
-        peek_overlay_state,
         save_overlay_state,
         venv_backend,
     )
