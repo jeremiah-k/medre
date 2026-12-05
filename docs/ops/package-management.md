@@ -202,51 +202,149 @@ sources. Keep credentials out of requirement URLs. The source file is deployment
 configuration, separate from bridge YAML, and is read only by explicit management
 commands. Loading a bridge config or starting MEDRE never installs packages.
 
-## Share an adapter testing overlay
+## Releases, main, or an overlay
 
-Download [first-party-main.yaml](../../examples/sources/first-party-main.yaml)
-or copy the entries you want into a separate YAML file. Use `@main` to follow
-development, or substitute full commit SHAs for a reproducible test selection.
-
-Apply the file to installed adapters. This keeps Matrix's installed extras
-and the saved core source. Use `medre adapters install ALIAS --sources PATH`
-if the adapter is absent.
+The whole tool environment has one named source state at a time, and each is
+one command from any other:
 
 ```bash
-medre upgrade matrix meshcore --sync-sources --sources first-party-main.yaml --dry-run
-medre upgrade matrix meshcore --sync-sources --sources first-party-main.yaml
-medre sources show
+medre sources pypi            # released packages for core and first-party adapters
+medre sources main            # core and first-party adapters track their main branches
+medre sources overlay FILE    # apply a catalog file as a restorable test overlay
+medre sources restore         # back to the request saved before the first active overlay
+medre sources show            # names the current state in one line
 ```
 
-For all installed adapters in the file, omit the adapter names. The
-whole-tool upgrade follows the saved core request unless the file supplies a
-`core` requirement. Catalog files merge with built-in index defaults, so
-specify the adapter names when a partial file should affect only those packages.
-Scoped operations may refuse if an unselected package follows a moving Git
-branch or local source. In that case review the whole-tool dry run or select
-the moving packages together with `sources switch`.
+`pypi` and `main` keep every installed extra (such as Matrix `[e2e]`), replay
+every other explicit request exactly, and tell you which moving requests uv
+will refresh. When an overlay is active, `pypi` and `main` undo it in the
+same request: what the overlay added is dropped, and the packages it moved
+return to the saved pre-overlay request before applying the named destination.
+`restore` alone replays the original sources; `pypi` and `main` then select
+index or main-branch requirements for core and the first-party adapters.
+`medre upgrade` keeps frozen overlay
+packages frozen until `restore`, `pypi`, or `main`.
 
-Return to the configured index with `medre sources switch matrix meshcore --from pypi`.
-Use `--version` with a single package to recover an exact released version. For
-a known set of release versions, save them as named requirements in a second
-catalog and apply it with the same `upgrade --sync-sources` command. Ordinary
-updates follow the source recorded by the last successful switch.
+### Test an in-development change (the tester hand-off)
 
-If an older MEDRE build reports an index request while an equal-version Git
-artifact remains installed, copy the unredacted `uv tool install` command
-printed by `medre sources switch ... --dry-run`. Append
-`--reinstall-package DISTRIBUTION` for each selected package, run that command,
-then check `medre sources show` again.
+A developer captures the current sources, edits the lines under test, and
+hands the file over. The tester applies it, runs the bridge, and restores:
 
-`medre adapters reset` restores Git main and drops the `integration` extra from
-selected first-party adapters. `medre adapters reset --include-core` also
-restores Git main for core. Both accept `--dry-run`.
+```bash
+medre sources overlay adapter-test.yaml --dry-run   # see exactly what changes
+medre sources overlay adapter-test.yaml             # apply; run the bridge now
+medre sources show                                     # names the overlay and how to leave it
+medre sources restore                                  # back to the previous sources
+```
 
-Back up persistent state before a downgrade. Package switching preserves the
-bridge files and database. Check their compatibility with the selected build
-before restarting. To keep a published bridge available while testing extra
-Git-only adapters, use a [locked test deployment project](adapter-installation.md#recommended-one-locked-deployment-project-per-bridge)
-with separate MEDRE state.
+A `--dry-run` labels every package `moved`, `added`, `frozen`,
+`unchanged`, or `inactive`, shows the current and resulting requirement, and prints the
+complete uv request. This is a real capture from a tool installed from four
+moving Git branches, with a catalog naming only the meshcore adapter and a
+plain SDK distribution:
+
+```text
+medre: frozen
+  current: medre @ git+…/core@feat/sources-apply-restore (installed 89a3c81a)
+  result:  medre @ git+…/core@89a3c81a2f62575d8a58f92a9cf3a288bdd0cee5
+medre-adapter-matrix: frozen
+  current: medre-adapter-matrix @ git+…/medre-adapter-matrix@main (installed 7ea5b824)
+  result:  medre-adapter-matrix @ git+…/medre-adapter-matrix@7ea5b8245a87933ea24894e6c33ebd247c16bba2
+medre-adapter-meshtastic: frozen
+  current: medre-adapter-meshtastic @ git+…/medre-adapter-meshtastic@main (installed 2de711dd)
+  result:  medre-adapter-meshtastic @ git+…/medre-adapter-meshtastic@2de711dd6db778cb696259045919f8523ecef7ae
+medre-adapter-meshcore: moved
+  current: medre-adapter-meshcore @ git+…/medre-adapter-meshcore@main (installed 5bee9a62)
+  result:  medre-adapter-meshcore @ git+…/medre-adapter-meshcore@4d8e3578215d7feaf2357d0ce13486e2aebafc45
+meshcore-sdk: added
+  current: not installed
+  result:  meshcore-sdk @ git+…/meshcore-sdk@4a0ab545c4369b5430820c0516b0d5488cb07dc3
+Unnamed active Git and index sources freeze at their installed commits and versions until the saved request is restored. Inactive requests are preserved.
+The previous request is recorded before installation; the overlay is marked complete only after success.
+uv tool install --python 3.12 --with 'medre-adapter-matrix @ git+…@7ea5b824…' --with 'medre-adapter-meshtastic @ git+…@2de711dd…' --with 'medre-adapter-meshcore @ git+…@4d8e3578…' --with 'meshcore-sdk @ git+…@4a0ab545…' --reinstall-package medre-adapter-meshcore --reinstall-package meshcore-sdk 'medre @ git+…/core@89a3c81a…'
+```
+
+The file under test moved the meshcore adapter to the developer's commit and
+added the SDK distribution as an explicit requirement; the three unselected
+packages stayed at their installed commits, so uv could not advance them.
+`medre sources show` during the test says the state and the way back:
+
+```text
+State: overlay (recorded from adapter-test.yaml at 2026-12-05T09:15:00+00:00); return with 'medre sources restore'
+```
+
+Afterwards `medre sources restore` returns the receipt to the original
+request text, tracking `@main` again, and drops the added SDK requirement.
+Because the adapter still depends on the SDK at an equal version, uv would
+keep the overlay's build installed — so the dropped distribution is
+reinstalled from the build the restored request resolves, and `medre
+sources show` (and the restore output itself) names any overlay-added
+package that is still installed from its overlay source instead of
+claiming completion. A second `restore` refuses because nothing is
+recorded any more. Re-applying the same or a second file keeps the original
+restore point, so the pre-overlay state stays reachable until one
+successful restore. The restore point is written before the installer runs
+and marked as not completed until it succeeds, so a failed or interrupted install leaves the previous request reachable,
+not necessarily the packages untouched. Inspect `sources show` and replay
+the restore point. A record write failure after successful installation exits
+non-zero and names the record path. Restore points belong to the interpreter
+prefix that created them; use a separate `MEDRE_HOME` for each installation.
+State-changing commands are serialized using a lock beside the environment
+prefix and another beside the state record. The prefix's parent must be
+writable, and these lock files must not be removed while an operation is
+running. The installer inherits both locks, so a replacement process cannot
+begin a MEDRE source-state replay while the installer is still running even
+if the initiating MEDRE process exits. Other installers do not honor these
+locks; do not run them against the same environment during a replay.
+
+When an overlay changes core, save the original installer request separately
+before applying it. The replacement core may predate the source-state CLI;
+if `sources restore` is unavailable, replay the saved request with the
+original installer. This is manual recovery, not a MEDRE-managed restore.
+
+To start an overlay file, capture the current request and edit the lines
+under test:
+
+```bash
+medre sources capture
+```
+
+writes `sources-overlay.yaml` beside MEDRE's config (or pass `--output PATH`)
+with one entry per explicit request (active Git sources at their installed commits) — then edit the
+lines under test and hand the file over. Applying an unedited captured file on the originating installation changes
+nothing. For a narrow hand-off, remove entries that should remain at the
+tester's installed sources; a named local path must exist on the recipient
+host and is not an immutable artifact. Capture reads the tool receipt or
+installed metadata and works without uv.
+Installers that keep no explicit request (pipx, a plain virtual environment)
+get the same commands: the first state command records the installed medre
+and `medre-adapter-*` packages as the baseline — Git requirements at their
+installed commits, index requirements at their installed versions, so a
+replay never moves untouched packages to newer releases — extras cannot be
+discovered and are recorded as none (capture, edit, re-apply to add them),
+and every change prints which environment was changed and that the
+installer's own record was not updated. `medre sources restore` returns to
+a saved overlay request only while one exists. A system interpreter, a deployment project, and a developer
+checkout are refused before anything changes. `medre adapters reset`
+remains available to return selected first-party adapters (and, with
+`--include-core`, core) to their built-in main branches while dropping the
+`integration` extra. Until a release carrying these commands reaches the
+configured index, `medre sources main` and `medre sources pypi` can replace
+this build with a core that does not have them. Before switching, save the
+complete original installer request (including extras, editable modes and
+source refs), for example from the uv tool receipt. Reinstall it using the
+original installer if the destination CLI lacks these commands. A plain
+`pypi` or `main` switch creates no overlay restore point. On Windows,
+source-state changes are preview-only: save and replay the original
+installer request directly after MEDRE exits. Running the displayed command
+does not create or complete a MEDRE restore point.
+
+`medre upgrade matrix meshcore --sync-sources` still applies catalog
+requirements to selected installed packages, but it refuses when an
+unselected package follows a moving source; use the overlay for a whole
+replayable test environment, or `sources switch` for one deliberate source
+change. Returning to the configured index for selected adapters is still
+`medre sources switch matrix meshcore --from pypi`.
 
 ## Upgrade core and adapters
 
@@ -329,7 +427,29 @@ handling to uv and retains those settings.
 uv owns package resolution and installation. Resolver failures leave the helper
 without a success message; inspect uv's error and `uv tool list --show-with`
 before retrying. The helper does not implement its own resolver, environment
-backup, rollback, or automatic service restart.
+backup, rollback, or automatic service restart. For a pipx install or a plain
+virtual environment, `medre sources pypi`, `main`, `overlay` and `restore`
+drive `uv pip install --python <environment interpreter>` in place: the
+request is validated with `--dry-run` first, MEDRE's own state record
+(`source_overlay.json` in MEDRE's state directory) is the source of truth
+because pip keeps no explicit request, and the installer's own record is left untouched — use
+`medre sources restore` while an overlay restore point exists; otherwise use the saved original installer request. System
+interpreters (PEP 668), identified uv deployment projects, and developer source
+checkouts are refused before any change. A plain virtual environment has no
+reliable ownership marker when a deployment creates it outside the project
+root. Confirm that the environment is not project-managed with `--allow-in-place`
+on each state-changing command, including previews and restore. This option
+is not an override for a detected project or checkout. For example:
+
+```bash
+medre sources overlay test.yaml --allow-in-place --dry-run
+medre sources overlay test.yaml --allow-in-place
+medre sources restore --allow-in-place
+```
+
+Metadata-derived baselines cannot recover extras that were already unknown;
+subsequent captures continue to disclose that limitation. `sources show`
+uses the validated in-place request record for requested-package inventory.
 
 See [uv's tool documentation](https://docs.astral.sh/uv/concepts/tools/) for
 installation, upgrades, source constraints, and the distinction between tool

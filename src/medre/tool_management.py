@@ -6,12 +6,13 @@ retain requested packages; it never edits it or mutates site-packages directly.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tomllib
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
@@ -51,6 +52,75 @@ class ToolManagementError(ValueError):
     """An operation cannot preserve the installation's ownership or settings."""
 
 
+class NotToolInstallation(ToolManagementError):
+    """uv confirmed this interpreter is not the persistent tool environment."""
+
+
+def _under_path(prefix: Path, root: str | None) -> bool:
+    return (
+        root is not None
+        and bool(root)
+        and prefix.resolve().is_relative_to(Path(root).expanduser().resolve())
+    )
+
+
+def _uv_owned_prefix(prefix: Path, environ: Mapping[str, str]) -> bool:
+    """Recognize receipt-bearing, configured-tool and transient uv prefixes."""
+    receipt = prefix / "uv-receipt.toml"
+    if receipt.exists() or receipt.is_symlink():
+        return True
+    # uvx environments are cached under archive-v*/... or environments-v*/...;
+    # the cache root may be relocated by the operator.
+    home = Path.home()
+    cache = environ.get("UV_CACHE_DIR") or str(
+        Path(environ.get("XDG_CACHE_HOME") or home / ".cache") / "uv"
+    )
+    tools = environ.get("UV_TOOL_DIR") or str(
+        Path(environ.get("XDG_DATA_HOME") or home / ".local" / "share") / "uv" / "tools"
+    )
+    return (
+        _under_path(prefix, tools)
+        or _under_path(prefix, cache)
+        or any(
+            part.startswith(("archive-v", "environments-v")) for part in prefix.parts
+        )
+    )
+
+
+def install_kind(environ: Mapping[str, str] | None = None) -> str:
+    """Classify a NON-tool interpreter for guidance and in-place management.
+
+    One deterministic label: ``pipx``, ``uv project``, ``checkout``, ``venv``,
+    ``uv-owned`` or ``system``. A confirmed uv tool install is managed separately:
+    :meth:`ToolInstallation.inspect` owns that decision because only `uv tool
+    dir` can confirm the tool environment. Only interpreter-prefix facts
+    decide here; explicit project hints are resolved against their project root.
+    """
+    prefix = Path(sys.prefix)
+    env = os.environ if environ is None else environ
+    if _uv_owned_prefix(prefix, env):
+        return "uv-owned"
+    if prefix.resolve() == Path(getattr(sys, "base_prefix", sys.prefix)).resolve():
+        return "system"
+    if (prefix / "pipx_metadata.json").is_file():
+        return "pipx"
+    project = prefix.parent
+    if (project / "uv.lock").is_file():
+        return "uv project"
+    project_hint = env.get("UV_PROJECT")
+    environment_hint = env.get("UV_PROJECT_ENVIRONMENT")
+    if project_hint or environment_hint:
+        root = Path(project_hint).expanduser().resolve() if project_hint else project
+        candidate = Path(environment_hint or ".venv").expanduser()
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        if candidate.resolve() == prefix.resolve():
+            return "uv project"
+    if (project / ".git").exists() and (project / "src/medre").is_dir():
+        return "checkout"
+    return "venv"
+
+
 def _environment_guidance() -> str:
     """Identify likely ownership from this interpreter, never the current directory."""
     prefix = Path(sys.prefix)
@@ -67,7 +137,9 @@ def _environment_guidance() -> str:
         )
     return (
         "For a pip or editable installation, update its original requirements or source checkout. "
-        "For managed self-upgrades, use the executable installed by 'uv tool install'."
+        "For managed self-upgrades, use the executable installed by 'uv tool install'. "
+        "For release, main and overlay source states, 'medre sources pypi', 'medre sources main' and "
+        "'medre sources overlay' manage uv tool, pipx and plain virtual environment installs."
     )
 
 
@@ -412,10 +484,19 @@ class ToolInstallation:
         prefix = Path(sys.prefix)
         expected = Path(result.stdout.strip()) / "medre"
         if prefix.resolve() != expected.resolve():
-            raise ToolManagementError(
+            if _uv_owned_prefix(prefix, os.environ):
+                raise ToolManagementError(
+                    "This interpreter belongs to another or temporary uv environment; manage it directly with uv."
+                )
+            raise NotToolInstallation(
                 "This MEDRE is not running from its persistent uv tool environment. "
                 + _environment_guidance()
             )
+        return cls.from_receipt(prefix, uv=uv)
+
+    @classmethod
+    def from_receipt(cls, prefix: Path, *, uv: str = "") -> ToolInstallation:
+        """Read a receipt without invoking uv; not an ownership proof for mutation."""
         try:
             receipt = tomllib.loads(
                 (prefix / "uv-receipt.toml").read_text(encoding="utf-8")
@@ -561,13 +642,65 @@ class ToolInstallation:
         if "medre" in editable_names:
             command.append("--editable")
         # uv can reuse an installed Git build when the index has the same
-        # version. Explicit source selections must install the chosen artifact.
-        for name in names:
-            if name in reinstall:
-                command.extend(("--reinstall-package", name))
+        # version. Explicit source selections must install the chosen
+        # artifact. A name outside the request is a dropped overlay addition
+        # that a remaining requested package still depends on: the flag makes
+        # uv rebuild it from that request's resolution instead of keeping the
+        # already-installed build.
+        for name in reinstall:
+            command.extend(("--reinstall-package", name))
         command.append(requirements[0])
         return command
 
     def update(self) -> list[str]:
         """Let uv retain all receipt constraints and installer options itself."""
         return [self.uv, "tool", "upgrade", "medre"]
+
+
+@dataclass(frozen=True)
+class VenvBackend:
+    """In-place installer driver: every operation is one uv pip install.
+
+    Used for pipx and plain virtual environments, where no installer record
+    holds an explicit request; MEDRE's own request record in MEDRE_HOME is the
+    source of truth for :meth:`requirements`. uv validates the complete
+    request with ``--dry-run`` before anything is changed.
+    """
+
+    uv: str
+    python: str
+    kind: str
+    requirements_list: tuple[str, ...]
+    notes: tuple[str, ...] = ()
+    extras_known: bool = False
+    validate_with_dry_run: bool = True
+
+    @property
+    def prefix(self) -> Path:
+        return Path(sys.prefix)
+
+    def requirements(self) -> list[str]:
+        return list(self.requirements_list)
+
+    def install_request(
+        self,
+        requirements: list[str],
+        *,
+        editable: dict[str, bool] | None = None,
+        reinstall: Collection[str] = (),
+    ) -> list[str]:
+        # uv pip skips an already-satisfied request at an equal version, so
+        # the flag rides only on entries whose artifact must change: a moved
+        # or restored source, or a dropped overlay addition that a remaining
+        # requested package still depends on. Entries replayed verbatim keep
+        # their installed build, and the record's version pins keep a replay
+        # from moving to newer releases. The CLI executes this request in a
+        # neutral directory, preserving uv's user and system index settings.
+        command = [self.uv, "pip", "install", "--python", self.python]
+        for name in reinstall:
+            command.extend(["--reinstall-package", name])
+        for requirement in requirements:
+            if (editable or {}).get(package_name(requirement), False):
+                command.append("--editable")
+            command.append(requirement)
+        return command
