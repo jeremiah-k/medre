@@ -1,6 +1,10 @@
 """Disposable dependency-free Git packages for actual uv tool contracts."""
 
+import json
+import os
+import shutil
 import subprocess
+from pathlib import Path
 
 BACKEND = """import pathlib, tomllib, zipfile
 
@@ -26,6 +30,10 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
 """
 
 
+def venv_python(prefix: Path) -> Path:
+    return prefix / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
 def run(command, *, env=None, cwd=None):
     result = subprocess.run(
         command,
@@ -47,9 +55,9 @@ def repository(root, name, version, dependencies=(), extra_files=None):
         run(["git", "init", "-b", "main"], cwd=path)
         run(["git", "config", "user.name", "MEDRE fixture"], cwd=path)
         run(["git", "config", "user.email", "fixture@example.invalid"], cwd=path)
-    requirements = "".join(f'"{dependency}", ' for dependency in dependencies)
+    requirements = ", ".join(json.dumps(dependency) for dependency in dependencies)
     dependency_list = (
-        f"dependencies = [{requirements.rstrip(', ')}]\n" if dependencies else ""
+        f"dependencies = [{requirements}]\n" if dependencies else ""
     )
     (path / "pyproject.toml").write_text(
         f'[project]\nname = "{name}"\nversion = "{version}"\n'
@@ -74,3 +82,22 @@ def repository(root, name, version, dependencies=(), extra_files=None):
         cwd=path,
     )
     return f"{name} @ git+{path.as_uri()}@main"
+
+
+def build_simple_index(wheelhouse):
+    """Lay out a PEP 503 simple index beside a flat wheel directory."""
+    simple = wheelhouse.parent / "simple"
+    links: dict[str, list[str]] = {}
+    for wheel in sorted(wheelhouse.glob("*.whl")):
+        project = wheel.name.split("-")[0].lower().replace("_", "-")
+        directory = simple / project
+        directory.mkdir(parents=True, exist_ok=True)
+        shutil.copy(wheel, directory / wheel.name)
+        links.setdefault(project, []).append(wheel.name)
+    for project, wheels in links.items():
+        (simple / project / "index.html").write_text(
+            "<!DOCTYPE html><html><body>"
+            + "".join(f'<a href="{name}">{name}</a>' for name in wheels)
+            + "</body></html>"
+        )
+    return simple
