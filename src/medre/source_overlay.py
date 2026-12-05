@@ -714,12 +714,14 @@ def venv_request() -> tuple[list[str], tuple[str, ...]]:
     record = read_record()
     if record is not None:
         return record, ()
-    names = {
-        package_name(name)
-        for dist in importlib.metadata.distributions()
-        if (name := dist.metadata.get("Name"))
-        and package_name(name).startswith("medre-adapter-")
-    }
+    names: set[str] = set()
+    for dist in importlib.metadata.distributions():
+        try:
+            name = dist.metadata["Name"]
+        except KeyError:
+            continue
+        if package_name(name).startswith("medre-adapter-"):
+            names.add(package_name(name))
     requirements = [
         requirement
         for name in ("medre", *sorted(names | set(_DEFAULT_BY_NAME)))
