@@ -600,10 +600,13 @@ class ToolInstallation:
         if "medre" in editable_names:
             command.append("--editable")
         # uv can reuse an installed Git build when the index has the same
-        # version. Explicit source selections must install the chosen artifact.
-        for name in names:
-            if name in reinstall:
-                command.extend(("--reinstall-package", name))
+        # version. Explicit source selections must install the chosen
+        # artifact. A name outside the request is a dropped overlay addition
+        # that a remaining requested package still depends on: the flag makes
+        # uv rebuild it from that request's resolution instead of keeping the
+        # already-installed build.
+        for name in reinstall:
+            command.extend(("--reinstall-package", name))
         command.append(requirements[0])
         return command
 
@@ -644,11 +647,14 @@ class VenvBackend:
         editable: dict[str, bool] | None = None,
         reinstall: Collection[str] = (),
     ) -> list[str]:
-        # uv pip skips an already-satisfied request at an equal version, so an
-        # in-place source change must force every requested artifact; without
-        # this a moving Git source would silently keep its previous commit.
+        # uv pip skips an already-satisfied request at an equal version, so
+        # the flag rides only on entries whose artifact must change: a moved
+        # or restored source, or a dropped overlay addition that a remaining
+        # requested package still depends on. Entries replayed verbatim keep
+        # their installed build, and the record's version pins keep a replay
+        # from moving to newer releases.
         command = [self.uv, "pip", "install", "--python", self.python]
-        for raw in requirements:
-            command.extend(["--reinstall-package", package_name(raw)])
+        for name in reinstall:
+            command.extend(["--reinstall-package", name])
         command.extend(requirements)
         return command

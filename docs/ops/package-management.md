@@ -271,11 +271,20 @@ State: overlay (recorded from janelle-overlay.yaml at 2026-12-05T12:46:51+00:00)
 ```
 
 Afterwards `medre sources restore` returns the receipt to the original
-request text, tracking `@main` again, and drops the added SDK requirement. A
-second `restore` refuses because nothing is recorded any more. Re-applying
-the same or a second file keeps the original restore point, so the
-pre-overlay state stays reachable until one successful restore. A failed
-install leaves the environment and the restore point untouched.
+request text, tracking `@main` again, and drops the added SDK requirement.
+Because the adapter still depends on the SDK at an equal version, uv would
+keep the overlay's build installed — so the dropped distribution is
+reinstalled from the build the restored request resolves, and `medre
+sources show` (and the restore output itself) names any overlay-added
+package that is still installed from its overlay source instead of
+claiming completion. A second `restore` refuses because nothing is
+recorded any more. Re-applying the same or a second file keeps the original
+restore point, so the pre-overlay state stays reachable until one
+successful restore. The restore point is written before the installer runs
+and marked as not completed until it succeeds, so a failed install leaves
+the environment untouched with the previous request still reachable; a
+record write failure after a successful install exits non-zero and names
+the record path.
 
 To start an overlay file, capture the current request and edit the lines
 under test:
@@ -287,14 +296,23 @@ medre sources capture
 writes `sources-overlay.yaml` beside MEDRE's config (or pass `--output PATH`)
 with one entry per explicit request at its installed commit — then edit the
 lines under test and hand the file over. Applying an unedited captured file
-changes nothing. Installers that keep no explicit request (pipx, a plain
-virtual environment) get the same commands: the first state command records
-the installed medre and `medre-adapter-*` packages as the baseline, extras
-cannot be discovered and are recorded as none (capture, edit, re-apply to
-add them), and every change prints which environment was changed, that the
-installer's own record was not updated, and that `medre sources restore`
-returns to the saved request. A system interpreter, a deployment project,
-and a developer checkout are refused before anything changes.
+changes nothing. Capture reads installed metadata only and works without uv.
+Installers that keep no explicit request (pipx, a plain virtual environment)
+get the same commands: the first state command records the installed medre
+and `medre-adapter-*` packages as the baseline — Git requirements at their
+installed commits, index requirements at their installed versions, so a
+replay never moves untouched packages to newer releases — extras cannot be
+discovered and are recorded as none (capture, edit, re-apply to add them),
+and every change prints which environment was changed, that the installer's
+own record was not updated, and that `medre sources restore` returns to the
+saved request. A system interpreter, a deployment project, and a developer
+checkout are refused before anything changes. `medre adapters reset`
+remains available to return selected first-party adapters (and, with
+`--include-core`, core) to their built-in main branches while dropping the
+`integration` extra. Until a release carrying these commands reaches the
+configured index, `medre sources main` and `medre sources pypi` replace
+this build with a core that does not have them; `medre sources restore`
+returns to the pinned build.
 
 `medre upgrade matrix meshcore --sync-sources` still applies catalog
 requirements to selected installed packages, but it refuses when an

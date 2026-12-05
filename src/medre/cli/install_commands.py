@@ -195,6 +195,8 @@ def _print_source_state(summary: dict[str, object]) -> None:
         stale = summary.get("stale")
         if stale is True:
             detail = "changed since apply; "
+        if summary.get("pending"):
+            detail = "apply not completed; " + detail
         catalog = summary.get("catalog")
         recorded = summary.get("recorded")
         if catalog or recorded:
@@ -208,7 +210,7 @@ def _print_source_state(summary: dict[str, object]) -> None:
     label = {
         "releases": "releases (index releases for core and first-party adapters)",
         "main": "main (first-party adapters track their main branches)",
-    }.get(state, "custom (mixed or community sources)")
+    }.get(state, "custom (mixed or non-default sources)")
     print(f"State: {label}; switch with 'medre sources pypi' or 'medre sources main'")
 
 
@@ -217,6 +219,8 @@ def _switch_source_state(args: argparse.Namespace) -> None:
     from medre.source_overlay import (
         PackageBackend,
         capture_catalog,
+        capture_requirements,
+        overlay_leftovers,
         plan_overlay_apply,
         plan_overlay_restore,
         plan_state_switch,
@@ -224,6 +228,22 @@ def _switch_source_state(args: argparse.Namespace) -> None:
         venv_backend,
     )
     from medre.tool_management import install_kind
+
+    # Capture reads the request and installed metadata only; it needs no
+    # installer and no uv, on any supported installation.
+    if args.source_action == "capture":
+        requirements, capture_notes = capture_requirements()
+        for note in capture_notes:
+            print(note)
+        target, document = capture_catalog(
+            requirements, Path(args.output) if args.output else None
+        )
+        entries = document["adapters"]
+        assert isinstance(entries, dict)
+        print(f"Wrote {target} ({len(entries)} adapter entries plus core).")
+        print("Edit the packages under test, then hand the file over:")
+        print("  medre sources overlay FILE    # undo with 'medre sources restore'")
+        return
 
     # The owned uv tool receipt is authoritative; only a non-tool interpreter
     # falls back to the in-place driver or the refusal below.
@@ -249,18 +269,6 @@ def _switch_source_state(args: argparse.Namespace) -> None:
                 "'overlay' and 'restore'. No packages changed."
             ) from None
 
-    if args.source_action == "capture":
-        for note in getattr(installation, "notes", ()):
-            print(note)
-        target, document = capture_catalog(
-            installation, Path(args.output) if args.output else None
-        )
-        entries = document["adapters"]
-        assert isinstance(entries, dict)
-        print(f"Wrote {target} ({len(entries)} adapter entries plus core).")
-        print("Edit the packages under test, then hand the file over:")
-        print("  medre sources overlay FILE    # undo with 'medre sources restore'")
-        return
     if args.source_action in {"overlay", "apply"}:
         if not getattr(args, "catalog", None):
             print(
@@ -287,6 +295,10 @@ def _switch_source_state(args: argparse.Namespace) -> None:
     for note in plan.notes:
         print(note)
     if not plan.command:
+        if plan.state is not None:
+            # An interrupted earlier apply leaves a pending record; the
+            # matching replay finalizes it.
+            save_overlay_state(plan.state)
         print("No packages changed.")
         return
     from .command_display import _command_example
@@ -320,26 +332,40 @@ def _switch_source_state(args: argparse.Namespace) -> None:
         probe = subprocess.run([*plan.command, "--dry-run"], check=False)
         if probe.returncode:
             raise SystemExit(probe.returncode if probe.returncode > 0 else 1)
+    # Write-ahead: the restore point is on disk before the installer runs,
+    # so a failed or interrupted install leaves the previous request
+    # reachable and the record says the overlay may not have completed.
+    if plan.pre_state is not None:
+        save_overlay_state(plan.pre_state)
     result = subprocess.run(list(plan.command), check=False)
     if result.returncode:
+        if plan.pre_state is not None:
+            print(
+                "The overlay record marks an unfinished overlay; "
+                "'medre sources restore' returns to the saved request.",
+                file=sys.stderr,
+            )
         raise SystemExit(result.returncode if result.returncode > 0 else 1)
     assert plan.state is not None  # every executed replay records its request
-    if kind in {"pipx", "venv"}:
+    save_overlay_state(plan.state)
+    leftovers = overlay_leftovers(plan.state, None)
+    if leftovers:
+        for name, source in leftovers:
+            print(
+                f"Leftover: {name} is still installed from the overlay "
+                f"source {source}; it is no longer requested."
+            )
         print(
-            f"Changed environment: {installation.prefix}. The original "
-            "installer's own record was not updated; run 'medre sources "
-            "restore' rather than your installer's upgrade command until "
-            "restored."
+            "A requested package still depends on it and an equal version "
+            "kept the request satisfied. Replace it with 'medre sources "
+            "pypi' or 'medre sources main', or manage it with uv directly."
         )
-    if args.source_action == "restore":
-        save_overlay_state(plan.state)
+    elif args.source_action == "restore":
         print(
             "Restore complete. The overlay is no longer active; run "
             "'medre sources show' to inspect sources."
         )
-        return
-    save_overlay_state(plan.state)
-    if args.source_action in {"overlay", "apply"}:
+    elif args.source_action in {"overlay", "apply"}:
         print(
             "Overlay applied. The previous request is saved; run "
             "'medre sources restore' to return to it."
@@ -351,6 +377,13 @@ def _switch_source_state(args: argparse.Namespace) -> None:
         )
     else:
         print("Switch complete. Run 'medre sources show' to inspect the new state.")
+    if kind in {"pipx", "venv"}:
+        print(
+            f"Changed environment: {installation.prefix}. The original "
+            "installer's own record was not updated; run 'medre sources "
+            "restore' rather than your installer's upgrade command until "
+            "restored."
+        )
 
 
 def _manage_installation(args: argparse.Namespace) -> None:
@@ -398,6 +431,11 @@ def _manage_installation(args: argparse.Namespace) -> None:
                     print(json.dumps(report, indent=2))
                 else:
                     _print_source_state(report["overlay"])
+                    for name, source in report["overlay"].get("leftovers") or []:
+                        print(
+                            f"Leftover: {name} is still installed from the "
+                            f"overlay source {source}; it is no longer requested."
+                        )
                     print(
                         "Configured catalog choices and actual installed sources are separate."
                     )

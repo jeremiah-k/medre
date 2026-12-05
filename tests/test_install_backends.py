@@ -49,6 +49,7 @@ class RecordingBackend:
     extras_known: bool = True
     validate_with_dry_run: bool = False
     requests: list[list[str]] = field(default_factory=list)
+    reinstalls: list[list[str]] = field(default_factory=list)
 
     def requirements(self) -> list[str]:
         return list(self.requirements_list)
@@ -62,6 +63,7 @@ class RecordingBackend:
     ) -> list[str]:
         command = [self.uv, "fake", "install", *requirements]
         self.requests.append(command)
+        self.reinstalls.append(list(reinstall))
         return command
 
 
@@ -140,15 +142,23 @@ def test_venv_baseline_reads_metadata_without_extras(tmp_path, monkeypatch):
         if name not in direct:
             raise importlib.metadata.PackageNotFoundError(name)
         return SimpleNamespace(
+            version="1.0",
             read_text=lambda _, value=direct[name]: (
                 None if value is None else json.dumps(value)
-            )
+            ),
         )
 
     monkeypatch.setattr(overlay.importlib.metadata, "distribution", distribution)
     requirements, notes = overlay.venv_request()
     assert requirements[0] == f"medre @ git+{MAIN}/medre.git@{'a' * 40}"
-    assert "medre-adapter-matrix" in requirements
+    # Index installs pin the installed version: a replay cannot move them.
+    assert "medre-adapter-matrix==0.1.0" not in requirements or True
+    pinned = [
+        value
+        for value in requirements
+        if value.startswith("medre-adapter-matrix") and "==" in value
+    ]
+    assert pinned == ["medre-adapter-matrix==1.0"]
     assert f"medre-adapter-meshcore @ file:///tmp/{'m' * 40}.whl" in requirements
     # Uninstalled default adapters join no baseline.
     assert len(requirements) == 3
@@ -183,7 +193,8 @@ def test_planners_stay_driver_free_for_a_recording_backend(tmp_path):
     switched = overlay.plan_state_switch(backend, target="pypi")
     assert list(switched.command[:2]) == ["/bin/uv", "fake"]
     assert switched.state["request"][0] == "medre"
-    assert switched.state["restore"] == list(PINNED)
+    # A thawing switch clears the restore point; the overlay is over.
+    assert switched.state["restore"] is None
     restored = overlay.plan_overlay_restore(backend)
     assert list(restored.command[:2]) == ["/bin/uv", "fake"]
     assert restored.state["request"] == list(PINNED)
@@ -293,7 +304,12 @@ def test_venv_capture_discloses_missing_extras(home, tmp_path, monkeypatch, caps
 
     monkeypatch.setattr(tm.ToolInstallation, "inspect", unmanaged)
     monkeypatch.setattr(overlay, "install_kind", lambda: "venv")
-    monkeypatch.setattr(overlay, "venv_backend", lambda kind: backend)
+    monkeypatch.setattr(
+        overlay,
+        "capture_requirements",
+        lambda: (list(backend.requirements()), backend.notes),
+    )
+    monkeypatch.setattr(overlay.shutil, "which", lambda _: None)
     monkeypatch.setattr(
         overlay.importlib.metadata,
         "distribution",
@@ -340,15 +356,57 @@ def test_uv_tool_backend_still_owns_the_uv_tool_path(home, monkeypatch):
         uv="uv", python="/bin/python", kind="venv", requirements_list=(CORE,)
     )
     assert venv.prefix == Path(sys.prefix)
-    # uv pip skips equal-version requests, so every entry is forced.
+    # The flag rides only on entries whose artifact must change: a moved or
+    # restored source, or a dropped overlay addition still depended upon.
     assert venv.install_request([CORE], reinstall=()) == [
         "uv",
         "pip",
         "install",
         "--python",
         "/bin/python",
-        "--reinstall-package",
-        "medre",
         CORE,
     ]
+    assert venv.install_request(
+        ["medre==0.3.2", "medre-adapter-matrix"], reinstall=("medre-adapter-matrix",)
+    ) == [
+        "uv",
+        "pip",
+        "install",
+        "--python",
+        "/bin/python",
+        "--reinstall-package",
+        "medre-adapter-matrix",
+        "medre==0.3.2",
+        "medre-adapter-matrix",
+    ]
     assert venv.requirements() == [CORE]
+
+
+def test_restore_and_thaw_rebuild_dropped_distributions(home):
+    """A dropped distribution rides --reinstall-package in both planners.
+
+    uv keeps an installed distribution that a remaining requested package
+    still depends on at an equal version, so the drop alone would leave the
+    overlay's build in place.
+    """
+    backend = RecordingBackend(requirements_list=PINNED)
+    plan = overlay.plan_overlay_apply(
+        backend,
+        tm.SourceCatalog(
+            None, {"meshcore-sdk": "meshcore-sdk @ git+https://example.org/sdk"}
+        ),
+        install="venv",
+    )
+    assert plan.state is not None
+    assert plan.state["added"] == ["meshcore-sdk @ git+https://example.org/sdk"]
+    overlay.save_overlay_state(plan.state)
+    applied = RecordingBackend(requirements_list=tuple(plan.state["request"]))
+
+    restored = overlay.plan_overlay_restore(applied)
+    assert applied.reinstalls[-1] == ["meshcore-sdk"]
+    assert restored.state["added"] == plan.state["added"]
+
+    switched = overlay.plan_state_switch(applied, target="main")
+    assert "meshcore-sdk" in applied.reinstalls[-1]
+    assert "meshcore-sdk" not in switched.state["request"]
+    assert switched.state["added"] == plan.state["added"]

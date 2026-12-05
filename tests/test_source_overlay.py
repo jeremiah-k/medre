@@ -359,8 +359,13 @@ def test_uv_failure_keeps_environment_and_restore_point(
     with pytest.raises(SystemExit) as exc:
         main(["sources", "overlay", str(path)])
     assert exc.value.code == 7
-    assert "Overlay applied" not in capsys.readouterr().out
-    assert not (home / "state" / "source_overlay.json").exists()
+    output = capsys.readouterr()
+    assert "Overlay applied" not in output.out
+    assert "unfinished overlay" in output.err
+    # The write-ahead record marks an unfinished overlay; restore works.
+    record = json.loads((home / "state" / "source_overlay.json").read_text())
+    assert record["pending"] is True
+    assert record["restore"] == [CORE, MATRIX, MESHTASTIC, MESHCORE]
 
 
 def test_named_requirements_retain_installed_extras(installation, tmp_path):
@@ -382,7 +387,9 @@ def test_named_requirements_retain_installed_extras(installation, tmp_path):
 
 
 def test_capture_round_trips_and_applies_back_as_a_noop(installation, tmp_path):
-    target, document = overlay.capture_catalog(installation, tmp_path / "captured.yaml")
+    target, document = overlay.capture_catalog(
+        installation.requirements(), tmp_path / "captured.yaml"
+    )
     assert "@main" not in json.dumps(document)
     # Existing catalog aliases are reused for the entries they name.
     assert document["adapters"]["meshcore"] == (
@@ -404,7 +411,7 @@ def test_capture_round_trips_and_applies_back_as_a_noop(installation, tmp_path):
 def test_capture_refuses_a_mutable_local_source(installation, tmp_path, home):
     installation.receipt["requirements"].append("community @ file:///tmp/radio")
     with pytest.raises(tm.ToolManagementError, match="mutable local source"):
-        overlay.capture_catalog(installation, tmp_path / "captured.yaml")
+        overlay.capture_catalog(installation.requirements(), tmp_path / "captured.yaml")
     assert not (tmp_path / "captured.yaml").exists()
 
 
@@ -419,7 +426,7 @@ def test_credential_bearing_requirements_are_never_stored_or_captured(
             installation, tm.SourceCatalog(None, {"sdk": "meshcore-sdk"})
         )
     with pytest.raises(tm.ToolManagementError, match="credentials"):
-        overlay.capture_catalog(installation, tmp_path / "captured.yaml")
+        overlay.capture_catalog(installation.requirements(), tmp_path / "captured.yaml")
     assert not (tmp_path / "captured.yaml").exists()
 
 
@@ -614,7 +621,9 @@ def test_state_switch_thaws_an_active_overlay_from_the_restore_point(
         state_path.write_text(json.dumps(apply_plan.state))
         plan = overlay.plan_state_switch(overlay_installation, target=target)
         assert plan.clear_state is True
-        assert not any(value.startswith("meshcore-sdk") for value in plan.command)
+        # The dropped SDK rides --reinstall-package (a remaining requested
+        # package may depend on it at an equal version).
+        assert "meshcore-sdk" in plan.command
         labels = {change.package: change.label for change in plan.changes}
         assert labels["meshcore-sdk"] == "dropped"
         if target == "main":
@@ -658,7 +667,7 @@ def test_state_switch_cli_clears_the_restore_point_after_uv_succeeds(
     assert "overlay is no longer active" in out
     record = json.loads((home / "state" / "source_overlay.json").read_text())
     assert record["restore"] is None
-    assert seen and not any(value.startswith("meshcore-sdk") for value in seen[0])
+    assert seen and "meshcore-sdk" in seen[0]
 
 
 def test_state_switch_windows_hands_off(mixed_installation, monkeypatch, capsys):
@@ -777,3 +786,277 @@ def test_restore_state_file_survives_failed_uv_and_stale_records_are_replayed(
         main(["sources", "restore"])
     assert exc.value.code == 3
     assert overlay.peek_overlay_state() is not None
+
+
+FORK = "meshcore @ git+https://github.com/jeremiah-k/meshcore_py.git@7109bb5391a1ec7d85028854d617c1668599e3cb"
+
+
+def _seed_overlay_record(home, added, request, restore):
+    overlay.save_overlay_state(
+        {
+            "version": 1,
+            "install": "uv tool",
+            "request": list(request),
+            "restore": list(restore),
+            "added": list(added),
+        }
+    )
+
+
+def test_leftover_requires_matching_overlay_source(home, monkeypatch):
+    _seed_overlay_record(home, [FORK], [CORE], [CORE])
+    fork_direct = {
+        "url": "https://github.com/jeremiah-k/meshcore_py.git",
+        "vcs_info": {
+            "vcs": "git",
+            "commit_id": "7109bb5391a1ec7d85028854d617c1668599e3cb",
+        },
+    }
+
+    def distribution(name):
+        if name == "meshcore":
+            return SimpleNamespace(read_text=lambda _: json.dumps(fork_direct))
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(overlay.importlib.metadata, "distribution", distribution)
+    leftovers = overlay.overlay_leftovers(overlay.peek_overlay_state(), [CORE])
+    assert [name for name, _ in leftovers] == ["meshcore"]
+    assert "meshcore_py@7109bb53" in leftovers[0][1]
+
+    # Requested again: not a leftover. Replaced by another source: not one.
+    assert overlay.overlay_leftovers(overlay.peek_overlay_state(), [CORE, FORK]) == []
+    index_build = SimpleNamespace(read_text=lambda _: None)
+    monkeypatch.setattr(
+        overlay.importlib.metadata, "distribution", lambda name: index_build
+    )
+    assert overlay.overlay_leftovers(overlay.peek_overlay_state(), [CORE]) == []
+
+
+def test_restore_surfaces_a_leftover_instead_of_claiming_completion(
+    installation, tmp_path, home, monkeypatch, capsys
+):
+    path = tmp_path / "defect-catalog.yaml"
+    # The SDK distribution itself is named "meshcore"; the overlay adds it as
+    # an explicit requirement of the tester's installation.
+    path.write_text(f"adapters:\n  meshcore-sdk: {FORK}\n")
+    catalog = tm.load_source_catalog(path, defaults={})
+    plan = overlay.plan_overlay_apply(installation, catalog)
+    assert plan.state is not None
+    overlay.save_overlay_state(plan.state)
+    overlay_installation = tm.ToolInstallation(
+        "uv",
+        installation.prefix,
+        {
+            "python": "3.12",
+            "requirements": list(plan.state["request"]),
+            "entrypoints": [{"name": "medre", "from": "medre"}],
+        },
+    )
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: overlay_installation)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda command, **kw: subprocess.CompletedProcess(command, 0),
+    )
+    # uv kept the overlay build installed: the fork source remains readable.
+    fork_direct = json.dumps(
+        {
+            "url": "https://github.com/jeremiah-k/meshcore_py.git",
+            "vcs_info": {
+                "vcs": "git",
+                "commit_id": "7109bb5391a1ec7d85028854d617c1668599e3cb",
+            },
+        }
+    )
+
+    def distribution(name):
+        if name == "meshcore":
+            return SimpleNamespace(read_text=lambda _: fork_direct)
+        return SimpleNamespace(read_text=lambda _: None)
+
+    monkeypatch.setattr(overlay.importlib.metadata, "distribution", distribution)
+    main(["sources", "restore"])
+    out = capsys.readouterr().out
+    assert "Leftover: meshcore" in out
+    assert "Restore complete" not in out
+    record = json.loads((home / "state" / "source_overlay.json").read_text())
+    assert record["restore"] is None
+
+
+def test_restore_reports_completion_when_the_leftover_was_replaced(
+    installation, tmp_path, home, monkeypatch, capsys
+):
+    path = tmp_path / "defect-catalog.yaml"
+    path.write_text(f"adapters:\n  meshcore-sdk: {FORK}\n")
+    catalog = tm.load_source_catalog(path, defaults={})
+    plan = overlay.plan_overlay_apply(installation, catalog)
+    assert plan.state is not None
+    overlay.save_overlay_state(plan.state)
+    overlay_installation = tm.ToolInstallation(
+        "uv",
+        installation.prefix,
+        {
+            "python": "3.12",
+            "requirements": list(plan.state["request"]),
+            "entrypoints": [{"name": "medre", "from": "medre"}],
+        },
+    )
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: overlay_installation)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda command, **kw: subprocess.CompletedProcess(command, 0),
+    )
+    monkeypatch.setattr(
+        overlay.importlib.metadata,
+        "distribution",
+        lambda name: SimpleNamespace(read_text=lambda _: None),
+    )
+    main(["sources", "restore"])
+    out = capsys.readouterr().out
+    assert "Restore complete" in out and "Leftover:" not in out
+
+
+def test_show_lists_overlay_leftovers_after_restore(
+    installation, tmp_path, home, monkeypatch, capsys
+):
+    path = tmp_path / "defect-catalog.yaml"
+    path.write_text(f"adapters:\n  meshcore-sdk: {FORK}\n")
+    catalog = tm.load_source_catalog(path, defaults={})
+    plan = overlay.plan_overlay_apply(installation, catalog)
+    assert plan.state is not None
+    overlay.save_overlay_state(plan.state)
+    overlay_installation = tm.ToolInstallation(
+        "uv",
+        installation.prefix,
+        {
+            "python": "3.12",
+            "requirements": list(plan.state["restore"]),
+            "entrypoints": [{"name": "medre", "from": "medre"}],
+        },
+    )
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: overlay_installation)
+    fork_direct = json.dumps(
+        {
+            "url": "https://github.com/jeremiah-k/meshcore_py.git",
+            "vcs_info": {
+                "vcs": "git",
+                "commit_id": "7109bb5391a1ec7d85028854d617c1668599e3cb",
+            },
+        }
+    )
+
+    def distribution(name):
+        if name == "meshcore":
+            return SimpleNamespace(read_text=lambda _: fork_direct)
+        return SimpleNamespace(read_text=lambda _: None)
+
+    monkeypatch.setattr(overlay.importlib.metadata, "distribution", distribution)
+    # The restored record keeps the added set with the overlay cleared.
+    overlay.save_overlay_state(
+        {
+            "version": 1,
+            "install": "uv tool",
+            "request": list(plan.state["restore"]),
+            "restore": None,
+            "added": list(plan.state["added"]),
+        }
+    )
+    main(["sources", "show"])
+    out = capsys.readouterr().out
+    assert "Leftover: meshcore" in out and "meshcore_py@7109bb53" in out
+
+
+def test_record_write_failure_after_success_is_reported_and_retry_heals(
+    installation, tmp_path, home, monkeypatch, capsys
+):
+    """A failed record write keeps the environment but says so, and a
+    retried apply finalizes the record without touching packages again."""
+    path = tmp_path / "overlay.yaml"
+    path.write_text(
+        f"adapters:\n  meshcore: medre-adapter-meshcore @ git+{MAIN}/medre-adapter-meshcore.git@{'e' * 40}\n"
+    )
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda command, **kw: subprocess.CompletedProcess(command, 0),
+    )
+    writes = []
+    real_save = overlay.save_overlay_state
+    fail_next = {"armed": True}
+
+    def failing_write(record):
+        writes.append(record)
+        if fail_next["armed"] and len(writes) == 2:
+            fail_next["armed"] = False
+            raise tm.ToolManagementError(
+                "The packages changed but the overlay record could not be "
+                f"written at {overlay.overlay_state_path()}."
+            )
+        return real_save(record)
+
+    monkeypatch.setattr(overlay, "save_overlay_state", failing_write)
+    with pytest.raises(SystemExit) as exc:
+        main(["sources", "overlay", str(path)])
+    assert exc.value.code == 2
+    err = capsys.readouterr().err
+    assert "packages changed" in err and "source_overlay.json" in err
+    # uv succeeded: the receipt records the overlay request.
+    installation.receipt["requirements"] = [
+        {"name": "medre", "specifier": "==0.1.0"},
+        {
+            "name": "medre-adapter-meshcore",
+            "git": f"https://github.com/jeremiah-k/medre-adapter-meshcore.git?rev={'e' * 40}",
+        },
+    ]
+
+    # The retry finalizes the pending record and runs no installer.
+    monkeypatch.setattr(overlay, "save_overlay_state", real_save)
+    main(["sources", "overlay", str(path)])
+    out = capsys.readouterr().out
+    assert "No packages changed" in out
+    record = json.loads((home / "state" / "source_overlay.json").read_text())
+    assert record.get("pending") is not True
+    assert record["restore"] == [CORE, MATRIX, MESHTASTIC, MESHCORE]
+    # The restore point survived the failed write.
+    restored = overlay.plan_overlay_restore(installation)
+    assert CORE in restored.command
+
+
+def test_restore_replays_a_pending_record_and_discloses_it(
+    installation, tmp_path, home, monkeypatch, capsys
+):
+    _seed_overlay_record(home, [], [CORE], [CORE, MATRIX])
+    state = overlay.peek_overlay_state()
+    assert state is not None
+    overlay.save_overlay_state({**state, "pending": True})
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda command, **kw: subprocess.CompletedProcess(command, 0),
+    )
+    main(["sources", "restore"])
+    out = capsys.readouterr().out
+    assert "may not have completed" in out
+    assert "Restore complete" in out
+
+
+def test_matches_installed_compares_subdirectory_fragments(monkeypatch):
+    """A catalog naming the installed commit with a different subdirectory
+    selects a different build and is applied, never treated as satisfied."""
+    commit = "a" * 40
+    same = (
+        f"pkg @ git+https://example.org/monorepo.git@{commit}#subdirectory=pkg",
+        "pkg @ git+https://example.org/monorepo.git@main#subdirectory=pkg",
+    )
+    moved = (
+        f"pkg @ git+https://example.org/monorepo.git@{commit}#subdirectory=changed",
+        "pkg @ git+https://example.org/monorepo.git@main#subdirectory=pkg",
+    )
+    monkeypatch.setattr(
+        overlay, "_installed_commit", lambda name: commit if name == "pkg" else None
+    )
+    assert overlay._matches_installed(same[0], same[1], "pkg")
+    assert not overlay._matches_installed(moved[0], moved[1], "pkg")

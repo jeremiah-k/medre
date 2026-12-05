@@ -46,13 +46,18 @@ class _QuietHandler(SimpleHTTPRequestHandler):
 
 def serve_index(wheelhouse):
     simple = wheelhouse.parent / "simple"
+    links: dict[str, list[str]] = {}
     for wheel in sorted(wheelhouse.glob("*.whl")):
         project = wheel.name.split("-")[0].lower().replace("_", "-")
+        links.setdefault(project, []).append(wheel.name)
         directory = simple / project
         directory.mkdir(parents=True, exist_ok=True)
         shutil.copy(wheel, directory / wheel.name)
-        (directory / "index.html").write_text(
-            f'<!DOCTYPE html><html><body><a href="{wheel.name}">{wheel.name}</a></body></html>'
+    for project, wheels in links.items():
+        (simple / project / "index.html").write_text(
+            "<!DOCTYPE html><html><body>"
+            + "".join(f'<a href="{name}">{name}</a>' for name in wheels)
+            + "</body></html>"
         )
     handler = partial(_QuietHandler, directory=str(simple))
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -101,9 +106,11 @@ def sync_metadata(monkeypatch, env, tmp_path, python, names=ALL_NAMES):
                 "from importlib.metadata import distribution, PackageNotFoundError\n"
                 "def get(name):\n"
                 "    try:\n"
-                "        return distribution(name).read_text('direct_url.json')\n"
+                "        d = distribution(name)\n"
                 "    except PackageNotFoundError:\n"
                 "        return None\n"
+                "    du = d.read_text('direct_url.json')\n"
+                "    return {'direct': du, 'version': d.version}\n"
                 f"print(json.dumps({{name: get(name) for name in {names!r}}}))",
             ],
             env=env,
@@ -111,9 +118,12 @@ def sync_metadata(monkeypatch, env, tmp_path, python, names=ALL_NAMES):
     )
 
     def distribution(name):
-        if raw.get(name) is None:
+        if name not in raw or raw[name] is None:
             raise importlib.metadata.PackageNotFoundError(name)
-        return SimpleNamespace(read_text=lambda _: raw[name])
+        return SimpleNamespace(
+            version=raw[name]["version"],
+            read_text=lambda _, value=raw[name]["direct"]: value,
+        )
 
     monkeypatch.setattr(overlay.importlib.metadata, "distribution", distribution)
 
@@ -401,3 +411,214 @@ def test_uv_project_checkout_and_system_refuse_before_any_change(
         err = capsys.readouterr().err
         assert fragment in err and kind in err
         assert calls == []
+
+
+def test_venv_restore_preserves_pinned_baseline_versions(tmp_path, repos, monkeypatch):
+    """A replay never moves untouched entries to newer releases.
+
+    The baseline pins index installs to their installed version, and the
+    reinstall flag rides only on entries whose artifact changes, so a newer
+    wheel on the index stays unpicked across restore.
+    """
+    uv = shutil.which("uv")
+    if uv is None or shutil.which("git") is None:
+        pytest.skip("The venv driver contract requires uv and git")
+    wheelhouse = tmp_path / "wheels"
+    build_wheels(repos, wheelhouse)
+    # A newer release of an installed adapter exists on the index.
+    repository(repos, "medre-adapter-meshtastic", "2.0")
+    run(
+        [
+            sys.executable,
+            "-c",
+            "import sys,backend;backend.build_wheel(sys.argv[1])",
+            str(wheelhouse),
+        ],
+        cwd=repos / "medre-adapter-meshtastic",
+    )
+    server = serve_index(wheelhouse)
+    venv = tmp_path / "venvs/venv"
+    run([uv, "venv", "--python", sys.executable, str(venv)], env=scratch_env(tmp_path))
+    python = str(venv / "bin" / "python")
+    env = {**scratch_env(tmp_path), "UV_DEFAULT_INDEX": INDEX_URL[0]}
+    run(
+        [
+            uv,
+            "pip",
+            "install",
+            "--python",
+            python,
+            git_requirement(repos, "medre"),
+            git_requirement(repos, "medre-adapter-matrix"),
+            git_requirement(repos, "medre-adapter-meshcore"),
+            # An index install: the baseline pins its installed version.
+            "medre-adapter-meshtastic==1.0",
+        ],
+        env=env,
+    )
+    sync_metadata(monkeypatch, env, tmp_path, python)
+    requirements, notes = overlay.venv_request()
+    print("DEBUG reqs:", requirements)
+    pinned = [
+        value for value in requirements if value.startswith("medre-adapter-meshtastic")
+    ]
+    assert pinned == ["medre-adapter-meshtastic==1.0"]
+    backend = VenvBackend(
+        uv=uv, python=python, kind="venv", requirements_list=tuple(requirements)
+    )
+
+    def versions():
+        return json.loads(
+            run(
+                [
+                    python,
+                    "-c",
+                    "import json;from importlib.metadata import version;"
+                    f"print(json.dumps([version(n) for n in {list(FIRST_PARTY)!r}]))",
+                ],
+                env=env,
+            )
+        )
+
+    assert versions() == ["1.0", "1.0", "1.0", "1.0"]
+    # An overlay that moves the adapter, then restore: untouched entries keep
+    # their pinned versions across both operations.
+    repository(repos, "medre-adapter-meshcore", "2.0")
+    tip = run(
+        ["git", "rev-parse", "HEAD"], cwd=repos / "medre-adapter-meshcore"
+    ).strip()
+    sync_metadata(monkeypatch, env, tmp_path, python)
+    plan = overlay.plan_overlay_apply(
+        backend,
+        overlay_catalog(
+            tmp_path,
+            repos,
+            tip,
+            run(["git", "rev-parse", "HEAD"], cwd=repos / SDK).strip(),
+        ),
+        install="venv",
+    )
+    run(list(plan.command), env=env)
+    sync_metadata(monkeypatch, env, tmp_path, python)
+    overlay.save_overlay_state(plan.state)
+    after_apply = versions()
+    assert after_apply[1] == "1.0" and after_apply[2] == "1.0"  # untouched
+    assert after_apply[3] == "2.0"  # the named adapter moved
+    restored = overlay.plan_overlay_restore(
+        VenvBackend(
+            uv=uv,
+            python=python,
+            kind="venv",
+            requirements_list=tuple(plan.state["request"]),
+        )
+    )
+    run(list(restored.command), env=env)
+    overlay.save_overlay_state(restored.state)
+    # Restore returns every entry to its pinned baseline version; the
+    # newer release on the index stays unpicked.
+    assert versions() == ["1.0", "1.0", "1.0", "1.0"]
+    record = overlay.peek_overlay_state()
+    assert record is not None
+    assert "medre-adapter-meshtastic==1.0" in record["request"]
+    server.shutdown()
+    server.server_close()
+
+
+def test_venv_dropped_overlay_dependency_rebuilds_from_the_remaining_request(
+    tmp_path, repos, monkeypatch
+):
+    """The venv driver rebuilds a dropped overlay addition too.
+
+    The adapter depends on the SDK; the overlay installs the SDK from a fork
+    commit at the same version, and restoring drops that explicit request.
+    uv keeps satisfying the adapter's dependency with the installed fork
+    build, so the dropped distribution is reinstalled from the resolution
+    the restored request produces — the index build.
+    """
+    uv = shutil.which("uv")
+    if uv is None or shutil.which("git") is None:
+        pytest.skip("The venv driver contract requires uv and git")
+    wheelhouse = tmp_path / "wheels"
+    build_wheels(repos, wheelhouse)  # clean index builds, including the SDK
+    run(
+        [
+            sys.executable,
+            "-c",
+            "import sys,backend;backend.build_wheel(sys.argv[1])",
+            str(wheelhouse),
+        ],
+        cwd=repos / SDK,
+    )
+    repository(repos, SDK, "1.0", extra_files={"fork_marker.py": "built = 'fork'\n"})
+    run(["git", "rev-parse", "HEAD"], cwd=repos / SDK).strip()
+    dependency = "meshcore-sdk>=1.0"
+    repository(repos, "medre-adapter-meshcore", "2.0", dependencies=(dependency,))
+    tip = run(
+        ["git", "rev-parse", "HEAD"], cwd=repos / "medre-adapter-meshcore"
+    ).strip()
+    server = serve_index(wheelhouse)
+    venv = tmp_path / "venvs/venv"
+    run([uv, "venv", "--python", sys.executable, str(venv)], env=scratch_env(tmp_path))
+    python = str(venv / "bin" / "python")
+    env = {**scratch_env(tmp_path), "UV_DEFAULT_INDEX": INDEX_URL[0]}
+    run(
+        [
+            uv,
+            "pip",
+            "install",
+            "--python",
+            python,
+            git_requirement(repos, "medre"),
+            git_requirement(repos, "medre-adapter-matrix"),
+            git_requirement(repos, "medre-adapter-meshtastic"),
+            git_requirement(repos, "medre-adapter-meshcore"),
+        ],
+        env=env,
+    )
+    sync_metadata(monkeypatch, env, tmp_path, python)
+    requirements, _ = overlay.venv_request()
+    backend = VenvBackend(
+        uv=uv, python=python, kind="venv", requirements_list=tuple(requirements)
+    )
+
+    def sdk_source():
+        return json.loads(
+            run(
+                [
+                    python,
+                    "-c",
+                    "import json;from importlib.metadata import distribution;"
+                    "du = distribution('meshcore-sdk').read_text('direct_url.json');"
+                    "print(json.dumps({'commit': None if du is None else json.loads(du).get('vcs_info', {}).get('commit_id'),"
+                    " 'url': None if du is None else json.loads(du).get('url')}))",
+                ],
+                env=env,
+            )
+        )
+
+    catalog = overlay_catalog(
+        tmp_path, repos, tip, run(["git", "rev-parse", "HEAD"], cwd=repos / SDK).strip()
+    )
+    plan = overlay.plan_overlay_apply(backend, catalog, install="venv")
+    run(list(plan.command), env=env)
+    sync_metadata(monkeypatch, env, tmp_path, python)
+    installed = sdk_source()
+    assert installed["url"] == f"{(repos / SDK).as_uri()}"  # the fork build
+    overlay.save_overlay_state(plan.state)
+
+    restored = overlay.plan_overlay_restore(
+        VenvBackend(
+            uv=uv,
+            python=python,
+            kind="venv",
+            requirements_list=tuple(plan.state["request"]),
+        )
+    )
+    run(list(restored.command), env=env)
+    overlay.save_overlay_state(restored.state)
+    # The dropped distribution is rebuilt from the index build the restored
+    # request resolves, not kept from the fork.
+    rebuilt = sdk_source()
+    assert rebuilt["url"] is None
+    server.shutdown()
+    server.server_close()

@@ -25,6 +25,7 @@ from typing import Protocol
 from urllib.parse import urlsplit
 
 from medre.config.paths import resolve
+from medre.runtime.installation_summary import describe_direct_source
 from medre.self_upgrade import _retain_extras
 from medre.tool_management import (
     _REQUIREMENT,
@@ -95,13 +96,20 @@ class OverlayChange:
 
 @dataclass(frozen=True)
 class OverlayPlan:
-    """A verified uv request plus the records to keep after it succeeds."""
+    """A verified request plus the records kept before and after it runs.
+
+    ``pre_state`` marks the restore point as not completed before the
+    installer runs, so a failed or interrupted install leaves the previous
+    request reachable; ``state`` is the completed record written after
+    success.
+    """
 
     command: tuple[str, ...]
     changes: tuple[OverlayChange, ...]
     notes: tuple[str, ...]
     state: dict[str, object] | None = None
     clear_state: bool = False
+    pre_state: dict[str, object] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -125,8 +133,10 @@ def save_overlay_state(state: dict[str, object]) -> Path:
     except OSError:
         tmp.unlink(missing_ok=True)
         raise ToolManagementError(
-            f"Cannot record the overlay restore point at {path}; check the "
-            "state directory, then inspect sources before retrying."
+            f"The packages changed but the overlay record could not be "
+            f"written at {path}; the restore point is unavailable until the "
+            "record is written. Inspect 'medre sources show' and the printed "
+            "request above."
         ) from None
     return path
 
@@ -155,12 +165,17 @@ def load_overlay_state() -> dict[str, object]:
     except ValueError:
         state = None
     restore = state.get("restore") if isinstance(state, dict) else None
+    added = state.get("added") if isinstance(state, dict) else None
+    pending = state.get("pending") if isinstance(state, dict) else None
     if (
         not isinstance(state, dict)
         or state.get("version") != _STATE_VERSION
         or not _string_list(state.get("request"))
         or not (restore is None or isinstance(restore, list))
         or (restore is not None and not all(isinstance(v, str) for v in restore))
+        or not (added is None or isinstance(added, list))
+        or (added is not None and not all(isinstance(v, str) for v in added))
+        or not (pending is None or isinstance(pending, bool))
     ):
         raise ToolManagementError(
             "The overlay restore point file is unusable; delete it or manage "
@@ -328,11 +343,15 @@ def _matches_installed(target: str, previous: str, name: str) -> bool:
         or not previous_source.startswith("git+")
     ):
         return False
-    target_base, target_ref, _ = _split_git_source(target_source)
-    previous_base, previous_ref, _ = _split_git_source(previous_source)
+    target_base, target_ref, target_fragment = _split_git_source(target_source)
+    previous_base, previous_ref, previous_fragment = _split_git_source(previous_source)
     if target_base != previous_base or target_ref is None:
         return False
     if _COMMIT.fullmatch(target_ref) is None or target_ref == previous_ref:
+        return False
+    # A fragment is part of the source: a different subdirectory is a
+    # different build, whatever the commit says.
+    if (target_fragment or "") != (previous_fragment or ""):
         return False
     installed = _installed_commit(name)
     if installed is None or target_ref != installed:
@@ -413,6 +432,18 @@ def _overlay_active(state: dict[str, object], requirements: list[str]) -> bool:
     ]
 
 
+def _pending(record: dict[str, object]) -> dict[str, object]:
+    """Mark a record copy as an installer run that has not completed."""
+    marked = dict(record)
+    marked["pending"] = True
+    return marked
+
+
+def saved_restore_or(state: dict[str, object], fallback: list[str]) -> list[str]:
+    saved = _saved_restore(state)
+    return saved if saved is not None else list(fallback)
+
+
 def _record_install(state: dict[str, object] | None, install: str | None) -> str:
     """The installer label for a new record: explicit, recorded, or detected."""
     if install:
@@ -422,6 +453,16 @@ def _record_install(state: dict[str, object] | None, install: str | None) -> str
         if isinstance(value, str) and value:
             return value
     return install_kind()
+
+
+def _recorded_added(state: dict[str, object] | None) -> list[str]:
+    """The requirement strings the last overlay added, kept for leftovers."""
+    if state is None:
+        return []
+    added = state.get("added")
+    if isinstance(added, list):
+        return [str(value) for value in added if isinstance(value, str)]
+    return []
 
 
 def _saved_restore(state: dict[str, object] | None) -> list[str] | None:
@@ -454,7 +495,9 @@ def _baseline_requirement(name: str) -> str | None:
         return None
     raw = dist.read_text("direct_url.json")
     if not raw:
-        return name
+        # An index install is pinned to the installed version so a replay
+        # cannot move the environment to a newer release.
+        return f"{name}=={dist.version}"
     try:
         direct = json.loads(raw)
     except ValueError:
@@ -632,10 +675,12 @@ def plan_overlay_apply(
                 name, "frozen", _current_display(raw, name), redact_source(pinned)
             )
         )
+    added: list[str] = []
     installed_names = {package_name(raw) for raw in requirements}
     for name, raw in named.items():
         if name in installed_names:
             continue
+        added.append(raw)
         targets.append(raw)
         reinstall.append(name)
         changed = True
@@ -643,6 +688,27 @@ def plan_overlay_apply(
             OverlayChange(name, "added", "not installed", redact_source(raw))
         )
     if not changed:
+        # An interrupted earlier apply leaves a pending record behind; the
+        # matching replay finalizes it so the record matches the environment.
+        existing = peek_overlay_state()
+        if existing is not None:
+            record: dict[str, object] = {
+                "version": _STATE_VERSION,
+                "install": _record_install(existing, install),
+                "request": list(requirements),
+                "restore": saved_restore_or(existing, requirements),
+                "added": _recorded_added(existing),
+                "catalog": existing.get("catalog"),
+                "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            }
+            return OverlayPlan(
+                (),
+                tuple(changes),
+                (
+                    "The catalog already matches the installed request; no packages changed.",
+                ),
+                record,
+            )
         return OverlayPlan(
             (),
             tuple(changes),
@@ -653,8 +719,9 @@ def plan_overlay_apply(
     existing = peek_overlay_state()
     saved = _saved_restore(existing)
     notes = [
-        "Packages the catalog does not name are frozen at their installed commits; "
-        "'medre upgrade' keeps them frozen until 'medre sources restore'.",
+        "Unnamed Git sources freeze at their installed commits until "
+        "'medre sources restore'; unnamed index requests replay verbatim and "
+        "uv may resolve newer releases for them.",
         "The previous request is recorded only after the install succeeds.",
     ]
     if saved is not None:
@@ -662,19 +729,34 @@ def plan_overlay_apply(
             "An overlay restore point already exists; the original pre-overlay "
             "request is kept so it stays reachable."
         )
+    restore_point = saved if saved is not None else list(requirements)
+    stamped = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    install_label = _record_install(existing, install)
+    pre_state: dict[str, object] = {
+        "version": _STATE_VERSION,
+        "install": install_label,
+        "request": list(requirements),
+        "restore": list(restore_point),
+        "added": _recorded_added(existing),
+        "catalog": catalog_path,
+        "time": stamped,
+        "pending": True,
+    }
     state: dict[str, object] = {
         "version": _STATE_VERSION,
-        "install": _record_install(existing, install),
+        "install": install_label,
         "request": list(targets),
-        "restore": saved if saved is not None else list(requirements),
+        "restore": list(restore_point),
+        "added": added or _recorded_added(existing),
         "catalog": catalog_path,
-        "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "time": stamped,
     }
     return OverlayPlan(
         tuple(installation.install_request(targets, reinstall=reinstall)),
         tuple(changes),
         tuple(notes),
         state,
+        pre_state=pre_state,
     )
 
 
@@ -699,10 +781,14 @@ def plan_overlay_restore(installation: PackageBackend) -> OverlayPlan:
         )
     current_names = {package_name(raw): raw for raw in current}
     restore_names = {package_name(raw): raw for raw in restore}
+    dropped = [name for name in current_names if name not in restore_names]
+    changed = []
     changes = []
     for name, saved in restore_names.items():
         now = current_names.get(name)
         label = "unchanged" if now == saved else "restore"
+        if label == "restore":
+            changed.append(name)
         changes.append(
             OverlayChange(
                 name,
@@ -718,19 +804,43 @@ def plan_overlay_restore(installation: PackageBackend) -> OverlayPlan:
                     name, "remove", _current_display(now, name), "not requested"
                 )
             )
+    if dropped:
+        notes.append(
+            "Dropped packages are reinstalled from the remaining request's "
+            "resolution because another requested package may depend on them."
+        )
+    stamped = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    recorded_request = _string_list(state.get("request")) or []
+    pre_state: dict[str, object] = {
+        "version": _STATE_VERSION,
+        "install": _record_install(state, None),
+        "request": [str(value) for value in recorded_request],
+        "restore": list(restore),
+        "added": _recorded_added(state),
+        "catalog": None,
+        "time": stamped,
+        "pending": True,
+    }
     record: dict[str, object] = {
         "version": _STATE_VERSION,
         "install": _record_install(state, None),
         "request": list(restore),
         "restore": None,
+        "added": _recorded_added(state),
         "catalog": None,
-        "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "time": stamped,
     }
+    if state.get("pending"):
+        notes.append(
+            "The overlay may not have completed; the saved restore point is "
+            "replayed as recorded."
+        )
     return OverlayPlan(
-        tuple(installation.install_request(restore)),
+        tuple(installation.install_request(restore, reinstall=[*changed, *dropped])),
         tuple(changes),
         tuple(notes),
         record,
+        pre_state=pre_state,
     )
 
 
@@ -755,16 +865,19 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
     state = peek_overlay_state()
     base_requirements = requirements
     saved = _saved_restore(state)
-    thawed = (
-        state is not None and saved is not None and _overlay_active(state, requirements)
-    )
+    thawed = state is not None and saved is not None
     notes = []
-    if thawed and saved is not None:
+    if state is not None and saved is not None:
         base_requirements = saved
         notes.append(
-            "The active overlay is undone by this switch; its restore point is "
-            "removed after the install succeeds."
+            "The overlay is undone by this switch from its saved restore "
+            "point; the restore point is removed after the install succeeds."
         )
+        if not _overlay_active(state, requirements):
+            notes.append(
+                "The installation changed since the overlay was applied; the "
+                "saved restore point is applied as recorded."
+            )
     base_names = {package_name(raw) for raw in base_requirements}
     dropped = [raw for raw in requirements if package_name(raw) not in base_names]
     targets: list[str] = []
@@ -831,6 +944,37 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
             "replay also resolves already-tracking requests to their current "
             "tips."
         )
+    if thawed and dropped:
+        notes.append(
+            "Dropped packages are reinstalled from the remaining request's "
+            "resolution because another requested package may depend on them."
+        )
+    stamped = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    install_label = _record_install(state, None)
+    completed: dict[str, object] = {
+        "version": _STATE_VERSION,
+        "install": install_label,
+        "request": list(targets),
+        "restore": None if thawed else saved,
+        "added": _recorded_added(state),
+        "catalog": None,
+        "time": stamped,
+    }
+    pre_state = (
+        _pending(
+            {
+                "version": _STATE_VERSION,
+                "install": install_label,
+                "request": list(requirements),
+                "restore": list(saved) if saved is not None else [],
+                "added": _recorded_added(state),
+                "catalog": None,
+                "time": stamped,
+            }
+        )
+        if thawed
+        else None
+    )
     if (
         not index
         and not thawed
@@ -843,27 +987,20 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
             "Every core and first-party request already tracks main; no "
             "packages changed.",
         )
-        record: dict[str, object] = {
-            "version": _STATE_VERSION,
-            "install": _record_install(state, None),
-            "request": list(targets),
-            "restore": None if thawed else saved,
-            "catalog": None,
-            "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        }
-        return OverlayPlan((), tuple(changes), tuple(notes), record)
-    command = installation.install_request(targets, reinstall=moved)
+        return OverlayPlan((), tuple(changes), tuple(notes), completed)
+    command = installation.install_request(
+        targets, reinstall=[*moved, *(package_name(raw) for raw in dropped)]
+    )
     for name in (first_party if index else moved):
         command.extend(["--upgrade-package", name])
-    record = {
-        "version": _STATE_VERSION,
-        "install": _record_install(state, None),
-        "request": list(targets),
-        "restore": None if thawed else saved,
-        "catalog": None,
-        "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-    }
-    return OverlayPlan(tuple(command), tuple(changes), tuple(notes), record, thawed)
+    return OverlayPlan(
+        tuple(command),
+        tuple(changes),
+        tuple(notes),
+        completed,
+        thawed,
+        pre_state,
+    )
 
 
 def environment_state(requirements: list[str] | None) -> str:
@@ -911,6 +1048,7 @@ def overlay_summary(requirements: list[str] | None) -> dict[str, object]:
     overlay_restore = _saved_restore(state)
     if state is None or overlay_restore is None:
         record["state"] = environment_state(requirements)
+        record["leftovers"] = overlay_leftovers(state, requirements) if state else []
         return record
     stale = requirements is not None and not _overlay_active(state, requirements)
     record.update(
@@ -918,7 +1056,9 @@ def overlay_summary(requirements: list[str] | None) -> dict[str, object]:
         stale=stale,
         catalog=state.get("catalog"),
         recorded=state.get("time"),
+        pending=bool(state.get("pending")),
         restore_command="medre sources restore",
+        leftovers=overlay_leftovers(state, requirements),
     )
     return record
 
@@ -926,6 +1066,81 @@ def overlay_summary(requirements: list[str] | None) -> dict[str, object]:
 # ---------------------------------------------------------------------------
 # Capture
 # ---------------------------------------------------------------------------
+
+
+def _installed_direct_record(name: str) -> dict[str, object] | None:
+    """One parsed PEP 610 record for an installed distribution, else None."""
+    try:
+        raw = importlib.metadata.distribution(name).read_text("direct_url.json")
+    except Exception:
+        return None
+    if not raw:
+        return None
+    try:
+        direct = json.loads(raw)
+    except ValueError:
+        return None
+    return direct if isinstance(direct, dict) else None
+
+
+def overlay_leftovers(
+    state: dict[str, object], requirements: list[str] | None
+) -> list[tuple[str, str]]:
+    """Overlay-added packages still installed from their overlay source.
+
+    A leftover exists when an overlay-added distribution is no longer part of
+    the request and its installed Git source is still the one the overlay
+    named — the shape uv produces when a remaining requested package depends
+    on it and an equal version keeps the request satisfied. Index-sourced
+    additions cannot be told apart from their replacement and are never
+    reported.
+    """
+    added = _recorded_added(state)
+    if not added:
+        return []
+    if requirements is None:
+        recorded = _string_list(state.get("request")) or []
+        requirements = [str(value) for value in recorded]
+    requested = {package_name(raw) for raw in requirements}
+    leftovers = []
+    for raw in added:
+        name = package_name(raw)
+        if name in requested:
+            continue
+        source = _direct_source(raw)
+        if source is None or not source.startswith("git+"):
+            continue
+        base, _, _ = _split_git_source(source)
+        direct = _installed_direct_record(name)
+        if direct is None:
+            continue
+        url = direct.get("url")
+        vcs = direct.get("vcs_info")
+        if (
+            not isinstance(url, str)
+            or not isinstance(vcs, dict)
+            or vcs.get("vcs") != "git"
+        ):
+            continue
+        installed_base, _, _ = _split_git_source("git+" + url)
+        if installed_base != base:
+            continue
+        label, _ = describe_direct_source(direct)
+        leftovers.append((name, label))
+    return leftovers
+
+
+def capture_requirements() -> tuple[list[str], tuple[str, ...]]:
+    """The explicit request capture records, from any supported install.
+
+    Capture reads the receipt for a uv tool install and MEDRE's record or
+    installed metadata elsewhere; it never runs a package operation and does
+    not need uv.
+    """
+    try:
+        return ToolInstallation.inspect().requirements(), ()
+    except ToolManagementError:
+        return venv_request()
 
 
 def _capture_requirement(name: str, raw: str) -> str:
@@ -960,16 +1175,16 @@ def _capture_requirement(name: str, raw: str) -> str:
 
 
 def capture_catalog(
-    installation: PackageBackend, output: Path | None = None
+    requirements: list[str], output: Path | None = None
 ) -> tuple[Path, dict[str, object]]:
-    """Write a catalog that reproduces the current explicit request.
+    """Write a catalog that reproduces one explicit request.
 
     Git requirements are pinned to their installed commits so that applying
     the captured file back is a no-op; index and local requests are copied
     verbatim. Existing catalog aliases are reused for the entries they name.
     """
-    requirements = installation.requirements()
     for raw in requirements:
+        package_name(raw)
         if _carries_secret(raw):
             raise ToolManagementError(
                 "A requirement carries URL credentials or a query string; "

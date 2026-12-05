@@ -79,7 +79,7 @@ def scratch_env(tmp_path, find_links=None):
 
 
 def build_wheels(root, repos, wheelhouse):
-    wheelhouse.mkdir()
+    wheelhouse.mkdir(exist_ok=True)
     for name in repos:
         run(
             [
@@ -167,9 +167,11 @@ def sync_tool_metadata(monkeypatch, env, tmp_path, names=ALL_NAMES):
                 "from importlib.metadata import distribution, PackageNotFoundError\n"
                 "def get(name):\n"
                 "    try:\n"
-                "        return distribution(name).read_text('direct_url.json')\n"
+                "        d = distribution(name)\n"
                 "    except PackageNotFoundError:\n"
                 "        return None\n"
+                "    du = d.read_text('direct_url.json')\n"
+                "    return {'direct': du, 'version': d.version}\n"
                 f"print(json.dumps({{name: get(name) for name in {names!r}}}))",
             ],
             env=env,
@@ -177,9 +179,12 @@ def sync_tool_metadata(monkeypatch, env, tmp_path, names=ALL_NAMES):
     )
 
     def distribution(name):
-        if raw.get(name) is None:
+        if name not in raw or raw[name] is None:
             raise importlib.metadata.PackageNotFoundError(name)
-        return SimpleNamespace(read_text=lambda _: raw[name])
+        return SimpleNamespace(
+            version=raw[name]["version"],
+            read_text=lambda _, value=raw[name]["direct"]: value,
+        )
 
     monkeypatch.setattr(overlay.importlib.metadata, "distribution", distribution)
 
@@ -215,6 +220,26 @@ def commits(repos):
 def advance(repos, name, version):
     repository(repos, name, version)
     return run(["git", "rev-parse", "HEAD"], cwd=repos / name).strip()
+
+
+def meshcore_tip_of(repos):
+    return run(
+        ["git", "rev-parse", "HEAD"], cwd=repos / "medre-adapter-meshcore"
+    ).strip()
+
+
+def installed_sdk(tmp_path, env):
+    raw = run(
+        [
+            str(tmp_path / "tools/medre/bin/python"),
+            "-c",
+            "import json;from importlib.metadata import distribution;"
+            "d = distribution('meshcore-sdk');du = d.read_text('direct_url.json');"
+            "print(json.dumps({'version': d.version, 'url': None if du is None else json.loads(du).get('url')}))",
+        ],
+        env=env,
+    )
+    return json.loads(raw)
 
 
 def overlay_catalog(tmp_path, repos, meshcore_commit, sdk_commit):
@@ -353,7 +378,9 @@ def test_capture_round_trips_through_real_uv(tmp_path, repos, monkeypatch):
     install(repos, env, uv)
     sync_tool_metadata(monkeypatch, env, tmp_path)
     pins = installed_commits(env, tmp_path)
-    target, document = overlay.capture_catalog(installation(tmp_path, uv))
+    target, document = overlay.capture_catalog(
+        installation(tmp_path, uv).requirements(),
+    )
     assert document["core"].endswith("@" + pins["medre"])
     assert not any(value.endswith("@main") for value in document["adapters"].values())
     for alias, name in (
@@ -374,7 +401,9 @@ def test_capture_round_trips_through_real_uv(tmp_path, repos, monkeypatch):
     )
     run(list(plan.command), env=env)
     sync_tool_metadata(monkeypatch, env, tmp_path)
-    target, document = overlay.capture_catalog(installation(tmp_path, uv))
+    target, document = overlay.capture_catalog(
+        installation(tmp_path, uv).requirements(),
+    )
     assert document["adapters"]["meshcore"].endswith("@" + moved)
     assert "meshcore-sdk" in document["adapters"]
     assert "meshcore-sdk" in document["adapters"]
@@ -550,3 +579,135 @@ def test_pypi_state_installs_real_index_packages_and_refuses_overlay_tools(
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_dropped_overlay_dependency_rebuilds_from_the_remaining_request(
+    tmp_path, monkeypatch
+):
+    """A dropped overlay package that stays a dependency is rebuilt.
+
+    The adapter depends on the SDK distribution; the overlay adds the SDK
+    from a fork commit at the same version, and restoring — or moving to
+    pypi or main — drops that explicit request. uv keeps satisfying the
+    adapter's dependency with the installed fork build, so the dropped
+    distribution is rebuilt from the resolution the remaining request
+    produces: the committed build after restore, and the index build after
+    pypi and main.
+    """
+    uv = shutil.which("uv")
+    if uv is None or shutil.which("git") is None:
+        pytest.skip("The overlay contract requires uv and git")
+    repos = tmp_path / f"repos-{uuid4().hex[:8]}"
+    repos.mkdir()
+    for name in ("medre", "medre-adapter-matrix", "medre-adapter-meshtastic"):
+        repository(repos, name, "1.0")
+    repository(repos, SDK, "1.0")
+    sdk_base = run(["git", "rev-parse", "HEAD"], cwd=repos / SDK).strip()
+    dependency = f"meshcore-sdk @ git+{(repos / SDK).as_uri()}@{sdk_base}"
+    repository(repos, "medre-adapter-meshcore", "1.0", dependencies=(dependency,))
+    base_meshcore = run(
+        ["git", "rev-parse", "HEAD"], cwd=repos / "medre-adapter-meshcore"
+    ).strip()
+    repository(
+        repos, "medre-adapter-meshcore", "2.0", dependencies=("meshcore-sdk>=1.0",)
+    )
+    repository(repos, SDK, "1.0", extra_files={"fork_marker.py": "built = 'fork'\n"})
+    sdk_fork = run(["git", "rev-parse", "HEAD"], cwd=repos / SDK).strip()
+    repository(repos, SDK, "2.0")
+    wheelhouse = tmp_path / "wheels"
+    for names in (
+        ("medre", "medre-adapter-matrix", "medre-adapter-meshtastic", SDK),
+        ("medre-adapter-meshcore",),
+        (SDK,),
+    ):
+        build_wheels(repos, names, wheelhouse)
+    server = serve_index(build_simple_index(wheelhouse))
+    catalog = overlay_catalog(tmp_path, repos, meshcore_tip_of(repos), sdk_fork)
+
+    def install_base():
+        """A tester-shaped install: four moving branches, no explicit SDK."""
+        env = scratch_env(tmp_path)
+        pinned_meshcore = (
+            f"medre-adapter-meshcore @ git+{(repos / 'medre-adapter-meshcore').as_uri()}"
+            f"@{base_meshcore}"
+        )
+        command = [uv, "tool", "install", "--force", "--python", sys.executable]
+        for name in FIRST_PARTY[1:3]:
+            command.extend(["--with", git_requirement(repos, name)])
+        command.extend(["--with", pinned_meshcore])
+        command.append(git_requirement(repos, "medre"))
+        run(command, env=env)
+        return env
+
+    def sdk_commit():
+        env = scratch_env(tmp_path)
+        python = tmp_path / "tools/medre/bin/python"
+        raw = run(
+            [
+                str(python),
+                "-c",
+                "import json;from importlib.metadata import distribution;"
+                "du = distribution('meshcore-sdk').read_text('direct_url.json');"
+                "print(json.dumps({'version': distribution('meshcore-sdk').version,"
+                " 'commit': None if du is None else json.loads(du).get('vcs_info', {}).get('commit_id'),"
+                " 'url': None if du is None else json.loads(du).get('url')}))",
+            ],
+            env=env,
+        )
+        return json.loads(raw)
+
+    def apply_overlay(env):
+        sync_tool_metadata(monkeypatch, env, tmp_path, names=(*FIRST_PARTY, SDK))
+        plan = overlay.plan_overlay_apply(installation(tmp_path, uv), catalog)
+        assert plan.state is not None
+        overlay.save_overlay_state(plan.state)
+        run(list(plan.command), env=env)
+        sync_tool_metadata(monkeypatch, env, tmp_path, names=(*FIRST_PARTY, SDK))
+        record = overlay.peek_overlay_state()
+        assert record is not None
+        assert record["added"] == [f"{SDK} @ git+{(repos / SDK).as_uri()}@{sdk_fork}"]
+        assert sdk_commit()["commit"] == sdk_fork
+
+    # restore: the adapter's own dependency pins the dropped SDK to the
+    # committed build a clean install of the restored request resolves.
+    env = install_base()
+    apply_overlay(env)
+    restore = overlay.plan_overlay_restore(installation(tmp_path, uv))
+    run(list(restore.command), env=env)
+    overlay.save_overlay_state(restore.state)
+    assert sdk_commit()["commit"] == sdk_base
+    assert sdk_commit()["url"] == f"{(repos / SDK).as_uri()}"
+    record = overlay.peek_overlay_state()
+    assert record is not None
+    assert record["restore"] is None
+    assert record["added"] == [f"{SDK} @ git+{(repos / SDK).as_uri()}@{sdk_fork}"]
+
+    # pypi from the overlay state: the dropped SDK lands on the index build.
+    env = install_base()
+    apply_overlay(env)
+    switch = overlay.plan_state_switch(installation(tmp_path, uv), target="pypi")
+    assert switch.state is not None
+    assert "meshcore-sdk" not in " ".join(switch.state["request"])
+    run(list(switch.command), env={**env, "UV_DEFAULT_INDEX": INDEX_URL[0]})
+    overlay.save_overlay_state(switch.state)
+    installed = sdk_commit()
+    print("DEBUG pypi sdk:", installed)
+    print("DEBUG switch full:", switch.command)
+    assert installed["commit"] is None and installed["version"] == "2.0"
+
+    # main from the overlay state: the adapter dependency resolves the SDK
+    # from the index again, replacing the fork build.
+    env = install_base()
+    apply_overlay(env)
+    monkeypatch.setattr(
+        overlay,
+        "_GIT_BY_NAME",
+        {name: git_requirement(repos, name) for name in FIRST_PARTY[1:]},
+    )
+    monkeypatch.setattr(overlay, "GIT_CORE_SOURCE", git_requirement(repos, "medre"))
+    switched = overlay.plan_state_switch(installation(tmp_path, uv), target="main")
+    run(list(switched.command), env={**env, "UV_DEFAULT_INDEX": INDEX_URL[0]})
+    overlay.save_overlay_state(switched.state)
+    assert sdk_commit()["commit"] is None
+    server.shutdown()
+    server.server_close()

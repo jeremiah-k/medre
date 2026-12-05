@@ -170,16 +170,21 @@ installed Git commit of a branch-tracking request is already satisfied and
 MUST NOT rewrite that tracking intent; applying an unedited `sources capture`
 file therefore changes nothing.
 
-Before changing anything, the overlay MUST record the previous request as a
-restore point in MEDRE's state location, in an installer-independent,
-versioned file that stores requirement strings and the detected install
-kind. The record MUST NOT store a requirement whose URL carries credentials
-or a query secret; such an installation MUST refuse instead. The restore
-point MUST be persisted only after the installer succeeds, MUST keep the
-original pre-overlay request while an overlay is active (re-applying or
-applying a second file must not make the pre-overlay state unreachable), and
-MUST leave the environment and the record untouched when the installer
-fails. Applying a catalog that already matches the installed request MUST be
+The overlay MUST persist a restore point in MEDRE's state location — an
+installer-independent, versioned file storing requirement strings and the
+detected install kind — and MUST do so before the installer runs, with the
+restore point marked as not completed. The mark is removed only after the
+installer succeeds, so a failed or interrupted install leaves the previous
+request reachable and the record says the overlay may not have completed;
+`restore` MUST work from such a record and MUST disclose that state. A
+record write failure after the installer succeeded MUST exit non-zero, name
+the record path, and state that packages changed. The record MUST NOT store
+a requirement whose URL carries credentials or a query secret; such an
+installation MUST refuse instead. An active overlay MUST keep the original
+pre-overlay restore point: re-applying or applying a second file must not
+make the pre-overlay state unreachable, and a replay that already matches
+the installed request MUST finalize a pending record without running the
+installer. Applying a catalog that already matches the installed request MUST be
 a no-op. `sources restore` MUST replay the saved request, disclose when the
 installation drifted from the recorded overlay result, refuse when no
 restore point exists, and clear the overlay from the record only after the
@@ -188,17 +193,32 @@ rules follow the ownership section above.
 
 `sources pypi` and `sources main` MUST switch core and every installed
 first-party adapter in one complete request, retaining installed extras and
-markers. When an overlay is active, its effects MUST be undone inside the
-same request: overlay-added requirements are dropped, and moved or frozen
-requirements return to the recorded restore point; the overlay is cleared
-from the record only after the installer succeeds. Every other explicit
-request MUST be replayed exactly as recorded, and each one the installer
-will re-resolve (a moving Git or local source) MUST be disclosed in the plan
-notes and the dry-run output. `main` twice MUST change nothing that already
+markers. When a restore point exists, its recorded effects MUST be undone
+inside the same request whether or not the installed request still matches
+the recorded overlay: overlay-added requirements are dropped, and moved or
+frozen requirements return to the recorded restore point; a drift between
+the installed request and the recorded overlay MUST be disclosed in the
+plan notes, and the overlay is cleared from the record only after the
+installer succeeds. Every other explicit request MUST be replayed exactly
+as recorded, and each one the installer will re-resolve (a moving Git or
+local source) MUST be disclosed in the plan notes and the dry-run output.
+Unnamed Git requirements freeze at their installed commits; unnamed index
+requirements replay verbatim and may resolve to newer releases. `main` twice MUST change nothing that already
 tracks main; `pypi` re-resolves the index on every run, and its plan MUST
 say that newer releases replace installed versions. `main` MUST pass
 `--upgrade-package` only for packages it moves; `pypi` MUST pass it for the
 first-party set on every run.
+
+`sources restore` and a thawing `pypi` or `main` MUST pass the installer a
+forced reinstall for every dropped overlay-added distribution that remains
+installed: a remaining requested package may depend on it at an equal
+version, and uv would otherwise keep the overlay's build running. A dropped
+distribution MUST NOT be uninstalled outright. The record MUST keep what an
+overlay added. `sources show` and every state change MUST surface an
+overlay-added distribution that is still installed from its overlay source
+and no longer requested, with its installed source; the completion message
+MUST NOT claim completion while one remains. An overlay-added distribution
+that was replaced by the remaining request's resolution is not a leftover.
 
 `sources capture` MUST write a catalog in the existing schema that
 reproduces the current explicit request: `core` plus one `adapters` entry
@@ -206,23 +226,31 @@ per other requirement, pinned to the installed commit for Git sources and
 verbatim for index, archive and local sources. The output MUST load back
 through the catalog loader, and applying it on the same machine MUST be a
 no-op. Existing catalog aliases MUST be reused for the entries they name.
-Capture MUST refuse to record a credential-bearing requirement and MUST say
-so, rather than redact, when installed extras cannot be discovered.
+Capture MUST refuse to record a credential-bearing requirement. When
+installed extras cannot be discovered, capture MUST say so rather than
+guess them. Capture reads the request and installed metadata only; it MUST
+NOT require uv.
 
 The uv tool receipt remains authoritative for a uv tool install. For a pipx
 or plain virtual-environment install, where no installer record holds an
 explicit request, MEDRE's own state record is the source of truth: the first
 state-changing command builds it from installed metadata (medre and every
-installed `medre-adapter-*` distribution, pinned to installed commits),
-records that extras could not be discovered, and never guesses them. In-place
-operations MUST validate the complete request with a `--dry-run` install
-before changing anything, MUST use the requested interpreter explicitly, and
-MUST state after a change which environment was changed, that the original
-installer's own record was not updated, and that `sources restore` — not the
-installer's upgrade command — returns to the saved request. A system
+installed `medre-adapter-*` distribution, Git requirements pinned to their
+installed commits and index requirements pinned to their installed
+version), records that extras could not be discovered, and never guesses
+them. In-place operations MUST validate the complete request with a
+`--dry-run` install before changing anything, MUST use the requested
+interpreter explicitly, MUST force a reinstall only for entries whose
+artifact changes — a moved or restored source, or a dropped overlay
+addition that a remaining requested package still depends on — and MUST
+state after a change which environment was changed, that the original
+installer's own record was not updated, and that `sources restore` — not
+the installer's upgrade command — returns to the saved request. A system
 interpreter, a uv deployment project, and a developer source checkout MUST
 be refused before any change with the install kind named; missing uv on
-PATH MUST be refused as well.
+PATH MUST be refused as well. A catalog requirement that names the
+installed commit with a different URL fragment (a subdirectory) selects a
+different build and MUST be applied, never treated as satisfied.
 
 ## Startup installation summary
 
