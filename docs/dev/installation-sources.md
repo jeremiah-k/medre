@@ -86,8 +86,8 @@ on another host. Inspect the preview before applying. Named local paths
 require the corresponding files on the tester's host. On a uv tool install
 the receipt stays authoritative; pipx and supported plain virtual
 environments use uv with MEDRE's installation-bound record. For a plain
-venv, pass `--allow-in-place` on state-changing commands after confirming it
-is not owned by a deployment project. Windows
+venv, pass `--allow-in-place` on state-changing commands and previews,
+including restore, after confirming it is not owned by a deployment project. Windows
 source-state mutations are unsupported. See
 [the operator procedure](../ops/package-management.md#releases-main-or-an-overlay).
 
