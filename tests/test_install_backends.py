@@ -256,7 +256,11 @@ def test_venv_cli_validates_with_a_dry_run_before_changing(
     out = capsys.readouterr().out
     assert len(seen) == 2
     assert seen[0][-1] == "--dry-run" and seen[1] == seen[0][:-1]
-    assert "Changed environment" in out and "original installer request" in out and "medre sources restore" not in out
+    assert (
+        "Changed environment" in out
+        and "original installer request" in out
+        and "medre sources restore" not in out
+    )
     assert "Installed extras cannot be discovered" in out
     record = json.loads((home / "state" / "source_overlay.json").read_text())
     assert record["install"] == "venv"
@@ -312,9 +316,11 @@ def test_venv_capture_discloses_missing_extras(home, tmp_path, monkeypatch, caps
     monkeypatch.setattr(
         overlay.importlib.metadata,
         "distribution",
-        lambda name: SimpleNamespace(version="1.0", read_text=lambda _: None)
-        if name in {"medre", "medre-adapter-meshcore"}
-        else (_ for _ in ()).throw(importlib.metadata.PackageNotFoundError(name)),
+        lambda name: (
+            SimpleNamespace(version="1.0", read_text=lambda _: None)
+            if name in {"medre", "medre-adapter-meshcore"}
+            else (_ for _ in ()).throw(importlib.metadata.PackageNotFoundError(name))
+        ),
     )
     main(["sources", "capture", "--output", str(tmp_path / "cap.yaml")])
     out = capsys.readouterr().out
@@ -412,19 +418,32 @@ def test_restore_and_thaw_rebuild_dropped_distributions(home):
 
 
 def test_venv_baseline_includes_community_subdirectory(home, monkeypatch):
-    direct = {"url": "https://example.org/radio.git", "vcs_info": {"vcs": "git", "commit_id": "a" * 40}, "subdirectory": "plugins/radio"}
+    direct = {
+        "url": "https://example.org/radio.git",
+        "vcs_info": {"vcs": "git", "commit_id": "a" * 40},
+        "subdirectory": "plugins/radio",
+    }
 
     def distribution(name):
         if name == "medre":
             return SimpleNamespace(version="1.0", read_text=lambda _: None)
         if name == "medre-adapter-community":
-            return SimpleNamespace(version="1.0", read_text=lambda _: json.dumps(direct))
+            return SimpleNamespace(
+                version="1.0", read_text=lambda _: json.dumps(direct)
+            )
         raise importlib.metadata.PackageNotFoundError(name)
 
     monkeypatch.setattr(overlay.importlib.metadata, "distribution", distribution)
-    monkeypatch.setattr(overlay.importlib.metadata, "distributions", lambda: [SimpleNamespace(metadata={"Name": "medre_adapter_community"})])
+    monkeypatch.setattr(
+        overlay.importlib.metadata,
+        "distributions",
+        lambda: [SimpleNamespace(metadata={"Name": "medre_adapter_community"})],
+    )
     requirements, _ = overlay.venv_request()
-    assert requirements == ["medre==1.0", f"medre-adapter-community @ git+https://example.org/radio.git@{'a' * 40}#subdirectory=plugins/radio"]
+    assert requirements == [
+        "medre==1.0",
+        f"medre-adapter-community @ git+https://example.org/radio.git@{'a' * 40}#subdirectory=plugins/radio",
+    ]
 
 
 def test_damaged_tool_receipt_never_selects_venv(home, monkeypatch, capsys):
@@ -433,7 +452,9 @@ def test_damaged_tool_receipt_never_selects_venv(home, monkeypatch, capsys):
 
     monkeypatch.setattr(tm.ToolInstallation, "inspect", damaged)
     monkeypatch.setattr(tm, "install_kind", lambda: "venv")
-    monkeypatch.setattr(overlay, "venv_backend", lambda *_: pytest.fail("unsafe fallback"))
+    monkeypatch.setattr(
+        overlay, "venv_backend", lambda *_: pytest.fail("unsafe fallback")
+    )
     with pytest.raises(SystemExit) as exc:
         main(["sources", "pypi"])
     assert exc.value.code == 2

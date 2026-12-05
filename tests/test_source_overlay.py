@@ -84,7 +84,11 @@ def managed_tool(monkeypatch):
     # Mocked installer execution tests are independent of the host's platform.
     monkeypatch.setattr(install_commands, "_source_mutation_supported", lambda: True)
     monkeypatch.setattr(overlay, "source_state_lock", nullcontext)
-    monkeypatch.setattr(overlay, "display_requirements", lambda: tm.ToolInstallation.inspect().requirements())
+    monkeypatch.setattr(
+        overlay,
+        "display_requirements",
+        lambda: tm.ToolInstallation.inspect().requirements(),
+    )
 
 
 def catalog_file(tmp_path, body):
@@ -225,9 +229,14 @@ def test_restore_replays_the_original_request_and_drops_the_sdk(
     overlay.save_overlay_state(plan.state)
     restored = overlay.plan_overlay_restore(installation)
     assert restored.state is not None
-    assert all(not value.startswith("meshcore-sdk") for value in restored.state["request"])
+    assert all(
+        not value.startswith("meshcore-sdk") for value in restored.state["request"]
+    )
     assert "meshcore-sdk" in restored.command
-    assert restored.command[restored.command.index("meshcore-sdk") - 1] == "--reinstall-package"
+    assert (
+        restored.command[restored.command.index("meshcore-sdk") - 1]
+        == "--reinstall-package"
+    )
     for raw in (CORE, MATRIX, MESHTASTIC, MESHCORE):
         assert raw in restored.command
 
@@ -773,7 +782,9 @@ def test_show_names_an_active_overlay_and_the_way_back(
 def test_capture_cli_writes_the_default_overlay_catalog(
     installation, home, monkeypatch, capsys
 ):
-    monkeypatch.setattr(overlay, "capture_requirements", lambda: (installation.requirements(), ()))
+    monkeypatch.setattr(
+        overlay, "capture_requirements", lambda: (installation.requirements(), ())
+    )
     main(["sources", "capture"])
     out = capsys.readouterr().out
     default = home / "sources-overlay.yaml"
@@ -1130,7 +1141,9 @@ def test_restore_preserves_external_explicit_addition(installation, home):
 
 def test_restore_recovers_editable_mode(installation, home, tmp_path):
     local = tmp_path / "radio"
-    installation.receipt["requirements"].append({"name": "radio", "editable": str(local)})
+    installation.receipt["requirements"].append(
+        {"name": "radio", "editable": str(local)}
+    )
     apply = overlay.plan_overlay_apply(
         installation, tm.SourceCatalog(None, {"radio": "radio==1"})
     )
@@ -1138,20 +1151,27 @@ def test_restore_recovers_editable_mode(installation, home, tmp_path):
     overlay.save_overlay_state(apply.state)
     installation.receipt["requirements"] = apply.state["request"]
     restore = overlay.plan_overlay_restore(installation)
-    assert restore.command[restore.command.index(f"radio @ {local.as_uri()}") - 1] == "--with-editable"
+    assert (
+        restore.command[restore.command.index(f"radio @ {local.as_uri()}") - 1]
+        == "--with-editable"
+    )
 
 
 def test_partial_capture_replay_pins_other_named_branches(installation):
     catalog = tm.SourceCatalog(
         f"medre @ git+{MAIN}/medre.git@{COMMITS['medre']}",
-        {"matrix": f"medre-adapter-matrix @ git+{MAIN}/medre-adapter-matrix.git@{'e' * 40}"},
+        {
+            "matrix": f"medre-adapter-matrix @ git+{MAIN}/medre-adapter-matrix.git@{'e' * 40}"
+        },
     )
     plan = overlay.plan_overlay_apply(installation, catalog)
     assert plan.state["request"][0] == catalog.core
 
 
 def test_named_switch_refuses_secret_in_untouched_request(installation):
-    installation.receipt["requirements"].append("radio @ https://example.org/a.whl?key=secret")
+    installation.receipt["requirements"].append(
+        "radio @ https://example.org/a.whl?key=secret"
+    )
     with pytest.raises(tm.ToolManagementError, match="credentials or a query"):
         overlay.plan_state_switch(installation, target="pypi")
 
@@ -1160,11 +1180,13 @@ def test_capture_reads_receipt_without_uv(home, monkeypatch):
     prefix = home / "tool"
     prefix.mkdir()
     (prefix / "uv-receipt.toml").write_text(
-        "[tool]\nrequirements = [\"medre\", \"radio[extra]==1 ; python_version >= '3.11'\"]\n"
+        '[tool]\nrequirements = ["medre", "radio[extra]==1 ; python_version >= \'3.11\'"]\n'
     )
     monkeypatch.setattr(tm.sys, "prefix", str(prefix))
     monkeypatch.setattr(tm.shutil, "which", lambda _: None)
-    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("capture ran uv"))
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **kw: pytest.fail("capture ran uv")
+    )
     requirements, notes = overlay.capture_requirements()
     assert requirements == ["medre", "radio[extra]==1 ; python_version >= '3.11'"]
     assert notes == ()
@@ -1172,7 +1194,9 @@ def test_capture_reads_receipt_without_uv(home, monkeypatch):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX source-state lock")
 def test_source_state_lock_excludes_another_writer(home, monkeypatch):
-    monkeypatch.setattr(overlay, "_source_lock_path", lambda: home / "installation.lock")
+    monkeypatch.setattr(
+        overlay, "_source_lock_path", lambda: home / "installation.lock"
+    )
     # The module's real lock is saved before the per-test CLI fixture replaces it.
     with real_source_state_lock():
         with pytest.raises(tm.ToolManagementError, match="operation is running"):
@@ -1195,5 +1219,7 @@ def test_git_ssh_userinfo_is_not_a_revision():
     url = "git+ssh://git@example.org/team/radio.git"
     assert overlay._split_git_source(url) == (url, None, None)
     assert overlay._split_git_source(url + "@main#subdirectory=radio") == (
-        url, "main", "#subdirectory=radio"
+        url,
+        "main",
+        "#subdirectory=radio",
     )

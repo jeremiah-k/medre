@@ -76,14 +76,14 @@ def _uv_owned_prefix(prefix: Path, environ: Mapping[str, str]) -> bool:
         Path(environ.get("XDG_CACHE_HOME") or home / ".cache") / "uv"
     )
     tools = environ.get("UV_TOOL_DIR") or str(
-        Path(environ.get("XDG_DATA_HOME") or home / ".local" / "share")
-        / "uv"
-        / "tools"
+        Path(environ.get("XDG_DATA_HOME") or home / ".local" / "share") / "uv" / "tools"
     )
     return (
         _under_path(prefix, tools)
         or _under_path(prefix, cache)
-        or any(part.startswith(("archive-v", "environments-v")) for part in prefix.parts)
+        or any(
+            part.startswith(("archive-v", "environments-v")) for part in prefix.parts
+        )
     )
 
 

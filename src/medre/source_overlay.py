@@ -30,6 +30,7 @@ from medre.config.paths import resolve
 from medre.runtime.installation_summary import describe_direct_source
 from medre.self_upgrade import _retain_extras
 from medre.tool_management import (
+    _REQUIREMENT,
     DEFAULT_CORE_SOURCE,
     DEFAULT_SOURCES,
     GIT_CORE_SOURCE,
@@ -38,7 +39,6 @@ from medre.tool_management import (
     ToolInstallation,
     ToolManagementError,
     VenvBackend,
-    _REQUIREMENT,
     _subdirectory_fragment,
     _uv_owned_prefix,
     install_kind,
@@ -148,7 +148,9 @@ def source_state_lock() -> Iterator[None]:
         for path in paths:
             try:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+                descriptor = os.open(
+                    path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
+                )
                 descriptors.append(descriptor)
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
@@ -167,7 +169,9 @@ def _record_requirements(state: dict[str, object]) -> list[str]:
         items = state.get(key)
         if items is None:
             continue
-        if not isinstance(items, list) or any(not isinstance(item, str) for item in items):
+        if not isinstance(items, list) or any(
+            not isinstance(item, str) for item in items
+        ):
             raise ToolManagementError("The overlay restore point file is unusable.")
         values.extend(items)
     return values
@@ -182,7 +186,9 @@ def _validate_record_sources(state: dict[str, object]) -> None:
                 raise ToolManagementError("The overlay restore point file is unusable.")
             names = [package_name(raw) for raw in request]
             if names[0] != "medre" or len(names) != len(set(names)):
-                raise ToolManagementError("The overlay restore point contains an ambiguous request.")
+                raise ToolManagementError(
+                    "The overlay restore point contains an ambiguous request."
+                )
     for raw in _record_requirements(state):
         package_name(raw)
         if _carries_secret(raw):
@@ -271,7 +277,8 @@ def load_overlay_state() -> dict[str, object]:
         )
     modes = state.get("restore_editable")
     if modes is not None and (
-        not isinstance(modes, dict) or any(not isinstance(v, bool) for v in modes.values())
+        not isinstance(modes, dict)
+        or any(not isinstance(v, bool) for v in modes.values())
     ):
         raise ToolManagementError("The overlay restore point file is unusable.")
     _validate_record_sources(state)
@@ -285,7 +292,9 @@ def _read_overlay_state_if_present() -> dict[str, object] | None:
     except FileNotFoundError:
         return None
     except OSError:
-        raise ToolManagementError("Cannot inspect the overlay restore point file.") from None
+        raise ToolManagementError(
+            "Cannot inspect the overlay restore point file."
+        ) from None
     return load_overlay_state()
 
 
@@ -661,7 +670,9 @@ def _baseline_requirement(name: str) -> str | None:
             "refuses to guess a source. No packages changed."
         ) from None
     if not isinstance(direct, dict):
-        raise ToolManagementError(f"Installed metadata for {name} is not a direct source record.")
+        raise ToolManagementError(
+            f"Installed metadata for {name} is not a direct source record."
+        )
     url = direct.get("url")
     vcs = direct.get("vcs_info")
     if isinstance(vcs, dict) and vcs.get("vcs") == "git":
@@ -679,10 +690,14 @@ def _baseline_requirement(name: str) -> str | None:
     elif isinstance(url, str) and ("dir_info" in direct or "archive_info" in direct):
         requirement = f"{name} @ {url}"
     else:
-        raise ToolManagementError(f"Installed metadata for {name} names an unsupported direct source.")
+        raise ToolManagementError(
+            f"Installed metadata for {name} names an unsupported direct source."
+        )
     if "subdirectory" in direct:
         if urlsplit(requirement.split(" @ ", 1)[1]).fragment:
-            raise ToolManagementError(f"Installed metadata for {name} has conflicting source fragments.")
+            raise ToolManagementError(
+                f"Installed metadata for {name} has conflicting source fragments."
+            )
         requirement += _subdirectory_fragment(direct["subdirectory"])
     package_name(requirement)
     return requirement
@@ -711,7 +726,9 @@ def venv_request() -> tuple[list[str], tuple[str, ...]]:
         if (requirement := _baseline_requirement(name)) is not None
     ]
     if not requirements or package_name(requirements[0]) != "medre":
-        raise ToolManagementError("Cannot find installed MEDRE core metadata; no request can be captured.")
+        raise ToolManagementError(
+            "Cannot find installed MEDRE core metadata; no request can be captured."
+        )
     notes = (
         "No earlier request record exists; the baseline was read from "
         "installed metadata: medre and every installed medre-adapter-* "
@@ -901,10 +918,16 @@ def plan_overlay_apply(
     # pinned if another package causes a complete installer replay.
     targets = [matched_pins.get(package_name(raw), raw) for raw in targets]
     changes = [
-        OverlayChange(
-            row.package, "frozen", row.current, redact_source(matched_pins[row.package])
+        (
+            OverlayChange(
+                row.package,
+                "frozen",
+                row.current,
+                redact_source(matched_pins[row.package]),
+            )
+            if row.package in matched_pins
+            else row
         )
-        if row.package in matched_pins else row
         for row in changes
     ]
     saved = _saved_restore(existing)
@@ -1003,10 +1026,16 @@ def plan_overlay_restore(installation: PackageBackend) -> OverlayPlan:
         )
     current_names = {package_name(raw): raw for raw in current}
     restore_names = {package_name(raw): raw for raw in restore}
-    dropped = list(dict.fromkeys(
-        name for name in (*current_names, *(package_name(raw) for raw in _recorded_added(state)))
-        if name not in restore_names
-    ))
+    dropped = list(
+        dict.fromkeys(
+            name
+            for name in (
+                *current_names,
+                *(package_name(raw) for raw in _recorded_added(state)),
+            )
+            if name not in restore_names
+        )
+    )
     changed = []
     changes = []
     for name, saved in restore_names.items():
@@ -1079,7 +1108,9 @@ def plan_overlay_restore(installation: PackageBackend) -> OverlayPlan:
     return OverlayPlan(
         tuple(
             installation.install_request(
-                restore, editable=modes, reinstall=list(dict.fromkeys([*changed, *dropped]))
+                restore,
+                editable=modes,
+                reinstall=list(dict.fromkeys([*changed, *dropped])),
             )
         ),
         tuple(changes),
@@ -1142,7 +1173,9 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
     first_party: list[str] = []
     for raw in (*requirements, *base_requirements):
         if _carries_secret(raw):
-            raise ToolManagementError("A requirement carries URL credentials or a query string; MEDRE cannot record it.")
+            raise ToolManagementError(
+                "A requirement carries URL credentials or a query string; MEDRE cannot record it."
+            )
     for raw in base_requirements:
         name = package_name(raw)
         if name == "medre":
@@ -1181,13 +1214,19 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
             moved.append(name)
             changes.append(
                 OverlayChange(
-                    name, "moved", _current_display(current, name), redact_source(resolved)
+                    name,
+                    "moved",
+                    _current_display(current, name),
+                    redact_source(resolved),
                 )
             )
         else:
             changes.append(
                 OverlayChange(
-                    name, "kept", _current_display(current, name), redact_source(resolved)
+                    name,
+                    "kept",
+                    _current_display(current, name),
+                    redact_source(resolved),
                 )
             )
     for raw in dropped:
@@ -1264,7 +1303,8 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
     }
     current_modes = _editable_modes(installation, requirements)
     moved.extend(
-        name for name, enabled in target_modes.items()
+        name
+        for name, enabled in target_modes.items()
         if enabled != current_modes.get(name, False)
     )
     _validate_record_sources(completed)
@@ -1273,9 +1313,13 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
     command = installation.install_request(
         targets,
         editable=target_modes,
-        reinstall=list(dict.fromkeys([*moved, *(package_name(raw) for raw in dropped)])),
+        reinstall=list(
+            dict.fromkeys([*moved, *(package_name(raw) for raw in dropped)])
+        ),
     )
-    for name in (first_party if index else [name for name in first_party if name in moved]):
+    for name in (
+        first_party if index else [name for name in first_party if name in moved]
+    ):
         command.extend(["--upgrade-package", name])
     return OverlayPlan(
         tuple(command),
@@ -1307,7 +1351,11 @@ def environment_state(requirements: list[str] | None) -> str:
             default_base, default_ref, default_fragment = _split_git_source(
                 _direct_source(default) or default
             )
-            if base == default_base and ref == default_ref and fragment == default_fragment:
+            if (
+                base == default_base
+                and ref == default_ref
+                and fragment == default_fragment
+            ):
                 kinds.add("main")
                 continue
         kinds.add("other")
@@ -1473,7 +1521,9 @@ def capture_requirements() -> tuple[list[str], tuple[str, ...]]:
     if receipt.exists() or receipt.is_symlink():
         return ToolInstallation.from_receipt(prefix).requirements(), ()
     if _uv_owned_prefix(prefix, os.environ) or install_kind() not in {"pipx", "venv"}:
-        raise ToolManagementError("No supported installation request is available for capture.")
+        raise ToolManagementError(
+            "No supported installation request is available for capture."
+        )
     return venv_request()
 
 
@@ -1565,14 +1615,19 @@ def capture_catalog(
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=target.parent,
-            prefix=".source-capture-", delete=False,
+            mode="w",
+            encoding="utf-8",
+            dir=target.parent,
+            prefix=".source-capture-",
+            delete=False,
         ) as stream:
             tmp = Path(stream.name)
             stream.write(text)
         reloaded = load_source_catalog(tmp, defaults={})
         if reloaded.core != core or reloaded.adapters != adapters:
-            raise ToolManagementError("The captured catalog did not round-trip; no file was written.")
+            raise ToolManagementError(
+                "The captured catalog did not round-trip; no file was written."
+            )
         os.replace(tmp, target)
     except OSError:
         raise ToolManagementError(

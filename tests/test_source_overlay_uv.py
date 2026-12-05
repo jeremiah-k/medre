@@ -736,7 +736,11 @@ def test_failed_real_tool_overlay_leaves_pending_restore_point(
     # Execute the actual uv command against the scratch tool, not the test runner.
     monkeypatch.setattr(install_commands, "_source_mutation_supported", lambda: True)
     monkeypatch.setattr(overlay, "source_state_lock", nullcontext)
-    monkeypatch.setattr(subprocess, "run", lambda command, **kw: real_run(command, env=env, timeout=60, **kw))
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda command, **kw: real_run(command, env=env, timeout=60, **kw),
+    )
     with pytest.raises(SystemExit) as exc:
         main(["sources", "overlay", str(catalog)])
     assert exc.value.code != 0

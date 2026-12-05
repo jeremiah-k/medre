@@ -24,8 +24,9 @@ import pytest
 
 from medre import source_overlay as overlay
 from medre import tool_management as tm
-from medre.tool_management import VenvBackend, load_source_catalog
+from medre.tool_management import VenvBackend
 from medre.tool_management import install_kind as real_install_kind
+from medre.tool_management import load_source_catalog
 from tests.helpers.uv_packages import build_simple_index, repository, run, venv_python
 
 pytestmark = pytest.mark.timeout(600)
@@ -132,9 +133,15 @@ def sync_metadata(monkeypatch, env, tmp_path, python, names=ALL_NAMES):
         )
 
     monkeypatch.setattr(overlay.importlib.metadata, "distribution", distribution)
-    monkeypatch.setattr(overlay.importlib.metadata, "distributions", lambda: [
-        SimpleNamespace(metadata={"Name": name}) for name, value in raw.items() if value is not None
-    ])
+    monkeypatch.setattr(
+        overlay.importlib.metadata,
+        "distributions",
+        lambda: [
+            SimpleNamespace(metadata={"Name": name})
+            for name, value in raw.items()
+            if value is not None
+        ],
+    )
 
 
 def fresh_backend(backend):
@@ -281,8 +288,14 @@ def test_plain_venv_state_matrix_runs_real_uv_pip(tmp_path, repos, monkeypatch):
     assert record(tmp_path)["restore"] is None
     assert record(tmp_path)["request"] == list(plan.state["restore"])
     sync_metadata(monkeypatch, env, tmp_path, backend.python)
-    assert overlay._installed_commit("medre-adapter-meshcore") == commits0["medre-adapter-meshcore"]
-    assert overlay.importlib.metadata.distribution("medre-adapter-meshcore").version == "1.0"
+    assert (
+        overlay._installed_commit("medre-adapter-meshcore")
+        == commits0["medre-adapter-meshcore"]
+    )
+    assert (
+        overlay.importlib.metadata.distribution("medre-adapter-meshcore").version
+        == "1.0"
+    )
 
     # pypi: bare index requirements installed from the local simple index.
     monkeypatch.setattr(
@@ -384,9 +397,13 @@ def test_uv_itself_refuses_a_system_interpreter():
     python = "/usr/bin/python3"
     if uv is None or not Path(python).exists():
         pytest.skip("This refusal proof needs uv and the system interpreter")
-    marker = run([
-        python, "-c", "import pathlib,sysconfig; print(pathlib.Path(sysconfig.get_path('stdlib')) / 'EXTERNALLY-MANAGED')"
-    ]).strip()
+    marker = run(
+        [
+            python,
+            "-c",
+            "import pathlib,sysconfig; print(pathlib.Path(sysconfig.get_path('stdlib')) / 'EXTERNALLY-MANAGED')",
+        ]
+    ).strip()
     if not Path(marker).is_file():
         pytest.skip("The selected system interpreter is not externally managed")
     result = subprocess.run(
@@ -642,7 +659,9 @@ def test_venv_dropped_overlay_dependency_rebuilds_from_the_remaining_request(
 
 
 @pytest.mark.parametrize("kind", ["venv", "pipx"])
-def test_source_cli_dispatches_for_scratch_interpreter(tmp_path, repos, monkeypatch, kind):
+def test_source_cli_dispatches_for_scratch_interpreter(
+    tmp_path, repos, monkeypatch, kind
+):
     from medre.cli import install_commands
     from medre.cli.main import main
 

@@ -56,9 +56,7 @@ def repository(root, name, version, dependencies=(), extra_files=None):
         run(["git", "config", "user.name", "MEDRE fixture"], cwd=path)
         run(["git", "config", "user.email", "fixture@example.invalid"], cwd=path)
     requirements = ", ".join(json.dumps(dependency) for dependency in dependencies)
-    dependency_list = (
-        f"dependencies = [{requirements}]\n" if dependencies else ""
-    )
+    dependency_list = f"dependencies = [{requirements}]\n" if dependencies else ""
     (path / "pyproject.toml").write_text(
         f'[project]\nname = "{name}"\nversion = "{version}"\n'
         f"{dependency_list}"
