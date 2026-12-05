@@ -643,6 +643,31 @@ def _saved_restore(state: dict[str, object] | None) -> list[str] | None:
     return None
 
 
+def _recorded_commits(state: dict[str, object]) -> dict[str, str]:
+    """The installed Git commits the completed record observed, else empty."""
+    commits = state.get("installed_commits")
+    if not isinstance(commits, dict):
+        return {}
+    return {
+        str(name): str(commit)
+        for name, commit in commits.items()
+        if isinstance(commit, str) and _COMMIT.fullmatch(commit)
+    }
+
+
+def _drifted_names(state: dict[str, object]) -> set[str]:
+    """Packages whose installed Git artifact moved since the record was written.
+
+    Receipt strings survive an installer re-resolving a moving source, so the
+    recorded commit identities carry the drift the strings cannot show.
+    """
+    return {
+        name
+        for name, commit in _recorded_commits(state).items()
+        if _installed_commit(name) != commit
+    }
+
+
 # ---------------------------------------------------------------------------
 # In-place installers (pipx, plain virtual environments)
 # ---------------------------------------------------------------------------
@@ -1020,14 +1045,15 @@ def plan_overlay_restore(installation: PackageBackend) -> OverlayPlan:
         package_name(value)
     recorded_request = _string_list(state.get("request")) or []
     applied = [str(value) for value in recorded_request]
+    drifted = _drifted_names(state)
+    current_names = {package_name(raw): raw for raw in current}
+    restore_names = {package_name(raw): raw for raw in restore}
     notes = []
-    if current != applied:
+    if current != applied or drifted & restore_names.keys():
         notes.append(
             "The installation changed since the overlay was applied; replaying "
             "the saved request anyway."
         )
-    current_names = {package_name(raw): raw for raw in current}
-    restore_names = {package_name(raw): raw for raw in restore}
     dropped = list(
         dict.fromkeys(
             name
@@ -1042,7 +1068,7 @@ def plan_overlay_restore(installation: PackageBackend) -> OverlayPlan:
     changes = []
     for name, saved in restore_names.items():
         now = current_names.get(name)
-        label = "unchanged" if now == saved else "restore"
+        label = "unchanged" if now == saved and name not in drifted else "restore"
         if label == "restore":
             changed.append(name)
         changes.append(
@@ -1399,7 +1425,9 @@ def overlay_summary(requirements: list[str] | None) -> dict[str, object]:
             record["pending"] = True
         record["leftovers"] = overlay_leftovers(state, requirements) if state else []
         return record
-    stale = requirements is not None and not _overlay_active(state, requirements)
+    stale = requirements is not None and (
+        not _overlay_active(state, requirements) or bool(_drifted_names(state))
+    )
     record.update(
         state="overlay",
         stale=stale,
@@ -1456,7 +1484,16 @@ def completed_overlay_record(state: dict[str, object]) -> dict[str, object]:
                     ):
                         raw = installed
         additions.append(raw)
-    return {**state, "added": additions}
+    commits: dict[str, str] = {}
+    for raw in _string_list(state.get("request")) or []:
+        name = package_name(raw)
+        source = _direct_source(raw)
+        if source is None or not source.startswith("git+"):
+            continue
+        commit = _installed_commit(name)
+        if commit is not None:
+            commits[name] = commit
+    return {**state, "added": additions, "installed_commits": commits}
 
 
 def overlay_leftovers(

@@ -290,6 +290,69 @@ def test_restore_discloses_an_installation_changed_since_apply(installation, hom
     assert any("changed since the overlay was applied" in note for note in plan.notes)
 
 
+def drift_record():
+    """An active overlay whose completed record observed the installed commits."""
+    return {
+        "version": 1,
+        "install": "uv tool",
+        "request": [CORE, MATRIX, MESHTASTIC, MESHCORE],
+        "restore": [CORE, MATRIX, MESHTASTIC, MESHCORE],
+        "added": [],
+        "restore_editable": {},
+        "catalog": None,
+        "time": "2026-12-05T00:00:00+00:00",
+        "installed_commits": {
+            "medre": "a" * 40,
+            "medre-adapter-meshcore": "d" * 40,
+        },
+    }
+
+
+def test_completed_overlay_record_captures_request_commit_identities():
+    completed = overlay.completed_overlay_record(drift_record())
+    assert completed["installed_commits"] == {
+        "medre": "a" * 40,
+        "medre-adapter-matrix": "b" * 40,
+        "medre-adapter-meshtastic": "c" * 40,
+        "medre-adapter-meshcore": "d" * 40,
+    }
+    switched = {**drift_record(), "restore": None}
+    assert overlay.completed_overlay_record(switched) == switched
+
+
+def test_show_reports_artifact_drift_beyond_receipt_strings(installation, home):
+    overlay.save_overlay_state(drift_record())
+    requirements = installation.requirements()
+    assert overlay.overlay_summary(requirements)["stale"] is False
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(overlay, "_installed_commit", lambda name: "e" * 40)
+        assert overlay.overlay_summary(requirements)["stale"] is True
+
+
+def test_restore_reinstalls_packages_whose_artifact_drifted(installation, home):
+    overlay.save_overlay_state(drift_record())
+    plan = overlay.plan_overlay_restore(installation)
+    labels = {change.package: change.label for change in plan.changes}
+    assert labels["medre-adapter-meshcore"] == "unchanged"
+    assert not any("--reinstall-package" in value for value in plan.command)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            overlay,
+            "_installed_commit",
+            lambda name: (
+                "e" * 40 if name == "medre-adapter-meshcore" else COMMITS[name]
+            ),
+        )
+        plan = overlay.plan_overlay_restore(installation)
+    labels = {change.package: change.label for change in plan.changes}
+    assert labels["medre-adapter-meshcore"] == "restore"
+    assert labels["medre"] == "unchanged"
+    assert any("changed since the overlay was applied" in note for note in plan.notes)
+    assert [
+        plan.command[i + 1] for i in flags(plan.command, "--reinstall-package")
+    ] == ["medre-adapter-meshcore"]
+
+
 def test_reapplying_keeps_the_original_restore_point(installation, tmp_path, home):
     first = overlay.plan_overlay_apply(
         installation, tonight_catalog(tmp_path, "e" * 40)
