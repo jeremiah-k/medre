@@ -99,6 +99,14 @@
       "reported_native_evidence": "backend interoperability and adapter local send and release observations documented in the provider's BACKEND.md",
       "outside_reported_scope": "independent native peer receipt at the compatibility revision and sustained operation",
       "scope": "historical backend observations scoped to the revisions recorded by the provider"
+    },
+    {
+      "transport": "irc",
+      "compatibility_ref_source": ".github/adapter-compatibility.json",
+      "historical_substrate": "ergo 2.7.0 chat service on loopback with TLS and SASL PLAIN, the service build pinned by digest, plus an independent pydle counterpart client",
+      "reported_native_evidence": "chat-service qualification at the adapter's compatibility revision: text in both directions, the handoff receipt through the server-assigned msgid tag on the bridge's own echo, an unlisted channel staying unbridged, a restart against the same store neither replaying nor duplicating delivered text, one bounded reconnect after the service terminated the connection, full relay of 400-byte and 440-byte texts at the declared byte ceiling, service acknowledgment of every requested capability, clean runtime stops, and no credential in the support bundle or the campaign's records",
+      "outside_reported_scope": "a public network and sustained operation",
+      "scope": "chat-service observations scoped to the recorded campaign at the compatibility revision; do not infer later source revision qualification"
     }
   ],
   "qualification_runs": [

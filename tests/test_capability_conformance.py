@@ -122,6 +122,13 @@ def _get_adapter_capabilities(transport: str) -> AdapterCapabilities:
             pytest.skip("Bitchat provider is outside this adapter selection")
         pytest.fail("Installed medre-adapter-bitchat did not register its provider")
 
+    if transport == "irc" and get_adapter_spec(transport) is None:
+        try:
+            distribution("medre-adapter-irc")
+        except PackageNotFoundError:
+            pytest.skip("IRC provider is outside this adapter selection")
+        pytest.fail("Installed medre-adapter-irc did not register its provider")
+
     if transport in {"xmpp", "chatmail", "simplexchat", "bitchat"}:
         try:
             capabilities = default_provider_capabilities(transport)
@@ -139,6 +146,10 @@ def _get_adapter_capabilities(transport: str) -> AdapterCapabilities:
         from medre.adapters.discord.profile import CAPABILITIES as discord_caps
 
         return discord_caps
+    if transport == "irc":
+        from medre.adapters.irc.profile import CAPABILITIES as irc_caps
+
+        return irc_caps
 
     if transport == "meshcore":
         try:

@@ -151,6 +151,10 @@ def _get_real_caps(transport: str) -> AdapterCapabilities | None:
         from medre.adapters.discord.profile import CAPABILITIES as discord_caps
 
         return discord_caps
+    if transport == "irc":
+        from medre.adapters.irc.profile import CAPABILITIES as irc_caps
+
+        return irc_caps
     raise ValueError(f"Unknown transport: {transport}")
 
 
@@ -179,6 +183,7 @@ def _get_fake_caps(transport: str) -> AdapterCapabilities:
         "telegram",
         "discord",
         "bitchat",
+        "irc",
     }:
         spec = get_adapter_spec(transport)
         assert spec is not None and spec.fake_adapter is not None

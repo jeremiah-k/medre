@@ -80,5 +80,13 @@
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-bitchat"
+  },
+  {
+    "transport": "irc",
+    "repository": "jeremiah-k/medre-adapter-irc",
+    "ref": "f81e10b64ac29095c355aaff6d263cfa1ac9b6d1",
+    "extras": "",
+    "local_integration": false,
+    "distribution": "medre-adapter-irc"
   }
 ]

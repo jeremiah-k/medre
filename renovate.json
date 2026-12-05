@@ -191,6 +191,18 @@
     },
     {
       "customType": "regex",
+      "description": "Track medre-adapter-irc main in the adapter compatibility snapshot",
+      "managerFilePatterns": ["/^\\.github/adapter-compatibility\\.json$/"],
+      "matchStrings": [
+        "\"transport\": \"irc\",[\\s\\S]*?\"ref\": \"(?<currentDigest>[0-9a-f]{40})\""
+      ],
+      "datasourceTemplate": "git-refs",
+      "depNameTemplate": "medre-adapter-irc",
+      "packageNameTemplate": "https://github.com/jeremiah-k/medre-adapter-irc",
+      "currentValueTemplate": "main"
+    },
+    {
+      "customType": "regex",
       "description": "Track Trunk CLI, plugins and linters from their declared upstream package sources",
       "managerFilePatterns": ["/^\\.trunk/trunk\\.yaml$/"],
       "matchStrings": [
@@ -255,7 +267,8 @@
         "medre-adapter-chatmail",
         "medre-adapter-telegram",
         "medre-adapter-discord",
-        "medre-adapter-bitchat"
+        "medre-adapter-bitchat",
+        "medre-adapter-irc"
       ],
       "matchUpdateTypes": ["pin", "digest", "pinDigest"],
       "automerge": true
@@ -272,7 +285,8 @@
         "medre-adapter-chatmail",
         "medre-adapter-telegram",
         "medre-adapter-discord",
-        "medre-adapter-bitchat"
+        "medre-adapter-bitchat",
+        "medre-adapter-irc"
       ],
       "groupName": "medre family"
     },

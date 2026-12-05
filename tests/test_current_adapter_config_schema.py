@@ -378,6 +378,145 @@ def test_current_schema_contains_only_reviewed_changes():
                 "required": ["adapter_id"],
                 "additionalProperties": False,
             },
+            {
+                "title": "IrcConfig",
+                "description": "Immutable configuration for the IRC adapter: one TLS network connection authenticating through SASL with an explicit allowlist of channels. Installed-adapter validation also checks channel names, nicknames, budgets and cross-field constraints.",
+                "type": "object",
+                "properties": {
+                    "adapter_id": {
+                        "type": "string",
+                        "pattern": "^(?!(?:[Cc][Oo][Nn]|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|[Cc][Oo][Mm][1-9]|[Ll][Pp][Tt][1-9])(?:[.]|$))(?!.*[.]$)[A-Za-z0-9][A-Za-z0-9._-]*$",
+                        "maxLength": 255,
+                        "description": "Unique configured adapter identifier: starts with a letter or digit; letters, digits, dots, hyphens, and underscores only; max 255 characters; Windows-reserved device names and trailing periods are rejected. Uniqueness across transports and environment-token collisions are enforced by the loader/runtime, not by this schema.",
+                    },
+                    "server": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "IRC network hostname to connect to over TLS; non-empty text without surrounding whitespace.",
+                    },
+                    "channels": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "pattern": "^#(?![ \\x07,])[^\\x00-\\x1f\\x07, :]{1,49}\\Z",
+                            "description": "Quoted IRC channel name such as '#medre': a leading '#' followed by 1..49 characters without control characters, comma, colon, or a leading space.",
+                        },
+                        "minItems": 1,
+                        "uniqueItems": True,
+                        "description": "Distinct allowed IRC channels used as sources and destinations; membership compares names case-insensitively per RFC 1459.",
+                    },
+                    "port": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535,
+                        "default": 6697,
+                        "description": "IRC server port; TLS is always on (6697 when unset).",
+                    },
+                    "nickname": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z_`\\[\\]\\\\^{}|][A-Za-z0-9_`\\[\\]\\\\^{}|\\-]{0,62}\\Z",
+                        "default": "medre",
+                        "description": "Nickname the bridge registers on the network; the pattern mirrors the IRC nickname grammar the adapter enforces.",
+                    },
+                    "fallback_nicknames": {
+                        "type": "array",
+                        "items": {
+                            "type": "string",
+                            "pattern": "^[A-Za-z_`\\[\\]\\\\^{}|][A-Za-z0-9_`\\[\\]\\\\^{}|\\-]{0,62}\\Z",
+                        },
+                        "default": [],
+                        "description": "Additional nicknames tried in order when the primary nickname is unavailable; each must be a valid IRC nickname.",
+                    },
+                    "sasl_mechanism": {
+                        "type": "string",
+                        "enum": ["PLAIN", "EXTERNAL"],
+                        "default": "PLAIN",
+                        "description": "SASL authentication mechanism: PLAIN authenticates with sasl_username and sasl_password; EXTERNAL authenticates with the TLS client certificate.",
+                    },
+                    "sasl_username": {
+                        "type": "string",
+                        "default": "",
+                        "description": "SASL account name for PLAIN authentication; unused by EXTERNAL.",
+                    },
+                    "sasl_password": {
+                        "type": "string",
+                        "writeOnly": True,
+                        "default": "",
+                        "description": "SASL password for PLAIN authentication; sensitive — supplied through the bridge environment, never exposed in diagnostics, logs, or errors.",
+                    },
+                    "tls_client_cert": {
+                        "type": "string",
+                        "default": "",
+                        "description": "Path to the TLS client certificate chain; required for SASL EXTERNAL.",
+                    },
+                    "tls_client_key": {
+                        "type": "string",
+                        "default": "",
+                        "description": "Path to the TLS client certificate private key; used with tls_client_cert for SASL EXTERNAL.",
+                    },
+                    "connect_timeout_seconds": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "default": 30.0,
+                        "description": "Bounded wait for the TLS connection and capability negotiation; must be a positive finite number.",
+                    },
+                    "reconnect_delay_seconds": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "default": 5.0,
+                        "description": "Initial delay between reconnection attempts; grows with bounded backoff.",
+                    },
+                    "reconnect_max_delay_seconds": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "default": 60.0,
+                        "description": "Upper bound for the reconnection backoff; must not be below reconnect_delay_seconds.",
+                    },
+                    "send_timeout_seconds": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "default": 8.0,
+                        "description": "Bounded wait for one outbound line to be submitted; must be a positive finite number.",
+                    },
+                    "send_pace_seconds": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "default": 1.0,
+                        "description": "Minimum spacing between outbound lines so sending respects the server's flood thresholds.",
+                    },
+                    "echo_window_seconds": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "default": 5.0,
+                        "description": "Bounded window in which the bridge's own echoed lines are recognized and never relayed back.",
+                    },
+                    "max_text_bytes": {
+                        "type": "integer",
+                        "minimum": 50,
+                        "maximum": 440,
+                        "default": 400,
+                        "description": "UTF-8 byte budget for one outbound message body. The 440-byte wire bound holds because the client tag, PRIVMSG, the longest channel name and CRLF leave at most this many body bytes.",
+                    },
+                    "inbound_queue_size": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "default": 100,
+                        "description": "Bounded ingress queue depth; must be a positive integer.",
+                    },
+                    "origin_label": {
+                        "type": "string",
+                        "default": "",
+                        "description": "Operator-facing human-readable source label for relay prefixes.",
+                    },
+                    "relay_prefix": {
+                        "type": ["string", "null"],
+                        "default": None,
+                        "description": "Outbound attribution. Omitted or null selects the composed default. An empty string disables it. A nonempty string is a strict relay template.",
+                    },
+                },
+                "required": ["adapter_id", "server", "channels"],
+                "additionalProperties": False,
+            },
         ]
     )
     for arm in expected["anyOf"]:
@@ -458,6 +597,38 @@ def test_current_schema_requires_nonempty_bot_allowlists(title, field, address):
         assert not validator.is_valid(base)
         assert not validator.is_valid({**base, field: []})
         assert validator.is_valid({**base, field: [address]})
+
+
+@pytest.mark.parametrize(
+    ("channels", "valid"),
+    [
+        (["#medre"], True),
+        (["#Medre-2{}`"], True),
+        (["medre"], False),
+        (["#hello,world"], False),
+        (["#hello:world"], False),
+        (["# hello"], False),
+        (["#" + "y" * 50], False),
+        ([], False),
+    ],
+)
+def test_current_schema_irc_channel_addresses(channels, valid):
+    current = schema(True)
+    arm = next(x for x in current["anyOf"] if x["title"] == "IrcConfig")
+    base = {"adapter_id": "relay", "server": "irc.example.org"}
+    config = {**base, "channels": channels}
+    assert Draft202012Validator(arm).is_valid(config) is valid
+    assert Draft202012Validator(current).is_valid(config) is valid
+
+
+def test_current_schema_requires_irc_server():
+    current = schema(True)
+    arm = next(x for x in current["anyOf"] if x["title"] == "IrcConfig")
+    base = {"adapter_id": "relay", "channels": ["#medre"]}
+    for validator in (Draft202012Validator(arm), Draft202012Validator(current)):
+        assert not validator.is_valid(base)
+        assert not validator.is_valid({**base, "server": ""})
+        assert validator.is_valid({**base, "server": "irc.example.org"})
 
 
 @pytest.mark.parametrize(

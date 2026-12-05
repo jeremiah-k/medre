@@ -191,3 +191,26 @@ device discovery and identity. The adapter requires a backend handshake and
 reports the radio's readiness separately. Public broadcast supplies local
 handoff evidence. Independent receiver observation is required to establish
 recipient receipt.
+
+## IRC qualification
+
+The curated compatibility snapshot also includes IRC at the revision
+recorded in its manifest row. The adapter imports and runs SDK-free: the
+core compatibility suite exercises it against the bundled deterministic
+fake client, its own repository qualifies the pinned pydle client surface,
+and a chat-service qualification exercised it against a real IRC service on
+loopback over TLS with SASL PLAIN, the service build pinned by digest.
+
+IRC routes plain text only, in explicitly configured channels of one
+TLS-protected network authenticated through SASL PLAIN or SASL EXTERNAL.
+Network account registration, channel administration, and credential
+distribution through the bridge environment stay explicit operator actions
+outside startup. The qualification's independent pydle counterpart client
+observed text in both directions, the handoff receipt through the
+server-assigned msgid tag on the bridge's own echo, an unlisted channel
+staying unbridged, a restart against the same store without replay or
+duplication, one bounded reconnect after the service terminated the
+connection, and clean runtime stops; at the declared byte ceiling the
+service relayed every byte the bridge wrote, and no credential reached the
+support bundle or the campaign's records. A public network and sustained
+operation remain unqualified.

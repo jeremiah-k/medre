@@ -23,6 +23,7 @@ CHANNELS = {
     "bitchat": "#mesh",
     "chatmail": "10",
     "discord": "1",
+    "irc": "#medre",
     "lxmf": "ab" * 16,
     "matrix": "!room:example.com",
     "meshcore": "1",
@@ -39,6 +40,7 @@ EXPECTED = {
     "bitchat": ("text", "[SC] Alice/Source Room: "),
     "chatmail": ("text", "[SC] Alice/Source Room: "),
     "discord": ("text", "[SC] Alice/Source Room: "),
+    "irc": ("text", "[SC] Alice/Source Room: "),
     "lxmf": ("content", "[SC] Alice/Source Room: "),
     "matrix": ("body", "[SC] Alice/Source Room: "),
     "meshcore": ("text", "[SC] Alice/Source Room: "),
@@ -51,6 +53,7 @@ EXPECTED = {
 NULLABLE_PREFIX_TARGETS = (
     "chatmail",
     "discord",
+    "irc",
     "lxmf",
     "meshcore",
     "simplexchat",
