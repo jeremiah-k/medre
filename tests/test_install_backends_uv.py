@@ -349,7 +349,7 @@ def test_pipx_shaped_environment_drives_the_same_backend(tmp_path, repos, monkey
     # The planted pipx metadata classifies this interpreter shape.
     venv_prefix = Path(backend.python).parent.parent
     monkeypatch.setattr(tm.sys, "prefix", str(venv_prefix))
-    assert tm.install_kind() == "pipx"
+    assert real_install_kind() == "pipx"
 
     sdk_commit = run(["git", "rev-parse", "HEAD"], cwd=repos / SDK).strip()
     plan = overlay.plan_overlay_apply(
