@@ -1241,6 +1241,12 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
             "Index releases are re-resolved; newer releases replace installed "
             "versions of core and first-party adapters."
         )
+        notes.append(
+            "Save this request first ('medre sources capture'): the release "
+            "this switch installs provides these 'sources' commands only if "
+            "it is new enough, and if it is not, the original installer "
+            "command is the way back."
+        )
     elif moved:
         notes.append(
             "Moving packages to main re-resolves them, and this complete "

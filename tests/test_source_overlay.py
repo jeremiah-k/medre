@@ -606,6 +606,21 @@ def test_pypi_switch_on_index_requirements_keeps_moving_forward():
     assert not any("--reinstall-package" in value for value in plan.command)
 
 
+def test_pypi_preview_says_the_installed_release_may_lack_the_commands(
+    installation, monkeypatch, capsys
+):
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **kw: pytest.fail("dry run changed packages")
+    )
+    main(["sources", "pypi", "--dry-run"])
+    out = capsys.readouterr().out
+    assert "medre sources capture" in out
+    assert "original installer" in out
+    main_plan = overlay.plan_state_switch(installation, target="main")
+    assert not any("medre sources capture" in note for note in main_plan.notes)
+
+
 def test_main_switch_on_main_is_a_meaningful_noop():
     installation = tm.ToolInstallation(
         "uv",
