@@ -296,12 +296,6 @@ def _run_source_state(args: argparse.Namespace) -> None:
             ) from None
 
     if args.source_action in {"overlay", "apply"}:
-        if not getattr(args, "catalog", None):
-            print(
-                "Installation error: the overlay command requires the catalog FILE argument.",
-                file=sys.stderr,
-            )
-            raise SystemExit(2)
         path = Path(args.catalog)
         catalog = load_source_catalog(path, defaults={})
         plan = plan_overlay_apply(
