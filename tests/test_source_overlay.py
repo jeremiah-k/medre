@@ -320,6 +320,41 @@ def test_completed_overlay_record_captures_request_commit_identities():
     assert overlay.completed_overlay_record(switched) == switched
 
 
+def test_completed_overlay_record_keeps_addition_extras_and_markers(monkeypatch):
+    state = {
+        "version": 1,
+        "install": "uv tool",
+        "request": [CORE],
+        "restore": [CORE],
+        "added": [
+            "meshcore-sdk[e2e] @ git+https://example.org/sdk.git@main ; "
+            'python_version >= "3.11"'
+        ],
+        "restore_editable": {},
+        "catalog": None,
+        "time": "2026-12-05T00:00:00+00:00",
+    }
+    monkeypatch.setattr(
+        overlay,
+        "_installed_direct_record",
+        lambda name: {
+            "url": "https://example.org/sdk.git",
+            "vcs_info": {"vcs": "git", "commit_id": "e" * 40},
+        },
+    )
+    monkeypatch.setattr(
+        overlay,
+        "_baseline_requirement",
+        lambda name: f"meshcore-sdk @ git+https://example.org/sdk.git@{'e' * 40}",
+    )
+    completed = overlay.completed_overlay_record(state)
+    assert completed["added"] == [
+        "meshcore-sdk[e2e] @ git+https://example.org/sdk.git@"
+        + "e" * 40
+        + ' ; python_version >= "3.11"'
+    ]
+
+
 def test_show_reports_artifact_drift_beyond_receipt_strings(installation, home):
     overlay.save_overlay_state(drift_record())
     requirements = installation.requirements()

@@ -1482,7 +1482,16 @@ def completed_overlay_record(state: dict[str, object]) -> dict[str, object]:
                         and _split_git_source(_direct_source(installed) or "")[2]
                         == fragment
                     ):
-                        raw = installed
+                        installed_source = _direct_source(installed)
+                        body, marker = split_requirement_marker(raw)
+                        match = _REQUIREMENT.match(body)
+                        assert match is not None
+                        raw = (
+                            body[: match.end()]
+                            + " @ "
+                            + (installed_source or "")
+                            + (" ; " + marker if marker else "")
+                        )
         additions.append(raw)
     commits: dict[str, str] = {}
     for raw in _string_list(state.get("request")) or []:
