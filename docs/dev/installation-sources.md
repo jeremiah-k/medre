@@ -55,28 +55,35 @@ for execution, scopes and complete examples.
 
 ## Hand an in-development stack to a tester
 
-Produce the overlay file from whatever is installed, edit the lines under
-test, and hand the file over; the tester applies it, runs the bridge, and
-restores. Nothing else about the tester's installation changes.
+Produce an overlay file from the developer's installation, edit the entries
+under test, and hand it to the tester. A full capture names all explicit
+requirements; it can therefore move packages on a tester whose installation
+differs. For a narrow test, remove entries that should remain at the tester's
+installed sources.
+
+Developer:
 
 ```bash
 medre sources capture --output overlay-baseline.yaml
-# Edit the captured file: point the packages under test at your branches or
-# commits, and add any extra distribution to test (for example an SDK). The
-# unedited file is a no-op when applied, so diffs stay honest.
+# Edit only the entries under test; remove other entries for a narrow overlay.
+```
+
+Tester:
+
+```bash
 medre sources overlay overlay-baseline.yaml --dry-run
 medre sources overlay overlay-baseline.yaml
-# Tester side:
-medre sources show      # State: overlay (...); return with 'medre sources restore'
+medre sources show
 medre sources restore
 ```
 
-`capture` pins Git requirements to their installed commits, so applying the
-unedited file changes nothing and the tester's diff shows exactly what you
-are testing. On a uv tool install the receipt stays authoritative; from pipx
-or a plain virtual environment the same commands manage the environment in
-place through uv, with MEDRE's own state record as the request. The overlay
-contract, including what happens to packages the file does not name, is in
+`capture` pins Git requirements to their installed commits. Applying an
+unedited file is a no-op on its originating installation, not necessarily
+on another host. Inspect the preview before applying. Named local paths
+require the corresponding files on the tester's host. On a uv tool install
+the receipt stays authoritative; pipx and supported plain virtual
+environments use uv with MEDRE's installation-bound record. Windows
+source-state mutations are unsupported. See
 [the operator procedure](../ops/package-management.md#releases-main-or-an-overlay).
 
 ## Requested intent and resolved state
