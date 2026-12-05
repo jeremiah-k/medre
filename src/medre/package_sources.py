@@ -23,6 +23,7 @@ from medre.tool_management import (
     DEFAULT_SOURCES,
     GIT_CORE_SOURCE,
     GIT_SOURCES,
+    NotToolInstallation,
     SourceCatalog,
     ToolInstallation,
     ToolManagementError,
@@ -272,6 +273,18 @@ def source_inventory(catalog: SourceCatalog) -> dict[str, Any]:
     try:
         installation = ToolInstallation.inspect()
         requested = {package_name(raw): raw for raw in installation.requirements()}
+    except NotToolInstallation as exc:
+        from medre.source_overlay import venv_request
+        from medre.tool_management import install_kind
+
+        if install_kind() in {"venv", "pipx"}:
+            try:
+                requirements, _ = venv_request()
+                requested = {package_name(raw): raw for raw in requirements}
+            except ToolManagementError as request_error:
+                receipt_error = redact_source(str(request_error))
+        else:
+            receipt_error = redact_source(str(exc))
     except ToolManagementError as exc:
         receipt_error = redact_source(str(exc))
     configured = {"medre": [catalog.core or DEFAULT_CORE_SOURCE]}

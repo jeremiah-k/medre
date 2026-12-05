@@ -736,11 +736,18 @@ def test_failed_real_tool_overlay_leaves_pending_restore_point(
     # Execute the actual uv command against the scratch tool, not the test runner.
     monkeypatch.setattr(install_commands, "_source_mutation_supported", lambda: True)
     monkeypatch.setattr(overlay, "source_state_lock", nullcontext)
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda command, **kw: real_run(command, env=env, timeout=60, **kw),
-    )
+    first = True
+
+    def installer(command, **kwargs):
+        nonlocal first
+        if first:
+            pending = overlay.load_overlay_state()
+            assert pending["pending"] is True
+            assert pending["restore"] == before
+            first = False
+        return real_run(command, env=env, timeout=60, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", installer)
     with pytest.raises(SystemExit) as exc:
         main(["sources", "overlay", str(catalog)])
     assert exc.value.code != 0
@@ -752,3 +759,55 @@ def test_failed_real_tool_overlay_leaves_pending_restore_point(
     main(["sources", "restore"])
     assert overlay.load_overlay_state()["restore"] is None
     assert installation(tmp_path, uv).requirements() == before
+
+
+def test_inactive_git_receipt_survives_capture_and_overlay(
+    tmp_path, repos, monkeypatch
+):
+    uv = shutil.which("uv")
+    if uv is None:
+        pytest.skip("The installer contract requires uv")
+    env = scratch_env(tmp_path)
+    platform = "linux" if sys.platform == "win32" else "win32"
+    marked = git_requirement(repos, SDK) + f' ; sys_platform == "{platform}"'
+    run(
+        [
+            uv,
+            "tool",
+            "install",
+            "--python",
+            sys.executable,
+            "--with",
+            marked,
+            git_requirement(repos, "medre"),
+        ],
+        env=env,
+    )
+    driver = installation(tmp_path, uv)
+    requirements = driver.requirements()
+    sync_tool_metadata(monkeypatch, env, tmp_path)
+    inactive = [raw for raw in requirements if overlay.package_name(raw) == SDK]
+    # uv may discard an inactive requirement from its receipt. If retained,
+    # no installed metadata can be required for it on this platform.
+    if not inactive:
+        pytest.skip("This uv version omits inactive entries from tool receipts")
+    assert not overlay._active_requirement(inactive[0])
+    assert overlay._installed_direct_record(SDK) is None
+    _, document = overlay.capture_catalog(requirements, tmp_path / "inactive.yaml")
+    assert inactive[0] in document["adapters"].values()
+    plan = overlay.plan_overlay_apply(
+        driver, load_source_catalog(tmp_path / "inactive.yaml", defaults={})
+    )
+    assert not plan.command
+    moved = overlay.plan_overlay_apply(
+        driver,
+        overlay.SourceCatalog(
+            None, {"matrix": git_requirement(repos, "medre-adapter-matrix")}
+        ),
+    )
+    assert inactive[0] in moved.state["request"]
+    run(list(moved.command), env=env)
+    assert any(
+        overlay.package_name(raw) == SDK
+        for raw in installation(tmp_path, uv).requirements()
+    )

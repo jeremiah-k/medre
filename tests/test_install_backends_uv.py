@@ -407,7 +407,20 @@ def test_uv_itself_refuses_a_system_interpreter():
     if not Path(marker).is_file():
         pytest.skip("The selected system interpreter is not externally managed")
     result = subprocess.run(
-        [uv, "pip", "install", "--python", python, "--dry-run", "medre"],
+        [
+            uv,
+            "pip",
+            "install",
+            "--python",
+            python,
+            "--no-config",
+            "--offline",
+            "--dry-run",
+            "medre",
+        ],
+        env={
+            key: value for key, value in os.environ.items() if not key.startswith("UV_")
+        },
         capture_output=True,
         text=True,
         timeout=60,
@@ -676,6 +689,8 @@ def test_source_cli_dispatches_for_scratch_interpreter(
     overlay_catalog(tmp_path, repos, tip, sdk)
     real_run = subprocess.run
     monkeypatch.setenv("UV_TOOL_DIR", env["UV_TOOL_DIR"])
+    monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
+    monkeypatch.delenv("UV_PROJECT", raising=False)
     monkeypatch.setattr(tm, "install_kind", real_install_kind)
     monkeypatch.setattr(overlay, "install_kind", real_install_kind)
     monkeypatch.setattr(sys, "prefix", str(Path(backend.python).parent.parent))
@@ -683,15 +698,86 @@ def test_source_cli_dispatches_for_scratch_interpreter(
     monkeypatch.setattr(install_commands, "_source_mutation_supported", lambda: True)
     monkeypatch.setattr(overlay, "source_state_lock", nullcontext)
 
+    calls = []
+
     def scratch_run(command, **kwargs):
         kwargs.setdefault("timeout", 60)
-        return real_run(command, env=env, **kwargs)
+        if command[:3] == [uv, "pip", "install"]:
+            calls.append(list(command))
+            assert kwargs["cwd"] != Path.cwd()
+            assert "--no-config" not in command
+            assert command[command.index("--python") + 1] == backend.python
+        kwargs["env"] = env
+        return real_run(command, **kwargs)
 
     monkeypatch.setattr(subprocess, "run", scratch_run)
-    main(["sources", "overlay", str(tmp_path / "overlay.yaml")])
+    consent = ["--allow-in-place"] if kind == "venv" else []
+    main(["sources", "overlay", str(tmp_path / "overlay.yaml"), *consent])
+    assert len(calls) == 2
+    assert calls[0] == [*calls[1], "--dry-run"]
     state = overlay.load_overlay_state()
     assert state["install"] == kind
     assert state["restore"] == baseline
-    main(["sources", "restore"])
+    main(["sources", "restore", *consent])
+    assert len(calls) == 4
+    assert calls[2] == [*calls[3], "--dry-run"]
     assert overlay.load_overlay_state()["restore"] is None
     assert overlay.load_overlay_state()["request"] == baseline
+
+
+def test_in_place_cli_uses_user_index_not_project_config(tmp_path, repos, monkeypatch):
+    from medre.cli import install_commands
+    from medre.cli.main import main
+
+    uv = shutil.which("uv")
+    if uv is None:
+        pytest.skip("The installer contract requires uv")
+    wheelhouse = tmp_path / "wheels"
+    build_wheels(repos, wheelhouse)
+    serve_index(wheelhouse)
+    env = scratch_env(tmp_path)
+    env["UV_TOOL_DIR"] = str(tmp_path / "tools")
+    backend = make_venv(tmp_path, env, uv, monkeypatch, repos)
+    # A valid user-level index is deliberately the only usable index.
+    config_home = tmp_path / "user-config"
+    (config_home / "uv").mkdir(parents=True)
+    (config_home / "uv" / "uv.toml").write_text(
+        f'[[index]]\nurl = "{INDEX_URL[0]}"\ndefault = true\n'
+    )
+    project = tmp_path / "unrelated-project"
+    project.mkdir()
+    (project / "uv.toml").write_text(
+        '[[index]]\nurl = "http://127.0.0.1:1/"\ndefault = true\n'
+    )
+    env.pop("UV_NO_CONFIG", None)
+    for key in tuple(os.environ):
+        if key.startswith("UV_"):
+            monkeypatch.delenv(key, raising=False)
+    for key, value in env.items():
+        if key.startswith("UV_"):
+            monkeypatch.setenv(key, value)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(config_home))
+    monkeypatch.setenv("APPDATA", str(config_home))
+    monkeypatch.chdir(project)
+    monkeypatch.setattr(tm, "install_kind", real_install_kind)
+    monkeypatch.setattr(overlay, "install_kind", real_install_kind)
+    monkeypatch.setattr(sys, "prefix", str(Path(backend.python).parent.parent))
+    monkeypatch.setattr(sys, "executable", backend.python)
+    monkeypatch.setattr(install_commands, "_source_mutation_supported", lambda: True)
+    monkeypatch.setattr(overlay, "source_state_lock", nullcontext)
+    # Keep the real subprocess environment (including user config). Bound
+    # the run so a broken configuration fails rather than hanging CI.
+    real_run = subprocess.run
+
+    def bounded_run(command, **kwargs):
+        kwargs.setdefault("timeout", 30)
+        return real_run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", bounded_run)
+    main(["sources", "pypi", "--allow-in-place"])
+    assert overlay.load_overlay_state()["request"] == [
+        "medre",
+        *sorted(FIRST_PARTY[1:]),
+    ]
+    sync_metadata(monkeypatch, env, tmp_path, backend.python)
+    assert all(overlay._installed_direct_record(name) is None for name in FIRST_PARTY)

@@ -386,6 +386,7 @@ version = "0.3.2"
 source = { editable = "." }
 dependencies = [
     { name = "msgspec" },
+    { name = "packaging" },
     { name = "pyyaml" },
     { name = "termaid" },
 ]
@@ -396,7 +397,6 @@ dev = [
     { name = "coverage" },
     { name = "jsonschema" },
     { name = "mypy" },
-    { name = "packaging" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -412,7 +412,7 @@ requires-dist = [
     { name = "jsonschema", marker = "extra == 'dev'", specifier = "==4.26.0" },
     { name = "msgspec", specifier = "==0.23.0" },
     { name = "mypy", marker = "extra == 'dev'", specifier = "==2.4.1" },
-    { name = "packaging", marker = "extra == 'dev'", specifier = "==26.4" },
+    { name = "packaging", specifier = "==26.4" },
     { name = "pytest", marker = "extra == 'dev'", specifier = "==9.2.0" },
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = "==1.5.0" },
     { name = "pytest-cov", marker = "extra == 'dev'", specifier = "==7.1.0" },

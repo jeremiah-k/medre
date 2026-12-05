@@ -94,7 +94,7 @@ def install_kind(environ: Mapping[str, str] | None = None) -> str:
     ``uv-owned`` or ``system``. A confirmed uv tool install is managed separately:
     :meth:`ToolInstallation.inspect` owns that decision because only `uv tool
     dir` can confirm the tool environment. Only interpreter-prefix facts
-    decide here; the current working directory is never read.
+    decide here; explicit project hints are resolved against their project root.
     """
     prefix = Path(sys.prefix)
     env = os.environ if environ is None else environ
@@ -105,12 +105,17 @@ def install_kind(environ: Mapping[str, str] | None = None) -> str:
     if (prefix / "pipx_metadata.json").is_file():
         return "pipx"
     project = prefix.parent
-    if (
-        (project / "uv.lock").is_file()
-        or env.get("UV_PROJECT_ENVIRONMENT")
-        or env.get("UV_PROJECT")
-    ):
+    if (project / "uv.lock").is_file():
         return "uv project"
+    project_hint = env.get("UV_PROJECT")
+    environment_hint = env.get("UV_PROJECT_ENVIRONMENT")
+    if project_hint or environment_hint:
+        root = Path(project_hint).expanduser().resolve() if project_hint else project
+        candidate = Path(environment_hint or ".venv").expanduser()
+        if not candidate.is_absolute():
+            candidate = root / candidate
+        if candidate.resolve() == prefix.resolve():
+            return "uv project"
     if (project / ".git").exists() and (project / "src/medre").is_dir():
         return "checkout"
     return "venv"
@@ -689,10 +694,9 @@ class VenvBackend:
         # or restored source, or a dropped overlay addition that a remaining
         # requested package still depends on. Entries replayed verbatim keep
         # their installed build, and the record's version pins keep a replay
-        # from moving to newer releases. --no-config keeps uv.toml or
-        # pyproject.toml settings discovered from the working directory out
-        # of the request; environment variables still configure indexes.
-        command = [self.uv, "pip", "install", "--python", self.python, "--no-config"]
+        # from moving to newer releases. The CLI executes this request in a
+        # neutral directory, preserving uv's user and system index settings.
+        command = [self.uv, "pip", "install", "--python", self.python]
         for name in reinstall:
             command.extend(["--reinstall-package", name])
         for requirement in requirements:

@@ -182,7 +182,7 @@ def test_record_is_the_source_of_truth_for_the_venv_driver(home):
     )
     requirements, notes = overlay.venv_request()
     assert requirements == [CORE, MATRIX]
-    assert notes == ()
+    assert any("extras cannot be discovered" in note for note in notes)
 
 
 def test_planners_stay_driver_free_for_a_recording_backend(tmp_path):
@@ -252,7 +252,7 @@ def test_venv_cli_validates_with_a_dry_run_before_changing(
         lambda command, **kw: seen.append(command)
         or subprocess.CompletedProcess(command, 0),
     )
-    main(["sources", "main"])
+    main(["sources", "main", "--allow-in-place"])
     out = capsys.readouterr().out
     assert len(seen) == 2
     assert seen[0][-1] == "--dry-run" and seen[1] == seen[0][:-1]
@@ -287,7 +287,7 @@ def test_venv_dry_run_probe_failure_leaves_the_record_untouched(
         or subprocess.CompletedProcess(command, 5),
     )
     with pytest.raises(SystemExit) as exc:
-        main(["sources", "pypi"])
+        main(["sources", "pypi", "--allow-in-place"])
     assert exc.value.code == 5
     assert len(calls) == 1 and calls[0][-1] == "--dry-run"
     assert not (home / "state" / "source_overlay.json").exists()
@@ -340,7 +340,7 @@ def test_restore_without_a_record_refuses_on_a_venv(home, monkeypatch, capsys):
     monkeypatch.setattr(overlay, "install_kind", lambda: "venv")
     monkeypatch.setattr(overlay, "venv_backend", lambda kind: backend)
     with pytest.raises(SystemExit) as exc:
-        main(["sources", "restore"])
+        main(["sources", "restore", "--allow-in-place"])
     assert exc.value.code == 2
     assert "No overlay restore point exists" in capsys.readouterr().err
 
@@ -369,7 +369,6 @@ def test_uv_tool_backend_still_owns_the_uv_tool_path(home, monkeypatch):
         "install",
         "--python",
         "/bin/python",
-        "--no-config",
         CORE,
     ]
     assert venv.install_request(
@@ -380,7 +379,6 @@ def test_uv_tool_backend_still_owns_the_uv_tool_path(home, monkeypatch):
         "install",
         "--python",
         "/bin/python",
-        "--no-config",
         "--reinstall-package",
         "medre-adapter-matrix",
         "medre==0.3.2",
@@ -415,7 +413,9 @@ def test_restore_and_thaw_rebuild_dropped_distributions(home):
 
     switched = overlay.plan_state_switch(applied, target="main")
     assert "meshcore-sdk" in applied.reinstalls[-1]
-    assert "meshcore-sdk" not in switched.state["request"]
+    assert "meshcore-sdk" not in {
+        tm.package_name(raw) for raw in switched.state["request"]
+    }
     assert switched.state["added"] == plan.state["added"]
 
 
@@ -484,3 +484,73 @@ def test_venv_in_unrelated_git_repository_is_supported(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "prefix", str(prefix))
     monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "base"))
     assert tm.install_kind({}) == "venv"
+
+
+def test_project_hints_must_identify_running_prefix(tmp_path, monkeypatch):
+    prefix = tmp_path / "plain" / "venv"
+    prefix.mkdir(parents=True)
+    monkeypatch.setattr(tm.sys, "prefix", str(prefix))
+    monkeypatch.setattr(tm.sys, "base_prefix", str(tmp_path / "base"))
+    assert (
+        real_install_kind({"UV_PROJECT_ENVIRONMENT": str(tmp_path / "other")}) == "venv"
+    )
+    assert (
+        real_install_kind(
+            {"UV_PROJECT": str(tmp_path / "plain"), "UV_PROJECT_ENVIRONMENT": "venv"}
+        )
+        == "uv project"
+    )
+
+
+def test_unidentified_venv_requires_explicit_consent(monkeypatch, home, capsys):
+    def unmanaged():
+        raise tm.NotToolInstallation("not a tool")
+
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", unmanaged)
+    monkeypatch.setattr(tm, "install_kind", lambda: "venv")
+    monkeypatch.setattr(
+        overlay,
+        "venv_backend",
+        lambda _: pytest.fail("inspected mutation backend without consent"),
+    )
+    with pytest.raises(SystemExit) as exc:
+        main(["sources", "pypi", "--dry-run"])
+    assert exc.value.code == 2
+    assert "--allow-in-place" in capsys.readouterr().err
+    assert not overlay.overlay_state_path().exists()
+
+
+def test_show_reads_venv_record_in_text_and_json(monkeypatch, home, capsys):
+    from medre import package_sources
+
+    def unmanaged():
+        raise tm.NotToolInstallation("not a tool")
+
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", unmanaged)
+    monkeypatch.setattr(tm, "install_kind", lambda: "venv")
+    monkeypatch.setattr(overlay, "install_kind", lambda: "venv")
+    monkeypatch.setattr(package_sources, "installed_adapters", lambda: [])
+    overlay.save_overlay_state(
+        {
+            "version": 1,
+            "install": "venv",
+            "request": [CORE, MATRIX],
+            "restore": [CORE],
+            "extras_known": False,
+        }
+    )
+    main(["sources", "show", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    row = next(
+        row for row in report["packages"] if row["package"] == "medre-adapter-matrix"
+    )
+    assert row["requested"] == MATRIX
+    assert (
+        report["overlay"]["restore_command"] == "medre sources restore --allow-in-place"
+    )
+    main(["sources", "show"])
+    assert f"requested: {MATRIX}" in capsys.readouterr().out
+    assert any(
+        "extras cannot be discovered" in note
+        for note in overlay.capture_requirements()[1]
+    )

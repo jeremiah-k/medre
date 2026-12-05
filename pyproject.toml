@@ -19,7 +19,7 @@ classifiers = [
   "Topic :: Communications",
   "Typing :: Typed",
 ]
-dependencies = ["msgspec==0.23.0", "pyyaml==6.0.4", "termaid==0.15.0"]
+dependencies = ["msgspec==0.23.0", "packaging==26.4", "pyyaml==6.0.4", "termaid==0.15.0"]
 
 [project.optional-dependencies]
 dev = [
@@ -31,7 +31,6 @@ dev = [
   "build==1.6.1",
   "setuptools==84.2.1",
   "jsonschema==4.26.0",
-  "packaging==26.4",
   "mypy==2.4.1",
   "types-PyYAML==6.0.12.20261122",
 ]

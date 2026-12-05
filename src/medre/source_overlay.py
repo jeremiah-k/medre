@@ -24,7 +24,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit, urlunsplit
+
+from packaging.markers import InvalidMarker, Marker
+from packaging.requirements import InvalidRequirement, Requirement
+from packaging.version import Version
 
 from medre.config.paths import resolve
 from medre.runtime.installation_summary import describe_direct_source
@@ -138,7 +142,7 @@ def _source_lock_path() -> Path:
 
 
 @contextmanager
-def source_state_lock() -> Iterator[None]:
+def source_state_lock() -> Iterator[tuple[int, ...]]:
     """Serialize source-state changes for one interpreter on supported hosts."""
     import fcntl
 
@@ -157,7 +161,9 @@ def source_state_lock() -> Iterator[None]:
                 raise ToolManagementError(
                     f"Another source-state operation is running, or the lock at {path} is unavailable."
                 ) from None
-        yield
+        # The installer inherits these open file descriptions. Even if the
+        # parent exits abruptly, the child holds both locks until it exits.
+        yield tuple(descriptors)
     finally:
         for descriptor in reversed(descriptors):
             os.close(descriptor)
@@ -165,7 +171,7 @@ def source_state_lock() -> Iterator[None]:
 
 def _record_requirements(state: dict[str, object]) -> list[str]:
     values: list[str] = []
-    for key in ("request", "restore", "added", "pending_request"):
+    for key in ("request", "restore", "added", "historical_added", "pending_request"):
         items = state.get(key)
         if items is None:
             continue
@@ -281,6 +287,8 @@ def load_overlay_state() -> dict[str, object]:
         or any(not isinstance(v, bool) for v in modes.values())
     ):
         raise ToolManagementError("The overlay restore point file is unusable.")
+    if "extras_known" in state and not isinstance(state["extras_known"], bool):
+        raise ToolManagementError("The overlay restore point file is unusable.")
     _validate_record_sources(state)
     return state
 
@@ -390,27 +398,87 @@ def _mutability_reason(requirement: str) -> str | None:
     return None
 
 
-def _installed_commit(name: str) -> str | None:
-    """The installed Git commit from PEP 610 metadata, or None."""
+def _active_requirement(raw: str) -> bool:
+    _, marker = split_requirement_marker(raw)
+    if marker is None:
+        return True
     try:
-        raw = importlib.metadata.distribution(name).read_text("direct_url.json")
-    except Exception:
+        return Marker(marker).evaluate()
+    except (InvalidMarker, ValueError):
+        raise ToolManagementError(
+            f"Cannot evaluate the environment marker for {package_name(raw)}. No packages changed."
+        ) from None
+
+
+def _installed_fragment(direct: dict[str, object]) -> str | None:
+    if direct.get("subdirectory") is None:
         return None
-    if not raw:
-        return None
+    return _subdirectory_fragment(direct["subdirectory"])
+
+
+def _git_identity_matches(source: str, direct: dict[str, object]) -> bool:
+    base, _, fragment = _split_git_source(source)
+    url = direct.get("url")
+    vcs = direct.get("vcs_info")
+    if not isinstance(url, str) or not isinstance(vcs, dict) or vcs.get("vcs") != "git":
+        return False
     try:
-        direct = json.loads(raw)
-    except ValueError:
-        return None
-    if not isinstance(direct, dict):
+        return base == "git+" + url and fragment == _installed_fragment(direct)
+    except ToolManagementError:
+        return False
+
+
+def _installed_commit(name: str, requirement: str | None = None) -> str | None:
+    """Read a Git commit only from matching PEP 610 provenance when supplied."""
+    direct = _installed_direct_record(name)
+    if direct is None:
         return None
     vcs = direct.get("vcs_info")
-    if not isinstance(vcs, dict):
+    if not isinstance(vcs, dict) or vcs.get("vcs") != "git":
         return None
+    if requirement is not None:
+        source = _direct_source(requirement)
+        if (
+            source is None
+            or not source.startswith("git+")
+            or not _git_identity_matches(source, direct)
+        ):
+            return None
     commit = vcs.get("commit_id")
     if isinstance(commit, str) and _COMMIT.fullmatch(commit):
         return commit
     return None
+
+
+def _freeze_index_requirement(name: str, raw: str) -> str:
+    """Freeze a mutable index request without changing its extras or marker."""
+    try:
+        requirement = Requirement(raw)
+    except InvalidRequirement:
+        raise ToolManagementError(f"Invalid index requirement for {name}.") from None
+    # An exact non-wildcard equality already fixes the selected version.
+    if len(requirement.specifier) == 1 and any(
+        spec.operator in {"==", "==="} and "*" not in spec.version
+        for spec in requirement.specifier
+    ):
+        return raw
+    try:
+        dist = importlib.metadata.distribution(name)
+        version = Version(dist.version)
+        if dist.read_text("direct_url.json") or not requirement.specifier.contains(
+            version, prereleases=True
+        ):
+            raise ValueError
+    except (importlib.metadata.PackageNotFoundError, AttributeError, ValueError):
+        raise ToolManagementError(
+            f"Cannot freeze the installed index version for {name}; its metadata does not match the request. No packages changed."
+        ) from None
+    body, marker = split_requirement_marker(raw)
+    match = _REQUIREMENT.match(body)
+    assert match is not None
+    return (
+        body[: match.end()] + "==" + str(version) + (" ; " + marker if marker else "")
+    )
 
 
 def _pinned_requirement(name: str, raw: str) -> str:
@@ -423,10 +491,10 @@ def _pinned_requirement(name: str, raw: str) -> str:
             "commit. Give it an immutable source with 'medre sources switch', "
             "or name it in the overlay catalog. No packages changed."
         )
-    commit = _installed_commit(name)
+    commit = _installed_commit(name, raw)
     if commit is None:
         raise ToolManagementError(
-            f"Cannot read the installed Git commit for {name} from its "
+            f"Cannot read the installed Git commit for {name} from matching "
             "metadata; the overlay refuses to guess a revision. "
             "No packages changed."
         )
@@ -468,7 +536,9 @@ def _matches_installed(target: str, previous: str, name: str) -> bool:
     # different build, whatever the commit says.
     if (target_fragment or "") != (previous_fragment or ""):
         return False
-    installed = _installed_commit(name)
+    if not _active_requirement(previous) or not _active_requirement(target):
+        return False
+    installed = _installed_commit(name, previous)
     if installed is None or target_ref != installed:
         return False
     target_marker = split_requirement_marker(target)[1]
@@ -487,7 +557,9 @@ def _current_display(raw: str | None, name: str) -> str:
     if raw is None:
         return "not installed"
     display = redact_source(raw)
-    commit = _installed_commit(name)
+    if not _active_requirement(raw):
+        return display + " (inactive)"
+    commit = _installed_commit(name, raw)
     if commit is not None:
         display += f" (installed {commit[:8]})"
     return display
@@ -592,6 +664,34 @@ def _recorded_added(state: dict[str, object] | None) -> list[str]:
     return []
 
 
+def _active_added(state: dict[str, object] | None) -> list[str]:
+    return _recorded_added(state) if _saved_restore(state) is not None else []
+
+
+def _historical_added(state: dict[str, object] | None) -> list[str]:
+    if state is None:
+        return []
+    history = state.get("historical_added")
+    previous = (
+        [str(raw) for raw in history if isinstance(raw, str)]
+        if isinstance(history, list)
+        else []
+    )
+    if _saved_restore(state) is None:
+        previous.extend(_recorded_added(state))
+    return list(dict.fromkeys(previous))
+
+
+def _extras_known(
+    installation: PackageBackend, existing: dict[str, object] | None
+) -> bool:
+    if isinstance(installation, ToolInstallation):
+        return True
+    if existing is not None:
+        return existing.get("extras_known") is True
+    return bool(getattr(installation, "extras_known", False))
+
+
 def _editable_modes(
     installation: PackageBackend, requirements: list[str]
 ) -> dict[str, bool]:
@@ -620,7 +720,7 @@ def _restore_modes(state: dict[str, object]) -> dict[str, bool]:
 def _merged_additions(
     existing: dict[str, object] | None, added: list[str], targets: list[str]
 ) -> list[str]:
-    additions = {package_name(raw): raw for raw in _recorded_added(existing)}
+    additions = {package_name(raw): raw for raw in _active_added(existing)}
     additions.update((package_name(raw), raw) for raw in added)
     for raw in targets:
         name = package_name(raw)
@@ -661,10 +761,15 @@ def _drifted_names(state: dict[str, object]) -> set[str]:
     Receipt strings survive an installer re-resolving a moving source, so the
     recorded commit identities carry the drift the strings cannot show.
     """
+    requests = {
+        package_name(raw): raw for raw in _string_list(state.get("request")) or []
+    }
     return {
         name
         for name, commit in _recorded_commits(state).items()
-        if _installed_commit(name) != commit
+        if name in requests
+        and _active_requirement(requests[name])
+        and _installed_commit(name, requests[name]) != commit
     }
 
 
@@ -736,9 +841,15 @@ def venv_request() -> tuple[list[str], tuple[str, ...]]:
     installed medre-adapter-* distribution. Extras cannot be discovered from
     installed metadata and are recorded as absent, never guessed.
     """
-    record = read_record()
-    if record is not None:
-        return record, ()
+    state = _read_overlay_state_if_present()
+    extras_note = (
+        "Installed extras cannot be discovered from this installer's metadata; "
+        "the baseline records none. Capture, edit, and apply the catalog to add any required extras."
+    )
+    if state is not None:
+        record = _string_list(state.get("request"))
+        assert record is not None
+        return record, () if state.get("extras_known") is True else (extras_note,)
     names: set[str] = set()
     for dist in importlib.metadata.distributions():
         try:
@@ -784,6 +895,7 @@ def venv_backend(kind: str) -> VenvBackend:
         kind=kind,
         requirements_list=tuple(requirements),
         notes=notes,
+        extras_known=not any("extras cannot be discovered" in note for note in notes),
     )
 
 
@@ -855,7 +967,8 @@ def plan_overlay_apply(
                 )
                 continue
             targets.append(target)
-            reinstall.append(name)
+            if _active_requirement(target):
+                reinstall.append(name)
             changed = True
             changes.append(
                 OverlayChange(
@@ -863,8 +976,20 @@ def plan_overlay_apply(
                 )
             )
             continue
-        mutability = _mutability_reason(raw)
-        if mutability is None:
+        if not _active_requirement(raw):
+            targets.append(raw)
+            changes.append(
+                OverlayChange(name, "inactive", redact_source(raw), redact_source(raw))
+            )
+            continue
+        source = _direct_source(raw)
+        if source is None:
+            pinned = _freeze_index_requirement(name, raw)
+        elif _mutability_reason(raw) is not None:
+            pinned = _pinned_requirement(name, raw)
+        else:
+            pinned = raw
+        if pinned == raw:
             targets.append(raw)
             changes.append(
                 OverlayChange(
@@ -872,7 +997,6 @@ def plan_overlay_apply(
                 )
             )
             continue
-        pinned = _pinned_requirement(name, raw)
         if _mutability_reason(pinned) is not None:  # fail closed, never replay
             raise ToolManagementError(
                 f"Cannot freeze {name} to an immutable source. No packages changed."
@@ -891,7 +1015,8 @@ def plan_overlay_apply(
             continue
         added.append(raw)
         targets.append(raw)
-        reinstall.append(name)
+        if _active_requirement(raw):
+            reinstall.append(name)
         changed = True
         changes.append(
             OverlayChange(name, "added", "not installed", redact_source(raw))
@@ -959,9 +1084,8 @@ def plan_overlay_apply(
     ]
     saved = _saved_restore(existing)
     notes = [
-        "Unnamed Git sources freeze at their installed commits until "
-        "'medre sources restore'; unnamed index requests replay verbatim and "
-        "uv may resolve newer releases for them.",
+        "Unnamed active Git and index sources freeze at their installed commits "
+        "and versions until the saved request is restored. Inactive requests are preserved.",
         "The previous request is recorded before installation; the overlay is marked complete only after success.",
     ]
     if saved is not None:
@@ -990,6 +1114,8 @@ def plan_overlay_apply(
         "request": list(requirements),
         "restore": list(restore_point),
         "added": additions,
+        "historical_added": _historical_added(existing),
+        "extras_known": _extras_known(installation, existing),
         "restore_editable": restore_modes,
         "pending_request": list(targets),
         "pending_action": "overlay",
@@ -1004,6 +1130,8 @@ def plan_overlay_apply(
         "request": list(targets),
         "restore": list(restore_point),
         "added": additions,
+        "historical_added": _historical_added(existing),
+        "extras_known": _extras_known(installation, existing),
         "restore_editable": restore_modes,
         "catalog": catalog_path,
         "time": stamped,
@@ -1027,7 +1155,7 @@ def _restore_with_external_requests(
     state: dict[str, object], saved: list[str], current: list[str]
 ) -> list[str]:
     """Undo overlay-owned additions without dropping later explicit installs."""
-    owned = {package_name(raw) for raw in (*saved, *_recorded_added(state))}
+    owned = {package_name(raw) for raw in (*saved, *_active_added(state))}
     return [*saved, *(raw for raw in current if package_name(raw) not in owned)]
 
 
@@ -1049,7 +1177,7 @@ def plan_overlay_restore(installation: PackageBackend) -> OverlayPlan:
     current_names = {package_name(raw): raw for raw in current}
     restore_names = {package_name(raw): raw for raw in restore}
     notes = []
-    if current != applied or drifted & restore_names.keys():
+    if current != applied or drifted:
         notes.append(
             "The installation changed since the overlay was applied; replaying "
             "the saved request anyway."
@@ -1059,7 +1187,7 @@ def plan_overlay_restore(installation: PackageBackend) -> OverlayPlan:
             name
             for name in (
                 *current_names,
-                *(package_name(raw) for raw in _recorded_added(state)),
+                *(package_name(raw) for raw in _active_added(state)),
             )
             if name not in restore_names
         )
@@ -1105,7 +1233,9 @@ def plan_overlay_restore(installation: PackageBackend) -> OverlayPlan:
         "install": _record_install(state, None),
         "request": [str(value) for value in recorded_request],
         "restore": list(restore),
-        "added": _recorded_added(state),
+        "added": _active_added(state),
+        "historical_added": _historical_added(state),
+        "extras_known": _extras_known(installation, state),
         "restore_editable": modes,
         "pending_request": list(restore),
         "pending_action": "restore",
@@ -1120,6 +1250,8 @@ def plan_overlay_restore(installation: PackageBackend) -> OverlayPlan:
         "request": list(restore),
         "restore": None,
         "added": _recorded_added(state),
+        "historical_added": _historical_added(state),
+        "extras_known": _extras_known(installation, state),
         "catalog": None,
         "time": stamped,
     }
@@ -1177,7 +1309,7 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
             "The overlay is undone by this switch from its saved restore "
             "point; the restore point is removed after the install succeeds."
         )
-        if not _overlay_active(state, requirements):
+        if not _overlay_active(state, requirements) or _drifted_names(state):
             notes.append(
                 "The installation changed since the overlay was applied; the "
                 "saved restore point is applied as recorded."
@@ -1187,7 +1319,7 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
         list(
             {
                 package_name(raw): raw
-                for raw in (*requirements, *_recorded_added(state))
+                for raw in (*requirements, *_active_added(state))
                 if package_name(raw) not in base_names
             }.values()
         )
@@ -1195,6 +1327,7 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
         else []
     )
     current_by_name = {package_name(raw): raw for raw in requirements}
+    drifted = _drifted_names(state) if thawed and state is not None else set()
     targets: list[str] = []
     changes: list[OverlayChange] = []
     moved: list[str] = []
@@ -1212,7 +1345,7 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
             source = _GIT_BY_NAME[name] if not index else _DEFAULT_BY_NAME[name]
         else:
             targets.append(raw)
-            if current_by_name.get(name) != raw:
+            if current_by_name.get(name) != raw or name in drifted:
                 moved.append(name)
             if _mutability_reason(raw) is None:
                 changes.append(
@@ -1238,7 +1371,7 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
         targets.append(resolved)
         current = current_by_name.get(name, raw)
         first_party.append(name)
-        if resolved != current_by_name.get(name):
+        if resolved != current_by_name.get(name) or name in drifted:
             moved.append(name)
             changes.append(
                 OverlayChange(
@@ -1293,6 +1426,8 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
         "request": list(targets),
         "restore": None,
         "added": _recorded_added(state),
+        "historical_added": _historical_added(state),
+        "extras_known": _extras_known(installation, state),
         "catalog": None,
         "time": stamped,
     }
@@ -1304,6 +1439,8 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
             "request": list(requirements),
             "restore": list(saved) if saved is not None else None,
             "added": _recorded_added(state),
+            "historical_added": _historical_added(state),
+            "extras_known": _extras_known(installation, state),
             "restore_editable": _restore_modes(state) if state is not None else {},
             "pending_request": list(targets),
             "pending_action": "switch",
@@ -1434,7 +1571,8 @@ def overlay_summary(requirements: list[str] | None) -> dict[str, object]:
         catalog=state.get("catalog"),
         recorded=state.get("time"),
         pending=bool(state.get("pending")),
-        restore_command="medre sources restore",
+        restore_command="medre sources restore"
+        + (" --allow-in-place" if state.get("install") == "venv" else ""),
         leftovers=overlay_leftovers(state, requirements),
     )
     return record
@@ -1460,46 +1598,118 @@ def _installed_direct_record(name: str) -> dict[str, object] | None:
     return direct if isinstance(direct, dict) else None
 
 
+def _archive_hashes(direct: dict[str, object]) -> dict[str, str]:
+    info = direct.get("archive_info")
+    if not isinstance(info, dict):
+        return {}
+    hashes = info.get("hashes")
+    result = (
+        {
+            str(key): value
+            for key, value in hashes.items()
+            if isinstance(value, str) and re.fullmatch(r"[a-fA-F0-9]+", value)
+        }
+        if isinstance(hashes, dict)
+        else {}
+    )
+    legacy = info.get("hash")
+    if isinstance(legacy, str):
+        algorithm, _, digest = legacy.partition("=")
+        if re.fullmatch(r"[a-fA-F0-9]+", digest):
+            result.setdefault(algorithm, digest)
+    return result
+
+
+def _direct_artifact_matches(raw: str, direct: dict[str, object]) -> bool:
+    source = _direct_source(raw)
+    if source is None:
+        return False
+    if source.startswith("git+"):
+        if not _git_identity_matches(source, direct):
+            return False
+        _, ref, _ = _split_git_source(source)
+        vcs = direct.get("vcs_info")
+        return isinstance(vcs, dict) and (
+            ref is None or _COMMIT.fullmatch(ref) is None or vcs.get("commit_id") == ref
+        )
+    url = direct.get("url")
+    if not isinstance(url, str) or "vcs_info" in direct:
+        return False
+    if not isinstance(direct.get("archive_info"), dict) and not isinstance(
+        direct.get("dir_info"), dict
+    ):
+        return False
+    try:
+        requested, installed = urlsplit(source), urlsplit(url)
+        if requested._replace(fragment="") != installed._replace(fragment=""):
+            return False
+        fragment = parse_qs(requested.fragment, keep_blank_values=True)
+        installed_fragment = _installed_fragment(direct)
+        expected_subdirectory = (
+            parse_qs(installed_fragment[1:]) if installed_fragment else {}
+        )
+        if fragment.pop("subdirectory", None) != expected_subdirectory.get(
+            "subdirectory"
+        ):
+            return False
+    except (ValueError, ToolManagementError):
+        return False
+    hashes = _archive_hashes(direct)
+    return all(
+        len(values) == 1 and hashes.get(key, "").lower() == values[0].lower()
+        for key, values in fragment.items()
+    )
+
+
+def _with_source(raw: str, source: str) -> str:
+    body, marker = split_requirement_marker(raw)
+    match = _REQUIREMENT.match(body)
+    assert match is not None
+    return body[: match.end()] + " @ " + source + (" ; " + marker if marker else "")
+
+
+def _observed_addition(raw: str) -> str:
+    """Record the immutable identity of an installed addition, when observable."""
+    if not _active_requirement(raw):
+        return raw
+    source = _direct_source(raw)
+    if source is None:
+        return raw
+    direct = _installed_direct_record(package_name(raw))
+    if direct is None or not _direct_artifact_matches(raw, direct):
+        return raw
+    if source.startswith("git+"):
+        vcs = direct.get("vcs_info")
+        commit = vcs.get("commit_id") if isinstance(vcs, dict) else None
+        if isinstance(commit, str) and _COMMIT.fullmatch(commit):
+            base, _, fragment = _split_git_source(source)
+            return _with_source(raw, base + "@" + commit + (fragment or ""))
+    else:
+        # Only append a validated immutable archive hash; local directories
+        # have path identity but no content identity in PEP 610 metadata.
+        digest = _archive_hashes(direct).get("sha256")
+        if digest and len(digest) == 64:
+            url = urlsplit(source)
+            if not parse_qs(url.fragment).get("sha256"):
+                fragment = "&".join(filter(None, (url.fragment, "sha256=" + digest)))
+                return _with_source(raw, urlunsplit(url._replace(fragment=fragment)))
+    return raw
+
+
 def completed_overlay_record(state: dict[str, object]) -> dict[str, object]:
-    """Record installed Git identities for overlay additions after a successful replay."""
+    """Record observed artifact identities after a successful overlay replay."""
     if _saved_restore(state) is None:
         return state
-    additions = []
-    for raw in _recorded_added(state):
-        source = _direct_source(raw)
-        if source and source.startswith("git+") and _mutability_reason(raw):
-            name = package_name(raw)
-            direct = _installed_direct_record(name)
-            if direct and isinstance(direct.get("url"), str):
-                base, _, fragment = _split_git_source(source)
-                if _split_git_source("git+" + str(direct["url"]))[0] == base:
-                    try:
-                        installed = _baseline_requirement(name)
-                    except ToolManagementError:
-                        installed = None
-                    if (
-                        installed
-                        and _split_git_source(_direct_source(installed) or "")[2]
-                        == fragment
-                    ):
-                        installed_source = _direct_source(installed)
-                        body, marker = split_requirement_marker(raw)
-                        match = _REQUIREMENT.match(body)
-                        assert match is not None
-                        raw = (
-                            body[: match.end()]
-                            + " @ "
-                            + (installed_source or "")
-                            + (" ; " + marker if marker else "")
-                        )
-        additions.append(raw)
+    additions = [_observed_addition(raw) for raw in _active_added(state)]
     commits: dict[str, str] = {}
     for raw in _string_list(state.get("request")) or []:
+        if not _active_requirement(raw):
+            continue
         name = package_name(raw)
         source = _direct_source(raw)
         if source is None or not source.startswith("git+"):
             continue
-        commit = _installed_commit(name)
+        commit = _installed_commit(name, raw)
         if commit is not None:
             commits[name] = commit
     return {**state, "added": additions, "installed_commits": commits}
@@ -1508,59 +1718,26 @@ def completed_overlay_record(state: dict[str, object]) -> dict[str, object]:
 def overlay_leftovers(
     state: dict[str, object], requirements: list[str] | None
 ) -> list[tuple[str, str]]:
-    """Overlay-added packages still installed from their overlay source.
+    """Report no-longer-requested additions still carrying overlay provenance.
 
-    A leftover exists when an overlay-added distribution is no longer part of
-    the request and its installed Git source is still the one the overlay
-    named — the shape uv produces when a remaining requested package depends
-    on it and an equal version keeps the request satisfied. Index-sourced
-    additions cannot be told apart from their replacement and are never
-    reported.
+    Git commits and archive hashes distinguish replacements at the same URL.
+    Local directories have path identity only. Index-only installations do
+    not identify the supplying index or artifact through direct_url.json.
+    Historical artifacts are diagnostic candidates, never active ownership.
     """
-    added = _recorded_added(state)
-    if not added:
-        return []
     if requirements is None:
-        recorded = _string_list(state.get("request")) or []
-        requirements = [str(value) for value in recorded]
-    requested = {package_name(raw) for raw in requirements}
-    leftovers = []
-    for raw in added:
+        requirements = _string_list(state.get("request")) or []
+    requested = {package_name(raw) for raw in requirements if _active_requirement(raw)}
+    leftovers: dict[str, str] = {}
+    for raw in (*_active_added(state), *_historical_added(state)):
         name = package_name(raw)
-        if name in requested:
+        if name in requested or name in leftovers or not _active_requirement(raw):
             continue
-        source = _direct_source(raw)
-        if source is None or not source.startswith("git+"):
-            continue
-        base, ref, fragment = _split_git_source(source)
         direct = _installed_direct_record(name)
-        if direct is None:
-            continue
-        url = direct.get("url")
-        vcs = direct.get("vcs_info")
-        if (
-            not isinstance(url, str)
-            or not isinstance(vcs, dict)
-            or vcs.get("vcs") != "git"
-        ):
-            continue
-        installed_base, _, _ = _split_git_source("git+" + url)
-        if installed_base != base:
-            continue
-        if ref is not None and _COMMIT.fullmatch(ref) and vcs.get("commit_id") != ref:
-            continue
-        if direct.get("subdirectory") is not None:
-            try:
-                installed_fragment = _subdirectory_fragment(direct["subdirectory"])
-            except ToolManagementError:
-                continue
-        else:
-            installed_fragment = None
-        if fragment != installed_fragment:
-            continue
-        label, _ = describe_direct_source(direct)
-        leftovers.append((name, label))
-    return leftovers
+        if direct is not None and _direct_artifact_matches(raw, direct):
+            label, _ = describe_direct_source(direct)
+            leftovers[name] = label
+    return list(leftovers.items())
 
 
 def capture_requirements() -> tuple[list[str], tuple[str, ...]]:
@@ -1583,16 +1760,18 @@ def capture_requirements() -> tuple[list[str], tuple[str, ...]]:
 
 def _capture_requirement(name: str, raw: str) -> str:
     """Reproduce one requirement at its installed commit for Git sources."""
+    if not _active_requirement(raw):
+        return raw
     source = _direct_source(raw)
     # Named local sources are explicit catalog entries, not unnamed sources
     # that the overlay planner would need to freeze. Their path is portable
     # only when the recipient has the same file or directory.
     if source is None or not source.startswith("git+"):
         return raw
-    commit = _installed_commit(name)
+    commit = _installed_commit(name, raw)
     if commit is None:
         raise ToolManagementError(
-            f"Cannot read the installed Git commit for {name}; capture "
+            f"Cannot read the installed Git commit for {name} from matching metadata; capture "
             "refuses to record a requirement that would not reinstall the "
             "same artifact. No file was written."
         )
@@ -1637,17 +1816,20 @@ def capture_catalog(
         alias_by_name.setdefault(name, alias)
     adapters: dict[str, str] = {}
     used: set[str] = set()
+    reserved = {
+        alias_by_name[name]
+        for raw in requirements[1:]
+        if (name := package_name(raw)) in alias_by_name
+    }
     for raw in requirements[1:]:
         name = package_name(raw)
         captured = _capture_requirement(name, raw)
         alias = alias_by_name.get(name, name)
-        if alias in used:
-            alias = name
-        if alias in used:
-            raise ToolManagementError(
-                f"Cannot choose a unique catalog alias for {name}. "
-                "No file was written."
-            )
+        if name not in alias_by_name:
+            suffix = 2
+            while alias in used or alias in reserved:
+                alias = f"{name}-{suffix}"
+                suffix += 1
         used.add(alias)
         adapters[alias] = captured
     core = _capture_requirement("medre", requirements[0])

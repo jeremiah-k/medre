@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
+import tempfile
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -81,7 +83,7 @@ def register_source_commands(
             "Apply a source catalog to the installed tool: packages the file"
             " names take its requirements (catalog-only distributions are"
             " added), every other explicit package is frozen at its installed"
-            " commit, and the previous request is saved so 'medre sources"
+            " commit or version, and the first pre-overlay request is saved so 'medre sources"
             " restore' returns to it."
         ),
     )
@@ -109,9 +111,9 @@ def register_source_commands(
     ]
     restore_sources = source_actions.add_parser(
         "restore",
-        help="Return the tool to the request saved before the last overlay",
+        help="Return to the request saved before the first active overlay",
         description=(
-            "Replay the request recorded by the last 'medre sources overlay'"
+            "Replay the request saved before the first active overlay"
             " and clear the restore point. Refuses when no restore point"
             " exists."
         ),
@@ -121,6 +123,18 @@ def register_source_commands(
         action="store_true",
         help="Preview the restore request without changing anything",
     )
+    for parser in (
+        pypi_sources,
+        main_sources,
+        overlay_sources,
+        apply_parser,
+        restore_sources,
+    ):
+        parser.add_argument(
+            "--allow-in-place",
+            action="store_true",
+            help="Confirm this plain virtual environment is not owned by a deployment project",
+        )
     capture_sources = source_actions.add_parser(
         "capture",
         help="Write a source catalog reproducing the current tool request",
@@ -217,7 +231,10 @@ def _print_source_state(summary: dict[str, object]) -> None:
     }.get(state, "custom (mixed or non-default sources)")
     if summary.get("pending"):
         label += " (previous switch not completed; retry or inspect the original installer request)"
-    print(f"State: {label}; switch with 'medre sources pypi' or 'medre sources main'")
+    consent = " --allow-in-place" if summary.get("install") == "venv" else ""
+    print(
+        f"State: {label}; switch with 'medre sources pypi{consent}' or 'medre sources main{consent}'"
+    )
 
 
 def _source_mutation_supported() -> bool:
@@ -229,17 +246,36 @@ def _switch_source_state(args: argparse.Namespace) -> None:
     from medre.source_overlay import source_state_lock
     from medre.tool_management import install_kind
 
+    kind = install_kind()
+    has_receipt = (Path(sys.prefix) / "uv-receipt.toml").is_file()
     mutate = (
         args.source_action != "capture"
         and not args.dry_run
         and _source_mutation_supported()
-        and install_kind() not in {"system", "checkout", "uv project"}
+        and (
+            has_receipt
+            or kind not in {"system", "checkout", "uv project", "venv"}
+            or (kind == "venv" and args.allow_in_place)
+        )
     )
-    with source_state_lock() if mutate else nullcontext():
-        _run_source_state(args)
+    with source_state_lock() if mutate else nullcontext() as descriptors:
+        _run_source_state(args, lock_fds=descriptors or ())
 
 
-def _run_source_state(args: argparse.Namespace) -> None:
+def _print_leftovers(leftovers: list[tuple[str, str]]) -> None:
+    for name, source in leftovers:
+        print(
+            f"Leftover: {name} is still installed from the overlay source {source}; it is no longer requested."
+        )
+    if leftovers:
+        print(
+            "The installer retained the overlay artifact. Inspect the remaining requirements and manage the package with the original installer if needed."
+        )
+
+
+def _run_source_state(
+    args: argparse.Namespace, *, lock_fds: tuple[int, ...] = ()
+) -> None:
     """Run the state commands within the source-state ownership boundary."""
     from medre.source_overlay import (
         PackageBackend,
@@ -250,6 +286,7 @@ def _run_source_state(args: argparse.Namespace) -> None:
         plan_overlay_apply,
         plan_overlay_restore,
         plan_state_switch,
+        peek_overlay_state,
         save_overlay_state,
         venv_backend,
     )
@@ -279,6 +316,12 @@ def _run_source_state(args: argparse.Namespace) -> None:
     except NotToolInstallation:
         kind = install_kind()
         if kind in {"pipx", "venv"}:
+            if kind == "venv" and not args.allow_in_place:
+                raise ToolManagementError(
+                    "Cannot establish ownership of this plain virtual environment. "
+                    "If it is not managed by a deployment project, repeat with --allow-in-place. "
+                    "No packages changed."
+                ) from None
             installation = venv_backend(kind)
         else:
             guidance = (
@@ -323,6 +366,9 @@ def _run_source_state(args: argparse.Namespace) -> None:
             # Only a verified matching replay can complete a pending record.
             save_overlay_state(completed_overlay_record(plan.state))
         print("No packages changed.")
+        record = plan.state if plan.state is not None else peek_overlay_state()
+        if record is not None:
+            _print_leftovers(overlay_leftovers(record, installation.requirements()))
         return
     from .command_display import _command_example
 
@@ -339,6 +385,10 @@ def _run_source_state(args: argparse.Namespace) -> None:
             flush=True,
         )
     print(_command_example(*preview), flush=True)
+    if getattr(installation, "validate_with_dry_run", False):
+        print(
+            "In-place validation and installation run outside the current project, using uv's user and system configuration."
+        )
     if args.dry_run:
         return
     if not _source_mutation_supported():
@@ -351,18 +401,51 @@ def _run_source_state(args: argparse.Namespace) -> None:
         "Stop running bridges before changing packages; restart them after this command completes.",
         flush=True,
     )
-    if getattr(installation, "validate_with_dry_run", False):
-        # In-place installers resolve without a receipt; let uv validate the
-        # whole request before touching the environment.
-        probe = subprocess.run([*plan.command, "--dry-run"], check=False)
-        if probe.returncode:
-            raise SystemExit(probe.returncode if probe.returncode > 0 else 1)
-    # Write-ahead: the restore point is on disk before the installer runs,
-    # so a failed or interrupted install leaves the previous request
-    # reachable and the record says the overlay may not have completed.
-    if plan.pre_state is not None:
-        save_overlay_state(plan.pre_state)
-    result = subprocess.run(list(plan.command), check=False)
+    in_place = getattr(installation, "validate_with_dry_run", False)
+    # Use a private, project-free working directory while preserving user and
+    # system uv configuration. Both executions target the same interpreter.
+    with (
+        tempfile.TemporaryDirectory(prefix="medre-sources-")
+        if in_place
+        else nullcontext()
+    ) as workdir:
+        if workdir is not None:
+            directory = Path(workdir).resolve()
+            if any(
+                (parent / name).exists()
+                for parent in directory.parents
+                for name in ("uv.toml", "pyproject.toml")
+            ):
+                raise ToolManagementError(
+                    "Cannot isolate uv from project configuration; select a project-free temporary directory."
+                )
+            env = {
+                key: value
+                for key, value in os.environ.items()
+                if key not in {"UV_WORKING_DIR", "UV_PROJECT", "UV_PROJECT_ENVIRONMENT"}
+            }
+            probe = subprocess.run(
+                [*plan.command, "--dry-run"],
+                check=False,
+                cwd=directory,
+                env=env,
+                pass_fds=lock_fds,
+            )
+            if probe.returncode:
+                raise SystemExit(probe.returncode if probe.returncode > 0 else 1)
+        # The pending restore point and both locks survive the installer.
+        if plan.pre_state is not None:
+            save_overlay_state(plan.pre_state)
+        if workdir is None:
+            result = subprocess.run(list(plan.command), check=False, pass_fds=lock_fds)
+        else:
+            result = subprocess.run(
+                list(plan.command),
+                check=False,
+                cwd=directory,
+                env=env,
+                pass_fds=lock_fds,
+            )
     if result.returncode:
         if plan.pre_state is not None:
             if plan.pre_state.get("restore"):
@@ -385,15 +468,7 @@ def _run_source_state(args: argparse.Namespace) -> None:
         raise ToolManagementError(f"Packages changed; {exc}") from None
     leftovers = overlay_leftovers(completed, None)
     if leftovers:
-        for name, source in leftovers:
-            print(
-                f"Leftover: {name} is still installed from the overlay "
-                f"source {source}; it is no longer requested."
-            )
-        print(
-            "The installer retained the overlay artifact. Inspect the remaining "
-            "requirements and manage the package with the original installer if needed."
-        )
+        _print_leftovers(leftovers)
     elif args.source_action == "restore":
         print(
             "Restore complete. The overlay is no longer active; run "
@@ -413,7 +488,11 @@ def _run_source_state(args: argparse.Namespace) -> None:
         print("Switch complete. Run 'medre sources show' to inspect the new state.")
     if kind in {"pipx", "venv"}:
         guidance = (
-            "Run 'medre sources restore' to replay the saved request."
+            (
+                "Run 'medre sources restore"
+                + (" --allow-in-place" if kind == "venv" else "")
+                + "' to replay the saved request."
+            )
             if plan.state.get("restore")
             else "Use the original installer request if you need to return to it."
         )
