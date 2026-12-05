@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 
 from medre.tool_management import (
+    NotToolInstallation,
     ToolInstallation,
     ToolManagementError,
     initialize_sources,
@@ -189,6 +191,8 @@ def register_source_commands(
 
 def _print_source_state(summary: dict[str, object]) -> None:
     """Name the current source state in one line, with the way back."""
+    if summary.get("record_error"):
+        print(f"Source record unavailable: {summary['record_error']}", file=sys.stderr)
     state = str(summary.get("state", "custom"))
     if state == "overlay":
         detail = ""
@@ -211,15 +215,37 @@ def _print_source_state(summary: dict[str, object]) -> None:
         "releases": "releases (index releases for core and first-party adapters)",
         "main": "main (first-party adapters track their main branches)",
     }.get(state, "custom (mixed or non-default sources)")
+    if summary.get("pending"):
+        label += " (previous switch not completed; retry or inspect the original installer request)"
     print(f"State: {label}; switch with 'medre sources pypi' or 'medre sources main'")
 
 
+def _source_mutation_supported() -> bool:
+    return sys.platform != "win32"
+
+
 def _switch_source_state(args: argparse.Namespace) -> None:
-    """Run the state commands: pypi, main, overlay, restore, capture."""
+    """Keep ownership discovery, planning, installation and journaling together."""
+    from medre.source_overlay import source_state_lock
+    from medre.tool_management import install_kind
+
+    mutate = (
+        args.source_action != "capture"
+        and not args.dry_run
+        and _source_mutation_supported()
+        and install_kind() not in {"system", "checkout", "uv project"}
+    )
+    with source_state_lock() if mutate else nullcontext():
+        _run_source_state(args)
+
+
+def _run_source_state(args: argparse.Namespace) -> None:
+    """Run the state commands within the source-state ownership boundary."""
     from medre.source_overlay import (
         PackageBackend,
         capture_catalog,
         capture_requirements,
+        completed_overlay_record,
         overlay_leftovers,
         plan_overlay_apply,
         plan_overlay_restore,
@@ -250,7 +276,7 @@ def _switch_source_state(args: argparse.Namespace) -> None:
     try:
         installation: PackageBackend = ToolInstallation.inspect()
         kind = "uv tool"
-    except ToolManagementError:
+    except NotToolInstallation:
         kind = install_kind()
         if kind in {"pipx", "venv"}:
             installation = venv_backend(kind)
@@ -295,10 +321,13 @@ def _switch_source_state(args: argparse.Namespace) -> None:
     for note in plan.notes:
         print(note)
     if not plan.command:
-        if plan.state is not None:
-            # An interrupted earlier apply leaves a pending record; the
-            # matching replay finalizes it.
-            save_overlay_state(plan.state)
+        if plan.state is not None and not args.dry_run:
+            if not _source_mutation_supported():
+                raise ToolManagementError(
+                    "Windows source-state changes are unsupported; no record was changed."
+                )
+            # Only a verified matching replay can complete a pending record.
+            save_overlay_state(completed_overlay_record(plan.state))
         print("No packages changed.")
         return
     from .command_display import _command_example
@@ -310,18 +339,20 @@ def _switch_source_state(args: argparse.Namespace) -> None:
             "Source URLs are redacted; this preview is not a copyable command.",
             flush=True,
         )
+    if not _source_mutation_supported():
+        print(
+            "Plan only: running this installer request directly does not save or complete a MEDRE restore point.",
+            flush=True,
+        )
     print(_command_example(*preview), flush=True)
     if args.dry_run:
         return
-    if sys.platform == "win32":
-        message = (
-            "No packages changed. Manage this request with uv directly after "
-            "medre.exe exits; the preview contains redacted source URLs."
-            if redacted
-            else "No packages changed. Run the command above after medre.exe exits; Windows can lock its running executable."
+    if not _source_mutation_supported():
+        raise ToolManagementError(
+            "Windows source-state changes are unsupported because the running executable may be locked. "
+            "No packages changed. Save the original installer request and manage packages directly after medre.exe exits; "
+            "a direct installer command does not implement the MEDRE restore workflow."
         )
-        print(message, file=sys.stderr)
-        raise SystemExit(2)
     print(
         "Stop running bridges before changing packages; restart them after this command completes.",
         flush=True,
@@ -340,15 +371,25 @@ def _switch_source_state(args: argparse.Namespace) -> None:
     result = subprocess.run(list(plan.command), check=False)
     if result.returncode:
         if plan.pre_state is not None:
-            print(
-                "The overlay record marks an unfinished overlay; "
-                "'medre sources restore' returns to the saved request.",
-                file=sys.stderr,
-            )
+            if plan.pre_state.get("restore"):
+                print(
+                    "The overlay record marks an unfinished operation; "
+                    "'medre sources restore' replays the saved request.",
+                    file=sys.stderr,
+                )
+            else:
+                print(
+                    "The source-state record marks an unfinished switch; retry the switch or manage the original installer request directly.",
+                    file=sys.stderr,
+                )
         raise SystemExit(result.returncode if result.returncode > 0 else 1)
     assert plan.state is not None  # every executed replay records its request
-    save_overlay_state(plan.state)
-    leftovers = overlay_leftovers(plan.state, None)
+    completed = completed_overlay_record(plan.state)
+    try:
+        save_overlay_state(completed)
+    except ToolManagementError as exc:
+        raise ToolManagementError(f"Packages changed; {exc}") from None
+    leftovers = overlay_leftovers(completed, None)
     if leftovers:
         for name, source in leftovers:
             print(
@@ -356,9 +397,8 @@ def _switch_source_state(args: argparse.Namespace) -> None:
                 f"source {source}; it is no longer requested."
             )
         print(
-            "A requested package still depends on it and an equal version "
-            "kept the request satisfied. Replace it with 'medre sources "
-            "pypi' or 'medre sources main', or manage it with uv directly."
+            "The installer retained the overlay artifact. Inspect the remaining "
+            "requirements and manage the package with the original installer if needed."
         )
     elif args.source_action == "restore":
         print(
@@ -378,11 +418,14 @@ def _switch_source_state(args: argparse.Namespace) -> None:
     else:
         print("Switch complete. Run 'medre sources show' to inspect the new state.")
     if kind in {"pipx", "venv"}:
+        guidance = (
+            "Run 'medre sources restore' to replay the saved request."
+            if plan.state.get("restore")
+            else "Use the original installer request if you need to return to it."
+        )
         print(
             f"Changed environment: {installation.prefix}. The original "
-            "installer's own record was not updated; run 'medre sources "
-            "restore' rather than your installer's upgrade command until "
-            "restored."
+            f"installer's own record was not updated. {guidance}"
         )
 
 

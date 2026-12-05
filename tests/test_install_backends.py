@@ -12,6 +12,7 @@ import importlib.metadata
 import json
 import subprocess
 import sys
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,6 +21,7 @@ import pytest
 
 from medre import source_overlay as overlay
 from medre import tool_management as tm
+from medre.cli import install_commands
 from medre.cli.main import main
 from medre.tool_management import install_kind as real_install_kind
 
@@ -77,6 +79,9 @@ def home(tmp_path, monkeypatch):
 def managed_tool(monkeypatch):
     monkeypatch.setattr(tm, "install_kind", lambda: "uv tool")
     monkeypatch.setattr(overlay, "install_kind", lambda: "uv tool")
+    # Mocked installer execution tests are independent of the host's platform.
+    monkeypatch.setattr(install_commands, "_source_mutation_supported", lambda: True)
+    monkeypatch.setattr(overlay, "source_state_lock", nullcontext)
 
 
 def classify(monkeypatch, tmp_path, *, marker=None, pipx=False, base=None):
@@ -115,6 +120,7 @@ def test_install_kind_names_project_checkout_and_system(tmp_path, monkeypatch):
     checkout = tmp_path / "checkout"
     checkout.mkdir()
     (checkout / ".git").mkdir()
+    (checkout / "src/medre").mkdir(parents=True)
     home = checkout / ".venv"
     home.mkdir()
     monkeypatch.setattr(tm.sys, "prefix", str(home))
@@ -123,6 +129,7 @@ def test_install_kind_names_project_checkout_and_system(tmp_path, monkeypatch):
     monkeypatch.setattr(tm.sys, "prefix", str(tmp_path / "base"))
     monkeypatch.setattr(tm.sys, "base_prefix", str(tmp_path / "base"))
     assert tm.install_kind() == "system"
+    assert tm.install_kind({"VIRTUAL_ENV": str(tmp_path / "base")}) == "system"
 
 
 def test_venv_baseline_reads_metadata_without_extras(tmp_path, monkeypatch):
@@ -152,7 +159,6 @@ def test_venv_baseline_reads_metadata_without_extras(tmp_path, monkeypatch):
     requirements, notes = overlay.venv_request()
     assert requirements[0] == f"medre @ git+{MAIN}/medre.git@{'a' * 40}"
     # Index installs pin the installed version: a replay cannot move them.
-    assert "medre-adapter-matrix==0.1.0" not in requirements or True
     pinned = [
         value
         for value in requirements
@@ -213,7 +219,7 @@ def test_unsupported_kinds_refuse_before_uv(home, monkeypatch, capsys, kind, fra
     monkeypatch.setattr(tm, "install_kind", lambda: kind)
 
     def unmanaged():
-        raise tm.ToolManagementError("not a managed uv tool")
+        raise tm.NotToolInstallation("not a managed uv tool")
 
     monkeypatch.setattr(tm.ToolInstallation, "inspect", unmanaged)
     with pytest.raises(SystemExit) as exc:
@@ -234,12 +240,11 @@ def test_venv_cli_validates_with_a_dry_run_before_changing(
     monkeypatch.setattr(tm, "install_kind", lambda: "venv")
 
     def unmanaged():
-        raise tm.ToolManagementError("not a managed uv tool")
+        raise tm.NotToolInstallation("not a managed uv tool")
 
     monkeypatch.setattr(tm.ToolInstallation, "inspect", unmanaged)
     monkeypatch.setattr(overlay, "install_kind", lambda: "venv")
     monkeypatch.setattr(overlay, "venv_backend", lambda kind: backend)
-    monkeypatch.setattr(overlay, "install_kind", lambda: "venv")
     seen = []
     monkeypatch.setattr(
         subprocess,
@@ -251,7 +256,7 @@ def test_venv_cli_validates_with_a_dry_run_before_changing(
     out = capsys.readouterr().out
     assert len(seen) == 2
     assert seen[0][-1] == "--dry-run" and seen[1] == seen[0][:-1]
-    assert "Changed environment" in out and "medre sources restore" in out
+    assert "Changed environment" in out and "original installer request" in out and "medre sources restore" not in out
     assert "Installed extras cannot be discovered" in out
     record = json.loads((home / "state" / "source_overlay.json").read_text())
     assert record["install"] == "venv"
@@ -265,7 +270,7 @@ def test_venv_dry_run_probe_failure_leaves_the_record_untouched(
     monkeypatch.setattr(tm, "install_kind", lambda: "venv")
 
     def unmanaged():
-        raise tm.ToolManagementError("not a managed uv tool")
+        raise tm.NotToolInstallation("not a managed uv tool")
 
     monkeypatch.setattr(tm.ToolInstallation, "inspect", unmanaged)
     monkeypatch.setattr(overlay, "install_kind", lambda: "venv")
@@ -293,35 +298,29 @@ def test_venv_overlay_requires_uv(home, monkeypatch):
 
 
 def test_venv_capture_discloses_missing_extras(home, tmp_path, monkeypatch, capsys):
-    backend = RecordingBackend(
-        requirements_list=("medre", "medre-adapter-meshcore"),
-        notes=("Installed extras cannot be discovered",),
-    )
     monkeypatch.setattr(tm, "install_kind", lambda: "venv")
 
     def unmanaged():
-        raise tm.ToolManagementError("not a managed uv tool")
+        raise tm.NotToolInstallation("not a managed uv tool")
 
     monkeypatch.setattr(tm.ToolInstallation, "inspect", unmanaged)
     monkeypatch.setattr(overlay, "install_kind", lambda: "venv")
-    monkeypatch.setattr(
-        overlay,
-        "capture_requirements",
-        lambda: (list(backend.requirements()), backend.notes),
-    )
+    monkeypatch.setattr(overlay, "_uv_owned_prefix", lambda *_: False)
+    monkeypatch.setattr(overlay.sys, "prefix", str(home / "venv"))
+    monkeypatch.setattr(overlay.importlib.metadata, "distributions", lambda: [])
     monkeypatch.setattr(overlay.shutil, "which", lambda _: None)
     monkeypatch.setattr(
         overlay.importlib.metadata,
         "distribution",
-        lambda name: SimpleNamespace(
-            version="1.0", read_text=lambda _: None  # index installs, no commits
-        ),
+        lambda name: SimpleNamespace(version="1.0", read_text=lambda _: None)
+        if name in {"medre", "medre-adapter-meshcore"}
+        else (_ for _ in ()).throw(importlib.metadata.PackageNotFoundError(name)),
     )
     main(["sources", "capture", "--output", str(tmp_path / "cap.yaml")])
     out = capsys.readouterr().out
     assert "Installed extras cannot be discovered" in out
     loaded = tm.load_source_catalog(tmp_path / "cap.yaml", defaults={})
-    assert loaded.adapters == {"meshcore": "medre-adapter-meshcore"}
+    assert loaded.adapters == {"meshcore": "medre-adapter-meshcore==1.0"}
 
 
 def test_restore_without_a_record_refuses_on_a_venv(home, monkeypatch, capsys):
@@ -329,7 +328,7 @@ def test_restore_without_a_record_refuses_on_a_venv(home, monkeypatch, capsys):
     monkeypatch.setattr(tm, "install_kind", lambda: "venv")
 
     def unmanaged():
-        raise tm.ToolManagementError("not a managed uv tool")
+        raise tm.NotToolInstallation("not a managed uv tool")
 
     monkeypatch.setattr(tm.ToolInstallation, "inspect", unmanaged)
     monkeypatch.setattr(overlay, "install_kind", lambda: "venv")
@@ -410,3 +409,55 @@ def test_restore_and_thaw_rebuild_dropped_distributions(home):
     assert "meshcore-sdk" in applied.reinstalls[-1]
     assert "meshcore-sdk" not in switched.state["request"]
     assert switched.state["added"] == plan.state["added"]
+
+
+def test_venv_baseline_includes_community_subdirectory(home, monkeypatch):
+    direct = {"url": "https://example.org/radio.git", "vcs_info": {"vcs": "git", "commit_id": "a" * 40}, "subdirectory": "plugins/radio"}
+
+    def distribution(name):
+        if name == "medre":
+            return SimpleNamespace(version="1.0", read_text=lambda _: None)
+        if name == "medre-adapter-community":
+            return SimpleNamespace(version="1.0", read_text=lambda _: json.dumps(direct))
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(overlay.importlib.metadata, "distribution", distribution)
+    monkeypatch.setattr(overlay.importlib.metadata, "distributions", lambda: [SimpleNamespace(metadata={"Name": "medre_adapter_community"})])
+    requirements, _ = overlay.venv_request()
+    assert requirements == ["medre==1.0", f"medre-adapter-community @ git+https://example.org/radio.git@{'a' * 40}#subdirectory=plugins/radio"]
+
+
+def test_damaged_tool_receipt_never_selects_venv(home, monkeypatch, capsys):
+    def damaged():
+        raise tm.ToolManagementError("Cannot read a valid MEDRE uv tool receipt")
+
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", damaged)
+    monkeypatch.setattr(tm, "install_kind", lambda: "venv")
+    monkeypatch.setattr(overlay, "venv_backend", lambda *_: pytest.fail("unsafe fallback"))
+    with pytest.raises(SystemExit) as exc:
+        main(["sources", "pypi"])
+    assert exc.value.code == 2
+    assert "receipt" in capsys.readouterr().err
+
+
+def test_transient_and_external_project_prefixes_refuse(tmp_path, monkeypatch):
+    monkeypatch.setattr(tm, "install_kind", real_install_kind)
+    prefix = tmp_path / "cache" / "archive-v0" / "temporary"
+    prefix.mkdir(parents=True)
+    monkeypatch.setattr(tm.sys, "prefix", str(prefix))
+    assert tm.install_kind({}) == "uv-owned"
+    prefix = tmp_path / "external"
+    prefix.mkdir()
+    (prefix / "pyvenv.cfg").touch()
+    monkeypatch.setattr(tm.sys, "prefix", str(prefix))
+    assert tm.install_kind({"UV_PROJECT_ENVIRONMENT": str(prefix)}) == "uv project"
+
+
+def test_venv_in_unrelated_git_repository_is_supported(tmp_path, monkeypatch):
+    monkeypatch.setattr(tm, "install_kind", real_install_kind)
+    (tmp_path / ".git").mkdir()
+    prefix = tmp_path / "venv"
+    prefix.mkdir()
+    monkeypatch.setattr(sys, "prefix", str(prefix))
+    monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "base"))
+    assert tm.install_kind({}) == "venv"

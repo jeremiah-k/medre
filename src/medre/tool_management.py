@@ -52,39 +52,67 @@ class ToolManagementError(ValueError):
     """An operation cannot preserve the installation's ownership or settings."""
 
 
+class NotToolInstallation(ToolManagementError):
+    """uv confirmed this interpreter is not the persistent tool environment."""
+
+
+def _under_path(prefix: Path, root: str | None) -> bool:
+    return (
+        root is not None
+        and bool(root)
+        and prefix.resolve().is_relative_to(Path(root).expanduser().resolve())
+    )
+
+
+def _uv_owned_prefix(prefix: Path, environ: Mapping[str, str]) -> bool:
+    """Recognize receipt-bearing, configured-tool and transient uv prefixes."""
+    receipt = prefix / "uv-receipt.toml"
+    if receipt.exists() or receipt.is_symlink():
+        return True
+    # uvx environments are cached under archive-v*/... or environments-v*/...;
+    # the cache root may be relocated by the operator.
+    home = Path.home()
+    cache = environ.get("UV_CACHE_DIR") or str(
+        Path(environ.get("XDG_CACHE_HOME") or home / ".cache") / "uv"
+    )
+    tools = environ.get("UV_TOOL_DIR") or str(
+        Path(environ.get("XDG_DATA_HOME") or home / ".local" / "share")
+        / "uv"
+        / "tools"
+    )
+    return (
+        _under_path(prefix, tools)
+        or _under_path(prefix, cache)
+        or any(part.startswith(("archive-v", "environments-v")) for part in prefix.parts)
+    )
+
+
 def install_kind(environ: Mapping[str, str] | None = None) -> str:
     """Classify a NON-tool interpreter for guidance and in-place management.
 
     One deterministic label: ``pipx``, ``uv project``, ``checkout``, ``venv``,
-    or ``system``. A managed uv tool install never reaches this classifier:
+    ``uv-owned`` or ``system``. A confirmed uv tool install is managed separately:
     :meth:`ToolInstallation.inspect` owns that decision because only `uv tool
     dir` can confirm the tool environment. Only interpreter-prefix facts
     decide here; the current working directory is never read.
     """
     prefix = Path(sys.prefix)
+    env = os.environ if environ is None else environ
+    if _uv_owned_prefix(prefix, env):
+        return "uv-owned"
+    if prefix.resolve() == Path(getattr(sys, "base_prefix", sys.prefix)).resolve():
+        return "system"
     if (prefix / "pipx_metadata.json").is_file():
         return "pipx"
     project = prefix.parent
-    in_venv = (
-        prefix.name in {".venv", "venv"}
-        or prefix.joinpath("pyvenv.cfg").is_file()
-        or prefix != Path(getattr(sys, "base_prefix", sys.prefix))
-    )
-    if in_venv:
-        if (project / "uv.lock").is_file():
-            return "uv project"
-        if (project / ".git").exists():
-            return "checkout"
-        return "venv"
-    virtual_env = (
-        environ.get("VIRTUAL_ENV")
-        if environ is not None
-        else os.environ.get("VIRTUAL_ENV")
-    )
-    if virtual_env and Path(virtual_env).resolve() == prefix.resolve():
-        return "venv"
-    if prefix == Path(getattr(sys, "base_prefix", sys.prefix)):
-        return "system"
+    if (
+        (project / "uv.lock").is_file()
+        or env.get("UV_PROJECT_ENVIRONMENT")
+        or env.get("UV_PROJECT")
+    ):
+        return "uv project"
+    if (project / ".git").exists() and (project / "src/medre").is_dir():
+        return "checkout"
     return "venv"
 
 
@@ -451,10 +479,19 @@ class ToolInstallation:
         prefix = Path(sys.prefix)
         expected = Path(result.stdout.strip()) / "medre"
         if prefix.resolve() != expected.resolve():
-            raise ToolManagementError(
+            if _uv_owned_prefix(prefix, os.environ):
+                raise ToolManagementError(
+                    "This interpreter belongs to another or temporary uv environment; manage it directly with uv."
+                )
+            raise NotToolInstallation(
                 "This MEDRE is not running from its persistent uv tool environment. "
                 + _environment_guidance()
             )
+        return cls.from_receipt(prefix, uv=uv)
+
+    @classmethod
+    def from_receipt(cls, prefix: Path, *, uv: str = "") -> ToolInstallation:
+        """Read a receipt without invoking uv; not an ownership proof for mutation."""
         try:
             receipt = tomllib.loads(
                 (prefix / "uv-receipt.toml").read_text(encoding="utf-8")
@@ -656,5 +693,8 @@ class VenvBackend:
         command = [self.uv, "pip", "install", "--python", self.python]
         for name in reinstall:
             command.extend(["--reinstall-package", name])
-        command.extend(requirements)
+        for requirement in requirements:
+            if (editable or {}).get(package_name(requirement), False):
+                command.append("--editable")
+            command.append(requirement)
         return command
