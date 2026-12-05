@@ -1,0 +1,552 @@
+"""Overlays and whole-environment states run real uv against local Git repos.
+
+The tester hand-off is exercised end to end with disposable tool
+environments: mutable branch installs, catalog overlays that freeze the rest,
+restores, and the pypi/main transition matrix. Index states resolve from a
+local find-links wheelhouse (UV_NO_INDEX/UV_FIND_LINKS) exactly as the source
+switch contract tests do. The planners read installed metadata from the
+scratch tool environment, so each test syncs it the way the running CLI would
+see its own tool environment.
+"""
+
+import importlib.metadata
+import json
+import os
+import shutil
+import sys
+import threading
+import tomllib
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from medre import source_overlay as overlay
+from medre.tool_management import (
+    ToolInstallation,
+    ToolManagementError,
+    load_source_catalog,
+)
+from tests.helpers.uv_packages import repository, run
+
+pytestmark = pytest.mark.timeout(600)
+
+# The local simple-index URL is written by the test that starts the server.
+INDEX_URL = [""]
+
+
+def serve_index(root):
+    """Serve a PEP 503 directory over loopback HTTP for bare-name installs."""
+    handler = partial(_QuietHandler, directory=str(root))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    INDEX_URL[0] = f"http://127.0.0.1:{server.server_address[1]}/"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+class _QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+FIRST_PARTY = (
+    "medre",
+    "medre-adapter-matrix",
+    "medre-adapter-meshtastic",
+    "medre-adapter-meshcore",
+)
+SDK = "meshcore-sdk"
+ALL_NAMES = (*FIRST_PARTY, SDK)
+
+
+def scratch_env(tmp_path, find_links=None):
+    env = {key: value for key, value in os.environ.items() if not key.startswith("UV_")}
+    env.pop("PYTHONPATH", None)
+    env.update(
+        MEDRE_HOME=str(tmp_path / "home"),
+        UV_TOOL_DIR=str(tmp_path / "tools"),
+        UV_TOOL_BIN_DIR=str(tmp_path / "bin"),
+        UV_CACHE_DIR=str(tmp_path / "cache"),
+        UV_PYTHON_DOWNLOADS="never",
+        UV_NO_CONFIG="1",
+    )
+    if find_links is not None:
+        env["UV_NO_INDEX"] = "1"
+        env["UV_FIND_LINKS"] = str(find_links)
+    return env
+
+
+def build_wheels(root, repos, wheelhouse):
+    wheelhouse.mkdir()
+    for name in repos:
+        run(
+            [
+                sys.executable,
+                "-c",
+                "import sys,backend;backend.build_wheel(sys.argv[1])",
+                str(wheelhouse),
+            ],
+            cwd=root / name,
+        )
+
+
+def build_simple_index(wheelhouse):
+    """Lay out a PEP 503 simple index beside a flat wheel directory."""
+    simple = wheelhouse.parent / "simple"
+    for wheel in sorted(wheelhouse.glob("*.whl")):
+        project = wheel.name.split("-")[0].lower().replace("_", "-")
+        directory = simple / project
+        directory.mkdir(parents=True, exist_ok=True)
+        shutil.copy(wheel, directory / wheel.name)
+        (directory / "index.html").write_text(
+            "<!DOCTYPE html><html><body>"
+            f'<a href="{wheel.name}">{wheel.name}</a></body></html>'
+        )
+    return simple
+
+
+def git_requirement(root, name):
+    return f"{name} @ git+{(root / name).as_uri()}@main"
+
+
+def install(repos, env, uv, sdk=False):
+    command = [uv, "tool", "install", "--python", sys.executable]
+    for name in FIRST_PARTY[1:]:
+        command.extend(["--with", git_requirement(repos, name)])
+    if sdk:
+        command.extend(["--with", git_requirement(repos, SDK)])
+    command.append(git_requirement(repos, FIRST_PARTY[0]))
+    run(command, env=env)
+
+
+def installation(tmp_path, uv):
+    receipt = tomllib.loads(
+        (tmp_path / "tools/medre/uv-receipt.toml").read_text(encoding="utf-8")
+    )["tool"]
+    return ToolInstallation(uv, tmp_path / "tools/medre", receipt)
+
+
+def requirement(receipt, name):
+    return next(raw for raw in receipt["requirements"] if raw["name"] == name)
+
+
+def requested_ref(receipt, name):
+    git = requirement(receipt, name)["git"]
+    query = git.split("?", 1)[-1].split("#", 1)[0]
+    return dict(part.split("=", 1) for part in query.split("&"))["rev"]
+
+
+def receipt_names(receipt):
+    return {raw["name"] for raw in receipt["requirements"]}
+
+
+def versions(env, tmp_path, names):
+    return json.loads(
+        run(
+            [
+                str(tmp_path / "tools/medre/bin/python"),
+                "-c",
+                "import json;from importlib.metadata import version;"
+                f"print(json.dumps([version(n) for n in {names!r}]))",
+            ],
+            env=env,
+        )
+    )
+
+
+def sync_tool_metadata(monkeypatch, env, tmp_path, names=ALL_NAMES):
+    """Let the planners read the scratch environment's installed metadata."""
+    raw = json.loads(
+        run(
+            [
+                str(tmp_path / "tools/medre/bin/python"),
+                "-c",
+                "import json\n"
+                "from importlib.metadata import distribution, PackageNotFoundError\n"
+                "def get(name):\n"
+                "    try:\n"
+                "        return distribution(name).read_text('direct_url.json')\n"
+                "    except PackageNotFoundError:\n"
+                "        return None\n"
+                f"print(json.dumps({{name: get(name) for name in {names!r}}}))",
+            ],
+            env=env,
+        )
+    )
+
+    def distribution(name):
+        if raw.get(name) is None:
+            raise importlib.metadata.PackageNotFoundError(name)
+        return SimpleNamespace(read_text=lambda _: raw[name])
+
+    monkeypatch.setattr(overlay.importlib.metadata, "distribution", distribution)
+
+
+def installed_commits(env, tmp_path, names=FIRST_PARTY):
+    return dict(
+        zip(
+            names,
+            json.loads(
+                run(
+                    [
+                        str(tmp_path / "tools/medre/bin/python"),
+                        "-c",
+                        "import json;from importlib.metadata import distribution;"
+                        "print(json.dumps([json.loads(distribution(name).read_text"
+                        f"('direct_url.json'))['vcs_info']['commit_id'] for name in {names!r}]))",
+                    ],
+                    env=env,
+                )
+            ),
+            strict=False,
+        )
+    )
+
+
+def commits(repos):
+    return {
+        name: run(["git", "rev-parse", "HEAD"], cwd=repos / name).strip()
+        for name in ALL_NAMES
+    }
+
+
+def advance(repos, name, version):
+    repository(repos, name, version)
+    return run(["git", "rev-parse", "HEAD"], cwd=repos / name).strip()
+
+
+def overlay_catalog(tmp_path, repos, meshcore_commit, sdk_commit):
+    path = tmp_path / "overlay.yaml"
+    path.write_text(
+        "adapters:\n"
+        "  meshcore: medre-adapter-meshcore @ git+"
+        f"{(repos / 'medre-adapter-meshcore').as_uri()}@{meshcore_commit}\n"
+        f"  meshcore-sdk: {SDK} @ git+{(repos / SDK).as_uri()}@{sdk_commit}\n"
+    )
+    return load_source_catalog(path, defaults={})
+
+
+@pytest.fixture(autouse=True)
+def _isolated_home(tmp_path, monkeypatch):
+    """Keep MEDRE's record writes inside the test's own MEDRE_HOME."""
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path / "home"))
+
+
+@pytest.fixture
+def repos(tmp_path):
+    # Unique per run: uv caches git resolutions by repository URL.
+    root = tmp_path / f"repos-{uuid4().hex[:8]}"
+    root.mkdir()
+    for name in ALL_NAMES:
+        repository(root, name, "1.0")
+    return root
+
+
+def test_overlay_apply_restores_and_stays_idempotent_with_real_uv(
+    tmp_path, repos, monkeypatch
+):
+    uv = shutil.which("uv")
+    if uv is None or shutil.which("git") is None:
+        pytest.skip("The overlay contract requires uv and git")
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path / "home"))
+    env = scratch_env(tmp_path)
+    install(repos, env, uv)
+    original_commits = commits(repos)
+    # Advance every branch: only the packages the catalog names may move.
+    for name in FIRST_PARTY:
+        advance(repos, name, "2.0")
+    meshcore_commit = advance(repos, "medre-adapter-meshcore", "3.0")
+    sync_tool_metadata(monkeypatch, env, tmp_path)
+    catalog = overlay_catalog(tmp_path, repos, meshcore_commit, original_commits[SDK])
+
+    plan = overlay.plan_overlay_apply(installation(tmp_path, uv), catalog)
+    assert plan.state is not None
+    overlay.save_overlay_state(plan.state)
+    run(list(plan.command), env=env)
+    sync_tool_metadata(monkeypatch, env, tmp_path)
+    applied = installation(tmp_path, uv).receipt
+    assert receipt_names(applied) == {*FIRST_PARTY, SDK}
+    for name in FIRST_PARTY[:3]:
+        assert requested_ref(applied, name) == original_commits[name]
+        assert versions(env, tmp_path, [name]) == ["1.0"]
+    assert requested_ref(applied, "medre-adapter-meshcore") == meshcore_commit
+    assert versions(env, tmp_path, ["medre-adapter-meshcore"]) == ["3.0"]
+    assert versions(env, tmp_path, [SDK]) == ["1.0"]
+    state = json.loads(overlay.overlay_state_path().read_text())
+    assert state["restore"][0].endswith("/medre@main")
+
+    # Idempotence: the same file applies as a planner no-op.
+    again = overlay.plan_overlay_apply(installation(tmp_path, uv), catalog)
+    assert again.command == ()
+
+    # Restore returns the receipt to the original branch-tracking request.
+    restore = overlay.plan_overlay_restore(installation(tmp_path, uv))
+    run(list(restore.command), env=env)
+    overlay.clear_overlay_state()  # the CLI clears the point after success
+    sync_tool_metadata(monkeypatch, env, tmp_path)
+    restored = installation(tmp_path, uv).receipt
+    for name in FIRST_PARTY:
+        assert requested_ref(restored, name) == "main"
+    assert SDK not in receipt_names(restored)
+    # Back on main means the advanced branch tips: 3.0 for meshcore.
+    assert versions(env, tmp_path, list(FIRST_PARTY)) == ["2.0", "2.0", "2.0", "3.0"]
+    assert not overlay.overlay_state_path().exists()
+    with pytest.raises(overlay.ToolManagementError, match="No overlay restore point"):
+        overlay.plan_overlay_restore(installation(tmp_path, uv))
+
+
+def test_second_overlay_file_keeps_the_original_restore_point(
+    tmp_path, repos, monkeypatch
+):
+    uv = shutil.which("uv")
+    if uv is None or shutil.which("git") is None:
+        pytest.skip("The overlay contract requires uv and git")
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path / "home"))
+    env = scratch_env(tmp_path)
+    install(repos, env, uv)
+    sync_tool_metadata(monkeypatch, env, tmp_path)
+    original_commits = commits(repos)
+    first = advance(repos, "medre-adapter-meshcore", "2.0")
+    plan = overlay.plan_overlay_apply(
+        installation(tmp_path, uv),
+        overlay_catalog(tmp_path, repos, first, original_commits[SDK]),
+    )
+    assert plan.state is not None
+    overlay.save_overlay_state(plan.state)
+    run(list(plan.command), env=env)
+    sync_tool_metadata(monkeypatch, env, tmp_path)
+    state_path = overlay.overlay_state_path()
+    recorded = json.loads(state_path.read_text())["restore"]
+    assert recorded[0].endswith("/medre@main")
+
+    second = advance(repos, "medre-adapter-meshcore", "3.0")
+    plan = overlay.plan_overlay_apply(
+        installation(tmp_path, uv),
+        overlay_catalog(tmp_path, repos, second, original_commits[SDK]),
+    )
+    assert plan.state is not None
+    overlay.save_overlay_state(plan.state)
+    run(list(plan.command), env=env)
+    sync_tool_metadata(monkeypatch, env, tmp_path)
+    assert json.loads(state_path.read_text())["restore"] == recorded
+    receipt = installation(tmp_path, uv).receipt
+    assert requested_ref(receipt, "medre-adapter-meshcore") == second
+
+    restore = overlay.plan_overlay_restore(installation(tmp_path, uv))
+    run(list(restore.command), env=env)
+    overlay.clear_overlay_state()  # the CLI clears the point after success
+    receipt = installation(tmp_path, uv).receipt
+    for name in FIRST_PARTY:
+        assert requested_ref(receipt, name) == "main"
+    assert SDK not in receipt_names(receipt)
+    assert not state_path.exists()
+
+
+def test_capture_round_trips_through_real_uv(tmp_path, repos, monkeypatch):
+    uv = shutil.which("uv")
+    if uv is None or shutil.which("git") is None:
+        pytest.skip("The overlay contract requires uv and git")
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path / "home"))
+    env = scratch_env(tmp_path)
+    install(repos, env, uv)
+    sync_tool_metadata(monkeypatch, env, tmp_path)
+    pins = installed_commits(env, tmp_path)
+    target, document = overlay.capture_catalog(installation(tmp_path, uv))
+    assert document["core"].endswith("@" + pins["medre"])
+    assert not any(value.endswith("@main") for value in document["adapters"].values())
+    for alias, name in (
+        ("matrix", "medre-adapter-matrix"),
+        ("meshtastic", "medre-adapter-meshtastic"),
+        ("meshcore", "medre-adapter-meshcore"),
+    ):
+        assert document["adapters"][alias].endswith("@" + pins[name])
+    # Applying the captured catalog back is a planner no-op.
+    loaded = load_source_catalog(target, defaults={})
+    assert overlay.plan_overlay_apply(installation(tmp_path, uv), loaded).command == ()
+
+    # After an overlay moves a package, capture records the new installed commit.
+    moved = advance(repos, "medre-adapter-meshcore", "2.0")
+    plan = overlay.plan_overlay_apply(
+        installation(tmp_path, uv),
+        overlay_catalog(tmp_path, repos, moved, commits(repos)[SDK]),
+    )
+    run(list(plan.command), env=env)
+    sync_tool_metadata(monkeypatch, env, tmp_path)
+    target, document = overlay.capture_catalog(installation(tmp_path, uv))
+    assert document["adapters"]["meshcore"].endswith("@" + moved)
+    assert "meshcore-sdk" in document["adapters"]
+    assert "meshcore-sdk" in document["adapters"]
+    reloaded = load_source_catalog(target, defaults={})
+    assert (
+        overlay.plan_overlay_apply(installation(tmp_path, uv), reloaded).command == ()
+    )
+
+
+@pytest.mark.parametrize("start", ["main", "overlay"])
+def test_state_transition_matrix_with_real_uv(tmp_path, start, monkeypatch):
+    uv = shutil.which("uv")
+    if uv is None or shutil.which("git") is None:
+        pytest.skip("The state transition contract requires uv and git")
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path / "home"))
+    repos = tmp_path / "repos"
+    repos.mkdir()
+    for name in FIRST_PARTY:
+        repository(repos, name, "1.0")
+    repository(repos, SDK, "1.0")
+    wheelhouse = tmp_path / "wheels"
+    build_wheels(repos, FIRST_PARTY, wheelhouse)
+    server = serve_index(build_simple_index(wheelhouse))
+    # The built-in main sources are patched to the local repositories so the
+    # whole-environment switch stays hermetic.
+    monkeypatch.setattr(
+        overlay,
+        "_GIT_BY_NAME",
+        {name: git_requirement(repos, name) for name in FIRST_PARTY[1:]},
+    )
+    monkeypatch.setattr(overlay, "GIT_CORE_SOURCE", git_requirement(repos, "medre"))
+    env = scratch_env(tmp_path)
+    install(repos, env, uv)
+    commits0 = commits(repos)
+    meshcore_tip = advance(repos, "medre-adapter-meshcore", "2.0")
+    catalog = overlay_catalog(tmp_path, repos, meshcore_tip, commits0[SDK])
+    # The baseline is the pre-overlay request; the SDK belongs to the overlay.
+    baseline_names = receipt_names(installation(tmp_path, uv).receipt)
+    if start == "overlay":
+        sync_tool_metadata(monkeypatch, env, tmp_path)
+        plan = overlay.plan_overlay_apply(installation(tmp_path, uv), catalog)
+        assert plan.state is not None
+        overlay.save_overlay_state(plan.state)
+        run(list(plan.command), env=env)
+        sync_tool_metadata(monkeypatch, env, tmp_path)
+    tips = {**commits0, "medre-adapter-meshcore": meshcore_tip}
+    state_path = overlay.overlay_state_path()
+    recorded = None
+
+    def run_state(command_name):
+        """Run one planner command; pypi needs the local index env for uv."""
+        nonlocal recorded
+        sync_tool_metadata(monkeypatch, env, tmp_path)
+        if command_name == "overlay":
+            plan = overlay.plan_overlay_apply(installation(tmp_path, uv), catalog)
+        elif command_name == "restore":
+            plan = overlay.plan_overlay_restore(installation(tmp_path, uv))
+        else:
+            plan = overlay.plan_state_switch(
+                installation(tmp_path, uv), target=command_name
+            )
+        if plan.command:
+            run_env = env
+            if command_name == "pypi":
+                # Bare index requests resolve from the local simple index.
+                run_env = {**env, "UV_DEFAULT_INDEX": INDEX_URL[0]}
+            run(list(plan.command), env=run_env)
+            if plan.state is not None:
+                overlay.save_overlay_state(plan.state)
+            if plan.clear_state:
+                overlay.clear_overlay_state()
+            if command_name == "restore" and state_path.exists():
+                overlay.clear_overlay_state()
+        sync_tool_metadata(monkeypatch, env, tmp_path)
+        if command_name == "overlay" and state_path.exists():
+            recorded = json.loads(state_path.read_text())["restore"]
+        return plan
+
+    # overlay: named packages move, unnamed freeze, the SDK is added.
+    run_state("overlay")
+    receipt = installation(tmp_path, uv).receipt
+    assert receipt_names(receipt) == baseline_names | {SDK}
+    assert requested_ref(receipt, "medre-adapter-meshcore") == meshcore_tip
+    for name in FIRST_PARTY[:3]:
+        assert requested_ref(receipt, name) == tips[name]
+    assert recorded is not None and recorded[0].endswith("/medre@main")
+    # overlay again: same planner result, original restore point intact.
+    run_state("overlay")
+    assert json.loads(state_path.read_text())["restore"] == recorded
+
+    # restore: back to the pre-overlay request; a second restore refuses.
+    run_state("restore")
+    receipt = installation(tmp_path, uv).receipt
+    assert receipt_names(receipt) == baseline_names
+    assert not state_path.exists()
+    before = installation(tmp_path, uv).receipt["requirements"]
+    with pytest.raises(overlay.ToolManagementError, match="No overlay restore point"):
+        run_state("restore")
+    assert installation(tmp_path, uv).receipt["requirements"] == before
+
+    # main: first-party requests track main; an explicit second main is a no-op.
+    run_state("main")
+    receipt = installation(tmp_path, uv).receipt
+    assert receipt_names(receipt) == baseline_names
+    for name in FIRST_PARTY:
+        assert requested_ref(receipt, name) == "main"
+    assert not state_path.exists()
+    assert run_state("main").command == ()
+
+    # overlay once more, then pypi: a whole-state switch removes the overlay
+    # in the same request. This run is last because a custom index lands in
+    # the receipt options that later scoped replays must refuse.
+    run_state("overlay")
+    assert state_path.exists()
+    plan = run_state("pypi")
+    assert plan.clear_state is True
+    receipt = installation(tmp_path, uv).receipt
+    assert receipt_names(receipt) == baseline_names
+    assert all("git" not in raw for raw in receipt["requirements"])
+    assert not state_path.exists()
+    server.shutdown()
+    server.server_close()
+
+
+def test_pypi_state_installs_real_index_packages_and_refuses_overlay_tools(
+    tmp_path, monkeypatch
+):
+    """A custom index lands in the receipt options; uv direct mgmt applies.
+
+    Default-index (PyPI) installs record no options and accept every overlay
+    command; this local index exercises the same bare-name receipts while the
+    options refusal pins the documented custom-settings boundary.
+    """
+    uv = shutil.which("uv")
+    if uv is None or shutil.which("git") is None:
+        pytest.skip("The state transition contract requires uv and git")
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path / "home"))
+    repos = tmp_path / "repos"
+    repos.mkdir()
+    for name in FIRST_PARTY:
+        repository(repos, name, "1.0")
+    wheelhouse = tmp_path / "wheels"
+    build_wheels(repos, FIRST_PARTY, wheelhouse)
+    server = serve_index(build_simple_index(wheelhouse))
+    try:
+        env = {**scratch_env(tmp_path), "UV_DEFAULT_INDEX": INDEX_URL[0]}
+        run(
+            [
+                uv,
+                "tool",
+                "install",
+                "--python",
+                sys.executable,
+                "--with",
+                "medre-adapter-matrix",
+                "--with",
+                "medre-adapter-meshtastic",
+                "--with",
+                "medre-adapter-meshcore",
+                "medre",
+            ],
+            env=env,
+        )
+        receipt = installation(tmp_path, uv).receipt
+        assert receipt_names(receipt) == set(FIRST_PARTY)
+        assert all("git" not in raw for raw in receipt["requirements"])
+        assert receipt.get("options")
+        sync_tool_metadata(monkeypatch, env, tmp_path)
+        with pytest.raises(ToolManagementError, match="custom uv settings"):
+            overlay.plan_state_switch(installation(tmp_path, uv), target="main")
+        with pytest.raises(ToolManagementError, match="custom uv settings"):
+            overlay.plan_overlay_restore(installation(tmp_path, uv))
+    finally:
+        server.shutdown()
+        server.server_close()

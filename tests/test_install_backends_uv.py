@@ -1,0 +1,403 @@
+"""The venv driver changes pipx-shaped and plain virtual environments in place.
+
+Every operation is one real `uv pip install --python ...` against a scratch
+virtual environment; MEDRE's request record in MEDRE_HOME is the source of
+truth, the pypi state resolves from a local loopback index, and a system
+interpreter stays refused by uv itself.
+"""
+
+import importlib.metadata
+import json
+import os
+import shutil
+import subprocess
+import sys
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from medre import source_overlay as overlay
+from medre import tool_management as tm
+from medre.tool_management import VenvBackend, load_source_catalog
+from tests.helpers.uv_packages import repository, run
+
+pytestmark = pytest.mark.timeout(600)
+
+FIRST_PARTY = (
+    "medre",
+    "medre-adapter-matrix",
+    "medre-adapter-meshtastic",
+    "medre-adapter-meshcore",
+)
+SDK = "meshcore-sdk"
+ALL_NAMES = (*FIRST_PARTY, SDK)
+INDEX_URL = [""]
+
+
+class _QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+def serve_index(wheelhouse):
+    simple = wheelhouse.parent / "simple"
+    for wheel in sorted(wheelhouse.glob("*.whl")):
+        project = wheel.name.split("-")[0].lower().replace("_", "-")
+        directory = simple / project
+        directory.mkdir(parents=True, exist_ok=True)
+        shutil.copy(wheel, directory / wheel.name)
+        (directory / "index.html").write_text(
+            f'<!DOCTYPE html><html><body><a href="{wheel.name}">{wheel.name}</a></body></html>'
+        )
+    handler = partial(_QuietHandler, directory=str(simple))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    INDEX_URL[0] = f"http://127.0.0.1:{server.server_address[1]}/"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def scratch_env(tmp_path):
+    env = {key: value for key, value in os.environ.items() if not key.startswith("UV_")}
+    env.pop("PYTHONPATH", None)
+    env.update(
+        MEDRE_HOME=str(tmp_path / "home"),
+        UV_CACHE_DIR=str(tmp_path / "cache"),
+        UV_PYTHON_DOWNLOADS="never",
+        UV_NO_CONFIG="1",
+    )
+    return env
+
+
+def build_wheels(repos, wheelhouse):
+    wheelhouse.mkdir(parents=True)
+    for name in FIRST_PARTY:
+        run(
+            [
+                sys.executable,
+                "-c",
+                "import sys,backend;backend.build_wheel(sys.argv[1])",
+                str(wheelhouse),
+            ],
+            cwd=repos / name,
+        )
+
+
+def git_requirement(repos, name):
+    return f"{name} @ git+{(repos / name).as_uri()}@main"
+
+
+def sync_metadata(monkeypatch, env, tmp_path, python, names=ALL_NAMES):
+    raw = json.loads(
+        run(
+            [
+                str(python),
+                "-c",
+                "import json\n"
+                "from importlib.metadata import distribution, PackageNotFoundError\n"
+                "def get(name):\n"
+                "    try:\n"
+                "        return distribution(name).read_text('direct_url.json')\n"
+                "    except PackageNotFoundError:\n"
+                "        return None\n"
+                f"print(json.dumps({{name: get(name) for name in {names!r}}}))",
+            ],
+            env=env,
+        )
+    )
+
+    def distribution(name):
+        if raw.get(name) is None:
+            raise importlib.metadata.PackageNotFoundError(name)
+        return SimpleNamespace(read_text=lambda _: raw[name])
+
+    monkeypatch.setattr(overlay.importlib.metadata, "distribution", distribution)
+
+
+def fresh_backend(backend):
+    """Rebuild the driver as the CLI does: from MEDRE's request record."""
+    requirements, notes = overlay.venv_request()
+    return VenvBackend(
+        uv=backend.uv,
+        python=backend.python,
+        kind=backend.kind,
+        requirements_list=tuple(requirements),
+        notes=notes,
+    )
+
+
+def record(tmp_path):
+    state = overlay.peek_overlay_state()
+    assert state is not None
+    return state
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    # Reused session directories must not inherit an earlier request record.
+    shutil.rmtree(home, ignore_errors=True)
+    monkeypatch.setenv("MEDRE_HOME", str(home))
+    return home
+
+
+@pytest.fixture
+def repos(tmp_path):
+    # Unique per run: uv caches git resolutions by repository URL.
+    root = tmp_path / f"repos-{uuid4().hex[:8]}"
+    root.mkdir()
+    for name in FIRST_PARTY:
+        repository(root, name, "1.0")
+    repository(root, SDK, "1.0")
+    return root
+
+
+def make_venv(tmp_path, env, uv, monkeypatch, repos, kind="venv"):
+    """One scratch virtual environment with the first-party stack installed."""
+    venv = tmp_path / "venvs" / kind
+    # Recreate: reused session directories must not inherit stale installs.
+    shutil.rmtree(venv, ignore_errors=True)
+    run([uv, "venv", "--python", sys.executable, str(venv)], env=env)
+    python = venv / "bin" / "python"
+    run(
+        [
+            uv,
+            "pip",
+            "install",
+            "--python",
+            str(python),
+            *[flag for name in FIRST_PARTY for flag in ("--reinstall-package", name)],
+            *[git_requirement(repos, name) for name in FIRST_PARTY],
+        ],
+        env=env,
+    )
+    sync_metadata(monkeypatch, env, tmp_path, python)
+    requirements, notes = overlay.venv_request()
+    if kind == "pipx":
+        (venv / "pipx_metadata.json").write_text("{}")
+    return VenvBackend(
+        uv=uv,
+        python=str(python),
+        kind=kind,
+        requirements_list=tuple(requirements),
+        notes=notes,
+    )
+
+
+def overlay_catalog(tmp_path, repos, meshcore_commit, sdk_commit):
+    path = tmp_path / "overlay.yaml"
+    path.write_text(
+        "adapters:\n"
+        "  meshcore: medre-adapter-meshcore @ git+"
+        f"{(repos / 'medre-adapter-meshcore').as_uri()}@{meshcore_commit}\n"
+        f"  meshcore-sdk: {SDK} @ git+{(repos / SDK).as_uri()}@{sdk_commit}\n"
+    )
+    return load_source_catalog(path, defaults={})
+
+
+def test_plain_venv_state_matrix_runs_real_uv_pip(tmp_path, repos, monkeypatch):
+    uv = shutil.which("uv")
+    if uv is None or shutil.which("git") is None:
+        pytest.skip("The venv driver contract requires uv and git")
+    wheelhouse = tmp_path / "wheels"
+    build_wheels(repos, wheelhouse)
+    server = serve_index(wheelhouse)
+    env = scratch_env(tmp_path)
+    commits0 = {
+        name: run(["git", "rev-parse", "HEAD"], cwd=repos / name).strip()
+        for name in ALL_NAMES
+    }
+
+    # The baseline: medre and the first-party adapters at their commits.
+    backend = make_venv(tmp_path, env, uv, monkeypatch, repos)
+    assert backend.extras_known is False
+    assert backend.requirements()[0].endswith("@" + commits0["medre"])
+    assert any("cannot be discovered" in note for note in backend.notes)
+
+    # Advance meshcore: only the catalog-named package may move to it.
+    repository(repos, "medre-adapter-meshcore", "2.0")
+    meshcore_tip = run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repos / "medre-adapter-meshcore",
+    ).strip()
+    assert meshcore_tip != commits0["medre-adapter-meshcore"]
+    catalog = overlay_catalog(tmp_path, repos, meshcore_tip, commits0[SDK])
+
+    # Overlay: named move, the SDK is added, unnamed baseline stays.
+    plan = overlay.plan_overlay_apply(backend, catalog, install="venv")
+    run(list(plan.command), env=env)
+    sync_metadata(monkeypatch, env, tmp_path, backend.python)
+    overlay.save_overlay_state(plan.state)
+    # The saved pre-overlay request is the commit-pinned baseline.
+    assert record(tmp_path)["restore"] == list(backend.requirements())
+    again = overlay.plan_overlay_apply(fresh_backend(backend), catalog, install="venv")
+    assert again.command == ()
+    sdk_installed = run(
+        [
+            str(backend.python),
+            "-c",
+            "from importlib.metadata import version;print(version('meshcore-sdk'))",
+        ],
+        env=env,
+    )
+    assert sdk_installed.strip() == "1.0"
+
+    # Restore: the record drops the SDK and replays the baseline.
+    restore = overlay.plan_overlay_restore(
+        overlay.VenvBackend(
+            uv=uv,
+            python=backend.python,
+            kind="venv",
+            requirements_list=tuple(plan.state["request"]),
+        )
+    )
+    run(list(restore.command), env=env)
+    overlay.save_overlay_state(restore.state)
+    assert record(tmp_path)["restore"] is None
+    assert record(tmp_path)["request"] == [value for value in plan.state["restore"]]
+
+    # pypi: bare index requirements installed from the local simple index.
+    monkeypatch.setattr(
+        overlay,
+        "_GIT_BY_NAME",
+        {name: git_requirement(repos, name) for name in FIRST_PARTY[1:]},
+    )
+    monkeypatch.setattr(overlay, "GIT_CORE_SOURCE", git_requirement(repos, "medre"))
+    switched = overlay.plan_state_switch(
+        overlay.VenvBackend(
+            uv=uv,
+            python=backend.python,
+            kind="venv",
+            requirements_list=tuple(record(tmp_path)["request"]),
+        ),
+        target="pypi",
+    )
+    assert "--reinstall-package" in switched.command
+    run(list(switched.command), env={**env, "UV_DEFAULT_INDEX": INDEX_URL[0]})
+    overlay.save_overlay_state(switched.state)
+    assert all("@" not in value for value in record(tmp_path)["request"])
+
+    # main: back to the local main branches at the current tips.
+    switched = overlay.plan_state_switch(
+        overlay.VenvBackend(
+            uv=uv,
+            python=backend.python,
+            kind="venv",
+            requirements_list=tuple(record(tmp_path)["request"]),
+        ),
+        target="main",
+    )
+    run(list(switched.command), env=env)
+    overlay.save_overlay_state(switched.state)
+    assert record(tmp_path)["request"] == [
+        f"{name} @ git+{(repos / name).as_uri()}@main" for name in FIRST_PARTY
+    ]
+    installed = json.loads(
+        run(
+            [
+                str(backend.python),
+                "-c",
+                "import json;from importlib.metadata import version;"
+                f"print(json.dumps([version(n) for n in {list(FIRST_PARTY)!r}]))",
+            ],
+            env=env,
+        )
+    )
+    # Back on main means the advanced meshcore tip and the untouched rest.
+    assert installed == ["1.0", "1.0", "1.0", "2.0"]
+    server.shutdown()
+    server.server_close()
+
+
+def test_pipx_shaped_environment_drives_the_same_backend(tmp_path, repos, monkeypatch):
+    uv = shutil.which("uv")
+    if uv is None or shutil.which("git") is None:
+        pytest.skip("The venv driver contract requires uv and git")
+    env = scratch_env(tmp_path)
+    backend = make_venv(tmp_path, env, uv, monkeypatch, repos, kind="pipx")
+    assert backend.kind == "pipx"
+    # The planted pipx metadata classifies this interpreter shape.
+    venv_prefix = Path(backend.python).parent.parent
+    monkeypatch.setattr(tm.sys, "prefix", str(venv_prefix))
+    assert tm.install_kind() == "pipx"
+
+    sdk_commit = run(["git", "rev-parse", "HEAD"], cwd=repos / SDK).strip()
+    plan = overlay.plan_overlay_apply(
+        backend,
+        overlay_catalog(tmp_path, repos, commits_tip(repos), sdk_commit),
+        install="pipx",
+    )
+    run(list(plan.command), env=env)
+    overlay.save_overlay_state(plan.state)
+    assert record(tmp_path)["install"] == "pipx"
+    restore = overlay.plan_overlay_restore(
+        VenvBackend(
+            uv=uv,
+            python=backend.python,
+            kind="pipx",
+            requirements_list=tuple(plan.state["request"]),
+        )
+    )
+    run(list(restore.command), env=env)
+    overlay.save_overlay_state(restore.state)
+    assert record(tmp_path)["request"] == list(plan.state["restore"])
+
+
+def commits_tip(repos):
+    return run(
+        ["git", "rev-parse", "HEAD"], cwd=repos / "medre-adapter-meshcore"
+    ).strip()
+
+
+def test_uv_itself_refuses_a_system_interpreter():
+    uv = shutil.which("uv")
+    python = "/usr/bin/python3"
+    if uv is None or not Path(python).exists():
+        pytest.skip("This refusal proof needs uv and the system interpreter")
+    result = subprocess.run(
+        [uv, "pip", "install", "--python", python, "--dry-run", "medre"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "externally managed" in result.stderr
+
+
+def test_uv_project_checkout_and_system_refuse_before_any_change(
+    home, monkeypatch, capsys
+):
+    import subprocess as sp
+
+    from medre import tool_management as tm
+    from medre.cli.main import main as cli_main
+
+    for kind, fragment in (
+        ("uv project", "deployment"),
+        ("checkout", "checkout"),
+        ("system", "system interpreter"),
+    ):
+        monkeypatch.setattr(tm, "install_kind", lambda kind=kind: kind)
+
+        def unmanaged():
+            raise tm.ToolManagementError("not a managed uv tool")
+
+        monkeypatch.setattr(tm.ToolInstallation, "inspect", unmanaged)
+        calls: list[list[str]] = []
+
+        def record_run(command, calls=calls, **kwargs):
+            calls.append(command)
+            return sp.CompletedProcess(command, 0)
+
+        monkeypatch.setattr(sp, "run", record_run)
+        with pytest.raises(SystemExit) as exc:
+            cli_main(["sources", "overlay", "unused.yaml"])
+        assert exc.value.code == 2
+        err = capsys.readouterr().err
+        assert fragment in err and kind in err
+        assert calls == []

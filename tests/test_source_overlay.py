@@ -1,0 +1,779 @@
+"""Overlay apply/restore, whole-environment states, and capture stay uv-owned.
+
+Regression cases distinguish the overlay workflow from the old scoped guards:
+a catalog naming packages under test applies in one complete install while
+every unnamed package freezes at its installed commit, with a restorable
+previous request; pypi and main switch the whole environment without the
+scoped mutable-source guard, disclosing refreshed requests instead.
+"""
+
+from __future__ import annotations
+
+import importlib.metadata
+import json
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from medre import self_upgrade as upgrade
+from medre import source_overlay as overlay
+from medre import tool_management as tm
+from medre.cli.main import main
+from medre.package_sources import plan_source_switch
+
+MAIN = "https://github.com/jeremiah-k"
+CORE = f"medre @ git+{MAIN}/medre.git@main"
+MATRIX = f"medre-adapter-matrix[e2e] @ git+{MAIN}/medre-adapter-matrix.git@main"
+MESHTASTIC = f"medre-adapter-meshtastic @ git+{MAIN}/medre-adapter-meshtastic.git@main"
+MESHCORE = f"medre-adapter-meshcore @ git+{MAIN}/medre-adapter-meshcore.git@main"
+COMMITS = {
+    "medre": "a" * 40,
+    "medre-adapter-matrix": "b" * 40,
+    "medre-adapter-meshtastic": "c" * 40,
+    "medre-adapter-meshcore": "d" * 40,
+}
+
+
+@pytest.fixture
+def installation(tmp_path):
+    """The family-standard shape: four mutable Git branch requirements."""
+    return tm.ToolInstallation(
+        "uv",
+        tmp_path,
+        {
+            "python": "3.12",
+            "requirements": [CORE, MATRIX, MESHTASTIC, MESHCORE],
+            "entrypoints": [{"name": "medre", "from": "medre"}],
+        },
+    )
+
+
+@pytest.fixture(autouse=True)
+def installed_commits(monkeypatch):
+    def distribution(name):
+        if name not in COMMITS:
+            raise importlib.metadata.PackageNotFoundError(name)
+        direct = {
+            "url": f"https://github.com/jeremiah-k/{name}.git",
+            "vcs_info": {"vcs": "git", "commit_id": COMMITS[name]},
+        }
+        return SimpleNamespace(read_text=lambda _: json.dumps(direct))
+
+    monkeypatch.setattr(overlay.importlib.metadata, "distribution", distribution)
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    """Keep every restore-point read and write inside the test's MEDRE_HOME."""
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path))
+    return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def managed_tool(monkeypatch):
+    """Tests drive the uv tool backend; the dev venv itself is not one."""
+    monkeypatch.setattr(tm, "install_kind", lambda: "uv tool")
+    monkeypatch.setattr(overlay, "install_kind", lambda: "uv tool")
+
+
+def catalog_file(tmp_path, body):
+    path = tmp_path / "overlay.yaml"
+    path.write_text("adapters:\n" + body)
+    return tm.load_source_catalog(path, defaults={})
+
+
+def tonight_catalog(tmp_path, meshcore_commit):
+    return catalog_file(
+        tmp_path,
+        f"  meshcore: medre-adapter-meshcore @ git+{MAIN}/medre-adapter-meshcore.git@{meshcore_commit}\n"
+        f'  meshcore-sdk: meshcore-sdk @ git+https://github.com/jeremiah-k/meshcore_py.git@{"7" * 40}\n',
+    )
+
+
+def flags(command, name):
+    return [index for index, value in enumerate(command) if value == name]
+
+
+def test_tonight_scenario_moves_names_adds_sdk_and_freezes_the_rest(
+    installation, tmp_path
+):
+    catalog = tonight_catalog(tmp_path, "e" * 40)
+    plan = overlay.plan_overlay_apply(installation, catalog)
+    command = plan.command
+    assert list(command[:4]) == ["uv", "tool", "install", "--python"]
+    # Named: the catalog commit becomes the requirement.
+    assert (
+        f"medre-adapter-meshcore @ git+{MAIN}/medre-adapter-meshcore.git@{'e' * 40}"
+        in command
+    )
+    # Added: an SDK distribution that was never an explicit requirement.
+    assert (
+        f"meshcore-sdk @ git+https://github.com/jeremiah-k/meshcore_py.git@{'7' * 40}"
+        in command
+    )
+    # Frozen: unselected moving branches pin to the installed commits.
+    assert f"medre @ git+{MAIN}/medre.git@{COMMITS['medre']}" in command
+    assert (
+        f"medre-adapter-matrix[e2e] @ git+{MAIN}/medre-adapter-matrix.git@{COMMITS['medre-adapter-matrix']}"
+        in command
+    )
+    assert (
+        f"medre-adapter-meshtastic @ git+{MAIN}/medre-adapter-meshtastic.git@{COMMITS['medre-adapter-meshtastic']}"
+        in command
+    )
+    assert [command[i + 1] for i in flags(command, "--reinstall-package")] == [
+        "medre-adapter-meshcore",
+        "meshcore-sdk",
+    ]
+    labels = {change.package: change.label for change in plan.changes}
+    assert labels == {
+        "medre": "frozen",
+        "medre-adapter-matrix": "frozen",
+        "medre-adapter-meshtastic": "frozen",
+        "medre-adapter-meshcore": "moved",
+        "meshcore-sdk": "added",
+    }
+    assert plan.state is not None
+    assert plan.state["restore"] == [CORE, MATRIX, MESHTASTIC, MESHCORE]
+    # Exact applied request: frozen commits, the catalog commit, the SDK.
+    applied = plan.state["request"]
+    assert applied[0] == f"medre @ git+{MAIN}/medre.git@{COMMITS['medre']}"
+    assert applied[-1].startswith("meshcore-sdk @ ")
+    assert len(applied) == 5
+
+
+def test_tonight_apply_executes_through_the_cli_and_records_the_restore_point(
+    installation, tmp_path, home, monkeypatch, capsys
+):
+    path = tmp_path / "overlay.yaml"
+    path.write_text(
+        "adapters:\n"
+        f"  meshcore: medre-adapter-meshcore @ git+{MAIN}/medre-adapter-meshcore.git@{'e' * 40}\n"
+    )
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
+    seen = []
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda command, **kw: seen.append(command)
+        or subprocess.CompletedProcess(command, 0),
+    )
+    main(["sources", "overlay", str(path)])
+    out = capsys.readouterr().out
+    assert seen and "Overlay applied" in out and "medre sources restore" in out
+    state = json.loads((home / "state" / "source_overlay.json").read_text())
+    assert state["version"] == 1
+    assert state["restore"] == [CORE, MATRIX, MESHTASTIC, MESHCORE]
+    assert any(
+        value.startswith("medre @ git+") and value.endswith(COMMITS["medre"])
+        for value in state["request"]
+    )
+    # Only the named package is reinstalled; frozen ones keep their artifact.
+    command = seen[0]
+    assert [command[i + 1] for i in flags(command, "--reinstall-package")] == [
+        "medre-adapter-meshcore"
+    ]
+
+
+def test_old_scoped_paths_still_refuse_and_unguarded_install_replays_main(
+    installation, tmp_path, monkeypatch
+):
+    """The walls that motivated overlays: the guard refuses; install replays."""
+    catalog = tonight_catalog(tmp_path, "e" * 40)
+    monkeypatch.setattr(
+        upgrade,
+        "installed_adapters",
+        lambda: {"medre-adapter-meshcore": {"meshcore"}},
+    )
+    with pytest.raises(
+        tm.ToolManagementError, match="cannot preserve the mutable source"
+    ):
+        upgrade.plan_upgrade(
+            installation,
+            selections=("medre-adapter-meshcore",),
+            catalog=catalog,
+            sync_sources=True,
+        )
+    with pytest.raises(
+        tm.ToolManagementError, match="cannot preserve the mutable source"
+    ):
+        plan_source_switch(
+            installation, catalog, ("medre-adapter-meshcore",), source="index"
+        )
+    # The unguarded install path re-resolves mutable sources it does not select.
+    command = installation.change_adapters(["meshcore-sdk"], catalog.adapters)
+    assert CORE in command  # medre @main is replayed verbatim, uv will refresh it
+    assert any(value.startswith("meshcore-sdk") for value in command)
+
+
+def test_restore_replays_the_original_request_and_drops_the_sdk(
+    installation, tmp_path, home
+):
+    plan = overlay.plan_overlay_apply(installation, tonight_catalog(tmp_path, "e" * 40))
+    assert plan.state is not None
+    overlay.save_overlay_state(plan.state)
+    restored = overlay.plan_overlay_restore(installation)
+    assert not any(value.startswith("meshcore-sdk") for value in restored.command)
+    for raw in (CORE, MATRIX, MESHTASTIC, MESHCORE):
+        assert raw in restored.command
+
+
+def test_restore_cli_clears_state_and_a_second_restore_refuses(
+    installation, tmp_path, home, monkeypatch, capsys
+):
+    plan = overlay.plan_overlay_apply(installation, tonight_catalog(tmp_path, "e" * 40))
+    assert plan.state is not None
+    overlay.save_overlay_state(plan.state)
+    applied = tm.ToolInstallation(
+        "uv",
+        installation.prefix,
+        {
+            "python": "3.12",
+            "requirements": list(plan.state["request"]),
+            "entrypoints": [{"name": "medre", "from": "medre"}],
+        },
+    )
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: applied)
+    seen = []
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda command, **kw: seen.append(command)
+        or subprocess.CompletedProcess(command, 0),
+    )
+    main(["sources", "restore"])
+    out = capsys.readouterr().out
+    assert "Restore complete" in out and "no longer active" in out
+    record = json.loads((home / "state" / "source_overlay.json").read_text())
+    assert record["restore"] is None
+    assert record["request"] == [CORE, MATRIX, MESHTASTIC, MESHCORE]
+    assert seen and CORE in seen[0]
+    with pytest.raises(SystemExit) as exc:
+        main(["sources", "restore"])
+    assert exc.value.code == 2
+    assert "No overlay restore point exists" in capsys.readouterr().err
+
+
+def test_restore_discloses_an_installation_changed_since_apply(installation, home):
+    overlay.save_overlay_state(
+        {
+            "version": 1,
+            "install": "uv tool",
+            "request": [CORE, MATRIX, "meshcore-sdk @ git+https://example.org/sdk"],
+            "restore": [CORE, MATRIX],
+        }
+    )
+    plan = overlay.plan_overlay_restore(installation)
+    assert any("changed since the overlay was applied" in note for note in plan.notes)
+
+
+def test_reapplying_keeps_the_original_restore_point(installation, tmp_path, home):
+    first = overlay.plan_overlay_apply(
+        installation, tonight_catalog(tmp_path, "e" * 40)
+    )
+    assert first.state is not None
+    overlay.save_overlay_state(first.state)
+    applied_installation = tm.ToolInstallation(
+        "uv",
+        installation.prefix,
+        {
+            "python": "3.12",
+            "requirements": list(first.state["request"]),
+            "entrypoints": [{"name": "medre", "from": "medre"}],
+        },
+    )
+    second = overlay.plan_overlay_apply(
+        applied_installation, tonight_catalog(tmp_path, "f" * 40)
+    )
+    assert second.state is not None
+    assert second.state["restore"] == first.state["restore"]
+    assert any("original pre-overlay" in note for note in second.notes)
+
+
+def test_second_apply_of_the_same_file_is_a_noop(installation, tmp_path):
+    catalog = tonight_catalog(tmp_path, COMMITS["medre-adapter-meshcore"])
+    first = overlay.plan_overlay_apply(installation, catalog)
+    assert first.command
+    applied_installation = tm.ToolInstallation(
+        "uv",
+        installation.prefix,
+        {
+            "python": "3.12",
+            "requirements": list(first.state["request"]),
+            "entrypoints": [{"name": "medre", "from": "medre"}],
+        },
+    )
+    second = overlay.plan_overlay_apply(applied_installation, catalog)
+    assert second.command == ()
+    assert all(change.label == "unchanged" for change in second.changes)
+
+
+def test_matching_installed_commit_catalog_is_a_noop_on_branch_tracking(
+    installation, tmp_path
+):
+    """A captured file names installed commits; applying it back changes nothing."""
+    catalog = tm.SourceCatalog(
+        f"medre @ git+https://github.com/jeremiah-k/medre.git@{COMMITS['medre']}",
+        {
+            name: f"{name} @ git+https://github.com/jeremiah-k/{name}.git@{commit}"
+            for name, commit in COMMITS.items()
+            if name != "medre"
+        },
+    )
+    plan = overlay.plan_overlay_apply(installation, catalog)
+    assert plan.command == ()
+    assert all(change.label == "unchanged" for change in plan.changes)
+
+
+def test_mutable_local_source_refuses_apply_without_a_restore_point(installation, home):
+    installation.receipt["requirements"].append("community @ file:///tmp/radio")
+    overlay.save_overlay_state(
+        {
+            "version": 1,
+            "install": "uv tool",
+            "request": [CORE],
+            "restore": [CORE],
+        }
+    )
+    existing = (home / "state" / "source_overlay.json").read_text()
+    named = tm.SourceCatalog(None, {"sdk": "meshcore-sdk"})
+    with pytest.raises(tm.ToolManagementError, match="mutable local source"):
+        overlay.plan_overlay_apply(installation, named)
+    assert (home / "state" / "source_overlay.json").read_text() == existing
+
+
+def test_uv_failure_keeps_environment_and_restore_point(
+    installation, tmp_path, home, monkeypatch, capsys
+):
+    path = tmp_path / "overlay.yaml"
+    path.write_text(
+        f"adapters:\n  meshcore: medre-adapter-meshcore @ git+{MAIN}/medre-adapter-meshcore.git@unresolvable\n"
+    )
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess([], 7)
+    )
+    with pytest.raises(SystemExit) as exc:
+        main(["sources", "overlay", str(path)])
+    assert exc.value.code == 7
+    assert "Overlay applied" not in capsys.readouterr().out
+    assert not (home / "state" / "source_overlay.json").exists()
+
+
+def test_named_requirements_retain_installed_extras(installation, tmp_path):
+    plan = overlay.plan_overlay_apply(
+        installation,
+        tm.SourceCatalog(
+            None,
+            {
+                "matrix": f"medre-adapter-matrix @ git+{MAIN}/medre-adapter-matrix.git@main"
+            },
+        ),
+    )
+    assert MATRIX in plan.command  # [e2e] survives the catalog replacement
+    plan = overlay.plan_overlay_apply(
+        installation,
+        tm.SourceCatalog(None, {"matrix": "medre-adapter-matrix[proxy]==0.2.0"}),
+    )
+    assert "medre-adapter-matrix[e2e,proxy]==0.2.0" in plan.command
+
+
+def test_capture_round_trips_and_applies_back_as_a_noop(installation, tmp_path):
+    target, document = overlay.capture_catalog(installation, tmp_path / "captured.yaml")
+    assert "@main" not in json.dumps(document)
+    # Existing catalog aliases are reused for the entries they name.
+    assert document["adapters"]["meshcore"] == (
+        f"medre-adapter-meshcore @ git+{MAIN}/medre-adapter-meshcore.git@{COMMITS['medre-adapter-meshcore']}"
+    )
+    assert document["adapters"]["matrix"] == (
+        f"medre-adapter-matrix[e2e] @ git+{MAIN}/medre-adapter-matrix.git@{COMMITS['medre-adapter-matrix']}"
+    )
+    loaded = tm.load_source_catalog(target, defaults={})
+    assert loaded.core == document["core"]
+    assert loaded.adapters == document["adapters"]
+    plan = overlay.plan_overlay_apply(installation, loaded)
+    assert plan.command == ()
+    assert document["core"] == f"medre @ git+{MAIN}/medre.git@{COMMITS['medre']}"
+    # A captured catalog is valid input for the CLI overlay command.
+    assert target.read_text().startswith("# Source overlay captured")
+
+
+def test_capture_refuses_a_mutable_local_source(installation, tmp_path, home):
+    installation.receipt["requirements"].append("community @ file:///tmp/radio")
+    with pytest.raises(tm.ToolManagementError, match="mutable local source"):
+        overlay.capture_catalog(installation, tmp_path / "captured.yaml")
+    assert not (tmp_path / "captured.yaml").exists()
+
+
+def test_credential_bearing_requirements_are_never_stored_or_captured(
+    installation, tmp_path
+):
+    installation.receipt["requirements"][
+        0
+    ] = "medre @ https://user:secret@example.org/medre.zip?token=hidden"
+    with pytest.raises(tm.ToolManagementError, match="credentials"):
+        overlay.plan_overlay_apply(
+            installation, tm.SourceCatalog(None, {"sdk": "meshcore-sdk"})
+        )
+    with pytest.raises(tm.ToolManagementError, match="credentials"):
+        overlay.capture_catalog(installation, tmp_path / "captured.yaml")
+    assert not (tmp_path / "captured.yaml").exists()
+
+
+def test_apply_dry_run_prints_the_table_and_writes_nothing(
+    installation, tmp_path, home, monkeypatch, capsys
+):
+    installation.receipt["requirements"].append("unrelated==1.0")
+    path = tmp_path / "overlay.yaml"
+    path.write_text(
+        "adapters:\n"
+        f"  meshcore: medre-adapter-meshcore @ git+{MAIN}/medre-adapter-meshcore.git@{'e' * 40}\n"
+        "  meshcore-sdk: meshcore-sdk @ git+https://github.com/jeremiah-k/meshcore_py.git@main\n"
+    )
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **kw: pytest.fail("dry run changed packages")
+    )
+    main(["sources", "overlay", str(path), "--dry-run"])
+    out = capsys.readouterr().out
+    for label in ("moved", "added", "frozen", "unchanged"):
+        assert f": {label}" in out
+    assert "uv tool install" in out
+    assert not (home / "state" / "source_overlay.json").exists()
+
+
+def test_overlay_apply_windows_hands_off_without_executing_or_recording(
+    installation, tmp_path, home, monkeypatch, capsys
+):
+    path = tmp_path / "overlay.yaml"
+    path.write_text(
+        f"adapters:\n  meshcore: medre-adapter-meshcore @ git+{MAIN}/medre-adapter-meshcore.git@{'e' * 40}\n"
+    )
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **kw: pytest.fail("Windows mutation")
+    )
+    with pytest.raises(SystemExit) as exc:
+        main(["sources", "overlay", str(path)])
+    assert exc.value.code == 2
+    assert "after medre.exe exits" in capsys.readouterr().err
+    assert not (home / "state" / "source_overlay.json").exists()
+
+
+def test_apply_alias_matches_overlay_and_stays_hidden_from_help(
+    installation, tmp_path, monkeypatch, capsys
+):
+    path = tmp_path / "overlay.yaml"
+    path.write_text(
+        f"adapters:\n  meshcore: medre-adapter-meshcore @ git+{MAIN}/medre-adapter-meshcore.git@{'e' * 40}\n"
+    )
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **kw: pytest.fail("dry run changed packages")
+    )
+    main(["sources", "overlay", str(path), "--dry-run"])
+    overlay_out = capsys.readouterr().out
+    main(["sources", "apply", str(path), "--dry-run"])
+    apply_out = capsys.readouterr().out
+    assert apply_out == overlay_out
+    with pytest.raises(SystemExit):
+        main(["sources", "--help"])
+    listing = capsys.readouterr().out
+    assert "overlay" in listing
+    assert not any(line.lstrip().startswith("apply") for line in listing.splitlines())
+
+
+@pytest.fixture
+def mixed_installation(tmp_path):
+    """Index core, index adapter, a community branch and an unrelated pin."""
+    return tm.ToolInstallation(
+        "uv",
+        tmp_path,
+        {
+            "python": "3.12",
+            "requirements": [
+                "medre==0.3.2",
+                "medre-adapter-matrix[e2e]==0.3.2",
+                "community-radio @ git+https://example.org/radio.git@main",
+                "unrelated==1.0",
+            ],
+            "entrypoints": [{"name": "medre", "from": "medre"}],
+        },
+    )
+
+
+def test_main_switch_moves_first_party_and_discloses_refreshed_requests(
+    mixed_installation,
+):
+    plan = overlay.plan_state_switch(mixed_installation, target="main")
+    assert f"medre @ git+{MAIN}/medre.git@main" in plan.command
+    assert (
+        f"medre-adapter-matrix[e2e] @ git+{MAIN}/medre-adapter-matrix.git@main"
+        in plan.command
+    )
+    assert "community-radio @ git+https://example.org/radio.git@main" in plan.command
+    assert "unrelated==1.0" in plan.command
+    labels = {change.package: change.label for change in plan.changes}
+    assert labels == {
+        "medre": "moved",
+        "medre-adapter-matrix": "moved",
+        "community-radio": "refreshed",
+        "unrelated": "kept",
+    }
+    assert any("refresh it to its current tip" in note for note in plan.notes)
+    # The scoped mutable-source guard does not apply to whole-state switches.
+    command = plan.command
+    assert [command[i + 1] for i in flags(command, "--upgrade-package")] == [
+        "medre",
+        "medre-adapter-matrix",
+    ]
+    assert [command[i + 1] for i in flags(command, "--reinstall-package")] == [
+        "medre",
+        "medre-adapter-matrix",
+    ]
+
+
+def test_pypi_switch_releases_pins_and_always_reresolves(mixed_installation):
+    plan = overlay.plan_state_switch(mixed_installation, target="pypi")
+    assert "medre" in plan.command and "medre-adapter-matrix[e2e]" in plan.command
+    labels = {change.package: change.label for change in plan.changes}
+    # Release pins move to unpinned latest-release requirements.
+    assert labels["medre"] == "moved"
+    assert labels["community-radio"] == "refreshed"
+    assert labels["unrelated"] == "kept"
+    assert any("newer releases replace installed" in note for note in plan.notes)
+    assert [plan.command[i + 1] for i in flags(plan.command, "--upgrade-package")] == [
+        "medre",
+        "medre-adapter-matrix",
+    ]
+    assert not any("medre @ git+" in value for value in plan.command)
+
+
+def test_pypi_switch_on_index_requirements_keeps_moving_forward():
+    installation = tm.ToolInstallation(
+        "uv",
+        Path("/nonexistent-prefix"),
+        {
+            "python": "3.12",
+            "requirements": ["medre", "medre-adapter-matrix[e2e]"],
+            "entrypoints": [{"name": "medre", "from": "medre"}],
+        },
+    )
+    plan = overlay.plan_state_switch(installation, target="pypi")
+    assert plan.command != ()
+    labels = {change.package: change.label for change in plan.changes}
+    assert labels == {"medre": "kept", "medre-adapter-matrix": "kept"}
+    assert [plan.command[i + 1] for i in flags(plan.command, "--upgrade-package")] == [
+        "medre",
+        "medre-adapter-matrix",
+    ]
+    assert not any("--reinstall-package" in value for value in plan.command)
+
+
+def test_main_switch_on_main_is_a_meaningful_noop():
+    installation = tm.ToolInstallation(
+        "uv",
+        Path("/nonexistent-prefix"),
+        {
+            "python": "3.12",
+            "requirements": [
+                CORE,
+                f"medre-adapter-matrix[e2e] @ git+{MAIN}/medre-adapter-matrix.git@main",
+            ],
+            "entrypoints": [{"name": "medre", "from": "medre"}],
+        },
+    )
+    plan = overlay.plan_state_switch(installation, target="main")
+    assert plan.command == ()
+    assert any("already tracks main" in note for note in plan.notes)
+
+
+def test_state_switch_thaws_an_active_overlay_from_the_restore_point(
+    installation, tmp_path, home
+):
+    apply_plan = overlay.plan_overlay_apply(
+        installation, tonight_catalog(tmp_path, "e" * 40)
+    )
+    assert apply_plan.state is not None
+    overlay.save_overlay_state(apply_plan.state)
+    overlay_installation = tm.ToolInstallation(
+        "uv",
+        installation.prefix,
+        {
+            "python": "3.12",
+            "requirements": list(apply_plan.state["request"]),
+            "entrypoints": [{"name": "medre", "from": "medre"}],
+        },
+    )
+    for target in ("main", "pypi"):
+        state_path = home / "state" / "source_overlay.json"
+        state_path.write_text(json.dumps(apply_plan.state))
+        plan = overlay.plan_state_switch(overlay_installation, target=target)
+        assert plan.clear_state is True
+        assert not any(value.startswith("meshcore-sdk") for value in plan.command)
+        labels = {change.package: change.label for change in plan.changes}
+        assert labels["meshcore-sdk"] == "dropped"
+        if target == "main":
+            assert CORE in plan.command
+            assert (
+                f"medre-adapter-meshtastic @ git+{MAIN}/medre-adapter-meshtastic.git@main"
+                in plan.command
+            )
+        else:
+            assert "medre" in plan.command
+            assert "medre-adapter-meshtastic" in plan.command
+
+
+def test_state_switch_cli_clears_the_restore_point_after_uv_succeeds(
+    installation, tmp_path, home, monkeypatch, capsys
+):
+    apply_plan = overlay.plan_overlay_apply(
+        installation, tonight_catalog(tmp_path, "e" * 40)
+    )
+    assert apply_plan.state is not None
+    overlay.save_overlay_state(apply_plan.state)
+    overlay_installation = tm.ToolInstallation(
+        "uv",
+        installation.prefix,
+        {
+            "python": "3.12",
+            "requirements": list(apply_plan.state["request"]),
+            "entrypoints": [{"name": "medre", "from": "medre"}],
+        },
+    )
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: overlay_installation)
+    seen = []
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda command, **kw: seen.append(command)
+        or subprocess.CompletedProcess(command, 0),
+    )
+    main(["sources", "main"])
+    out = capsys.readouterr().out
+    assert "overlay is no longer active" in out
+    record = json.loads((home / "state" / "source_overlay.json").read_text())
+    assert record["restore"] is None
+    assert seen and not any(value.startswith("meshcore-sdk") for value in seen[0])
+
+
+def test_state_switch_windows_hands_off(mixed_installation, monkeypatch, capsys):
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: mixed_installation)
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **kw: pytest.fail("Windows mutation")
+    )
+    with pytest.raises(SystemExit) as exc:
+        main(["sources", "pypi"])
+    assert exc.value.code == 2
+    assert "after medre.exe exits" in capsys.readouterr().err
+
+
+def test_show_names_each_state_without_overlay_words_when_none_is_active(
+    home, monkeypatch, capsys
+):
+    def installation(requirements):
+        return tm.ToolInstallation(
+            "uv",
+            home,
+            {
+                "python": "3.12",
+                "requirements": requirements,
+                "entrypoints": [{"name": "medre", "from": "medre"}],
+            },
+        )
+
+    monkeypatch.setattr(
+        tm.ToolInstallation, "inspect", lambda: installation([CORE, MATRIX])
+    )
+    main(["sources", "show"])
+    out = capsys.readouterr().out
+    assert "State: main" in out and "restore" not in out and "overlay" not in out
+
+    monkeypatch.setattr(
+        tm.ToolInstallation,
+        "inspect",
+        lambda: installation(["medre==0.3.2", "medre-adapter-matrix==0.3.2"]),
+    )
+    main(["sources", "show"])
+    out = capsys.readouterr().out
+    assert "State: releases" in out and "overlay" not in out
+
+    monkeypatch.setattr(
+        tm.ToolInstallation,
+        "inspect",
+        lambda: installation([CORE, "medre-adapter-matrix==0.3.2"]),
+    )
+    main(["sources", "show"])
+    assert "State: custom" in capsys.readouterr().out
+
+
+def test_show_names_an_active_overlay_and_the_way_back(
+    installation, tmp_path, home, monkeypatch, capsys
+):
+    apply_plan = overlay.plan_overlay_apply(
+        installation, tonight_catalog(tmp_path, "e" * 40)
+    )
+    assert apply_plan.state is not None
+    overlay.save_overlay_state(apply_plan.state)
+    overlay_installation = tm.ToolInstallation(
+        "uv",
+        installation.prefix,
+        {
+            "python": "3.12",
+            "requirements": list(apply_plan.state["request"]),
+            "entrypoints": [{"name": "medre", "from": "medre"}],
+        },
+    )
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: overlay_installation)
+    main(["sources", "show"])
+    out = capsys.readouterr().out
+    assert "State: overlay" in out and "medre sources restore" in out
+    main(["sources", "show", "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["overlay"]["state"] == "overlay"
+    assert payload["overlay"]["stale"] is False
+    # A receipt that drifted from the recorded apply is disclosed as stale.
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
+    main(["sources", "show", "--json"])
+    assert json.loads(capsys.readouterr().out)["overlay"]["stale"] is True
+    main(["sources", "show"])
+    assert "State: overlay (changed since apply" in capsys.readouterr().out
+
+
+def test_capture_cli_writes_the_default_overlay_catalog(
+    installation, home, monkeypatch, capsys
+):
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
+    main(["sources", "capture"])
+    out = capsys.readouterr().out
+    default = home / "sources-overlay.yaml"
+    assert f"Wrote {default}" in out
+    loaded = tm.load_source_catalog(default, defaults={})
+    assert loaded.core == f"medre @ git+{MAIN}/medre.git@{COMMITS['medre']}"
+    assert not any(value.endswith("@main") for value in loaded.adapters.values())
+
+
+def test_restore_state_file_survives_failed_uv_and_stale_records_are_replayed(
+    installation, home, monkeypatch
+):
+    overlay.save_overlay_state(
+        {
+            "version": 1,
+            "install": "uv tool",
+            "request": [CORE],
+            "restore": [CORE, MATRIX],
+        }
+    )
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
+    monkeypatch.setattr(
+        subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess([], 3)
+    )
+    with pytest.raises(SystemExit) as exc:
+        main(["sources", "restore"])
+    assert exc.value.code == 3
+    assert overlay.peek_overlay_state() is not None

@@ -6,12 +6,13 @@ retain requested packages; it never edits it or mutates site-packages directly.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tomllib
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
@@ -51,6 +52,42 @@ class ToolManagementError(ValueError):
     """An operation cannot preserve the installation's ownership or settings."""
 
 
+def install_kind(environ: Mapping[str, str] | None = None) -> str:
+    """Classify a NON-tool interpreter for guidance and in-place management.
+
+    One deterministic label: ``pipx``, ``uv project``, ``checkout``, ``venv``,
+    or ``system``. A managed uv tool install never reaches this classifier:
+    :meth:`ToolInstallation.inspect` owns that decision because only `uv tool
+    dir` can confirm the tool environment. Only interpreter-prefix facts
+    decide here; the current working directory is never read.
+    """
+    prefix = Path(sys.prefix)
+    if (prefix / "pipx_metadata.json").is_file():
+        return "pipx"
+    project = prefix.parent
+    in_venv = (
+        prefix.name in {".venv", "venv"}
+        or prefix.joinpath("pyvenv.cfg").is_file()
+        or prefix != Path(getattr(sys, "base_prefix", sys.prefix))
+    )
+    if in_venv:
+        if (project / "uv.lock").is_file():
+            return "uv project"
+        if (project / ".git").exists():
+            return "checkout"
+        return "venv"
+    virtual_env = (
+        environ.get("VIRTUAL_ENV")
+        if environ is not None
+        else os.environ.get("VIRTUAL_ENV")
+    )
+    if virtual_env and Path(virtual_env).resolve() == prefix.resolve():
+        return "venv"
+    if prefix == Path(getattr(sys, "base_prefix", sys.prefix)):
+        return "system"
+    return "venv"
+
+
 def _environment_guidance() -> str:
     """Identify likely ownership from this interpreter, never the current directory."""
     prefix = Path(sys.prefix)
@@ -67,7 +104,9 @@ def _environment_guidance() -> str:
         )
     return (
         "For a pip or editable installation, update its original requirements or source checkout. "
-        "For managed self-upgrades, use the executable installed by 'uv tool install'."
+        "For managed self-upgrades, use the executable installed by 'uv tool install'. "
+        "For release, main and overlay source states, 'medre sources pypi', 'medre sources main' and "
+        "'medre sources overlay' manage uv tool, pipx and plain virtual environment installs."
     )
 
 
@@ -571,3 +610,45 @@ class ToolInstallation:
     def update(self) -> list[str]:
         """Let uv retain all receipt constraints and installer options itself."""
         return [self.uv, "tool", "upgrade", "medre"]
+
+
+@dataclass(frozen=True)
+class VenvBackend:
+    """In-place installer driver: every operation is one uv pip install.
+
+    Used for pipx and plain virtual environments, where no installer record
+    holds an explicit request; MEDRE's own request record in MEDRE_HOME is the
+    source of truth for :meth:`requirements`. uv validates the complete
+    request with ``--dry-run`` before anything is changed.
+    """
+
+    uv: str
+    python: str
+    kind: str
+    requirements_list: tuple[str, ...]
+    notes: tuple[str, ...] = ()
+    extras_known: bool = False
+    validate_with_dry_run: bool = True
+
+    @property
+    def prefix(self) -> Path:
+        return Path(sys.prefix)
+
+    def requirements(self) -> list[str]:
+        return list(self.requirements_list)
+
+    def install_request(
+        self,
+        requirements: list[str],
+        *,
+        editable: dict[str, bool] | None = None,
+        reinstall: Collection[str] = (),
+    ) -> list[str]:
+        # uv pip skips an already-satisfied request at an equal version, so an
+        # in-place source change must force every requested artifact; without
+        # this a moving Git source would silently keep its previous commit.
+        command = [self.uv, "pip", "install", "--python", self.python]
+        for raw in requirements:
+            command.extend(["--reinstall-package", package_name(raw)])
+        command.extend(requirements)
+        return command

@@ -28,7 +28,8 @@ def register_source_commands(
     )
     source_actions = sources_p.add_subparsers(dest="source_action", required=True)
     show_sources = source_actions.add_parser(
-        "show", help="Show configured, requested and installed sources"
+        "show",
+        help="Show the source state and configured, requested, installed sources",
     )
     show_sources.add_argument(
         "--sources", metavar="PATH", help="Source catalog override"
@@ -40,6 +41,97 @@ def register_source_commands(
         "--full",
         action="store_true",
         help="Print the complete recorded source URLs instead of compact labels",
+    )
+    pypi_sources = source_actions.add_parser(
+        "pypi",
+        help="Switch core and installed first-party adapters to index releases",
+        description=(
+            "Switch the whole tool environment to released packages: core and"
+            " every installed first-party adapter become index requirements"
+            " with installed extras retained. Other explicit requests are"
+            " replayed; moving ones are refreshed and disclosed."
+        ),
+    )
+    pypi_sources.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview the per-package plan and uv request without changing anything",
+    )
+    main_sources = source_actions.add_parser(
+        "main",
+        help="Switch core and installed first-party adapters to their main branches",
+        description=(
+            "Switch the whole tool environment to development sources: core"
+            " and every installed first-party adapter track their built-in"
+            " main branches with installed extras retained. Other explicit"
+            " requests are replayed; moving ones are refreshed and disclosed."
+        ),
+    )
+    main_sources.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview the per-package plan and uv request without changing anything",
+    )
+    overlay_sources = source_actions.add_parser(
+        "overlay",
+        help="Apply a source catalog file as a restorable test overlay",
+        description=(
+            "Apply a source catalog to the installed tool: packages the file"
+            " names take its requirements (catalog-only distributions are"
+            " added), every other explicit package is frozen at its installed"
+            " commit, and the previous request is saved so 'medre sources"
+            " restore' returns to it."
+        ),
+    )
+    overlay_sources.add_argument(
+        "catalog", metavar="FILE", help="Source catalog naming the packages under test"
+    )
+    overlay_sources.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview the per-package plan and uv request without changing anything",
+    )
+    # 'apply' is a hidden alias for 'overlay': same arguments, same handler.
+    # argparse renders help=SUPPRESS for subparsers literally, so drop the
+    # listing's pseudo-action instead of relying on it.
+    source_actions.add_parser("apply", help="Alias of 'overlay'")
+    apply_parser = source_actions.choices["apply"]
+    apply_parser.add_argument("catalog", metavar="FILE", help="Source catalog file")
+    apply_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview the per-package plan without changing anything",
+    )
+    source_actions._choices_actions = [
+        action for action in source_actions._choices_actions if action.dest != "apply"
+    ]
+    restore_sources = source_actions.add_parser(
+        "restore",
+        help="Return the tool to the request saved before the last overlay",
+        description=(
+            "Replay the request recorded by the last 'medre sources overlay'"
+            " and clear the restore point. Refuses when no restore point"
+            " exists."
+        ),
+    )
+    restore_sources.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview the restore request without changing anything",
+    )
+    capture_sources = source_actions.add_parser(
+        "capture",
+        help="Write a source catalog reproducing the current tool request",
+        description=(
+            "Write an overlay catalog with one entry per explicit request,"
+            " pinned to the installed commits for Git sources. Edit the lines"
+            " under test and hand the file to testers."
+        ),
+    )
+    capture_sources.add_argument(
+        "--output",
+        metavar="PATH",
+        help="Catalog path (default: sources-overlay.yaml beside the MEDRE config)",
     )
     switch_sources = source_actions.add_parser(
         "switch", help="Switch installed core or adapter sources through uv"
@@ -95,6 +187,172 @@ def register_source_commands(
     )
 
 
+def _print_source_state(summary: dict[str, object]) -> None:
+    """Name the current source state in one line, with the way back."""
+    state = str(summary.get("state", "custom"))
+    if state == "overlay":
+        detail = ""
+        stale = summary.get("stale")
+        if stale is True:
+            detail = "changed since apply; "
+        catalog = summary.get("catalog")
+        recorded = summary.get("recorded")
+        if catalog or recorded:
+            detail += f"recorded from {catalog or '(unknown file)'} at {recorded or '(unknown time)'}"
+        suffix = f" ({detail})" if detail else ""
+        print(
+            f"State: overlay{suffix}; return with "
+            f"'{summary.get('restore_command', 'medre sources restore')}'"
+        )
+        return
+    label = {
+        "releases": "releases (index releases for core and first-party adapters)",
+        "main": "main (first-party adapters track their main branches)",
+    }.get(state, "custom (mixed or community sources)")
+    print(f"State: {label}; switch with 'medre sources pypi' or 'medre sources main'")
+
+
+def _switch_source_state(args: argparse.Namespace) -> None:
+    """Run the state commands: pypi, main, overlay, restore, capture."""
+    from medre.source_overlay import (
+        PackageBackend,
+        capture_catalog,
+        plan_overlay_apply,
+        plan_overlay_restore,
+        plan_state_switch,
+        save_overlay_state,
+        venv_backend,
+    )
+    from medre.tool_management import install_kind
+
+    # The owned uv tool receipt is authoritative; only a non-tool interpreter
+    # falls back to the in-place driver or the refusal below.
+    try:
+        installation: PackageBackend = ToolInstallation.inspect()
+        kind = "uv tool"
+    except ToolManagementError:
+        kind = install_kind()
+        if kind in {"pipx", "venv"}:
+            installation = venv_backend(kind)
+        else:
+            guidance = (
+                "Detected a deployment project or developer checkout; "
+                "deployment locks and source checkouts are never edited by "
+                "these commands."
+                if kind in {"uv project", "checkout"}
+                else "MEDRE is running on the system interpreter."
+            )
+            raise ToolManagementError(
+                f"This MEDRE runs from a {kind} environment. {guidance} "
+                "Create a virtual environment or use 'uv tool install' to "
+                "manage package sources with 'medre sources pypi', 'main', "
+                "'overlay' and 'restore'. No packages changed."
+            ) from None
+
+    if args.source_action == "capture":
+        for note in getattr(installation, "notes", ()):
+            print(note)
+        target, document = capture_catalog(
+            installation, Path(args.output) if args.output else None
+        )
+        entries = document["adapters"]
+        assert isinstance(entries, dict)
+        print(f"Wrote {target} ({len(entries)} adapter entries plus core).")
+        print("Edit the packages under test, then hand the file over:")
+        print("  medre sources overlay FILE    # undo with 'medre sources restore'")
+        return
+    if args.source_action in {"overlay", "apply"}:
+        if not getattr(args, "catalog", None):
+            print(
+                "Installation error: the overlay command requires the catalog FILE argument.",
+                file=sys.stderr,
+            )
+            raise SystemExit(2)
+        path = Path(args.catalog)
+        catalog = load_source_catalog(path, defaults={})
+        plan = plan_overlay_apply(
+            installation, catalog, catalog_path=str(path), install=kind
+        )
+    elif args.source_action == "restore":
+        plan = plan_overlay_restore(installation)
+    else:
+        plan = plan_state_switch(installation, target=args.source_action)
+    print(f"Tool environment: {installation.prefix}")
+    for note in getattr(installation, "notes", ()):
+        print(note)
+    for change in plan.changes:
+        print(f"{change.package}: {change.label}")
+        print(f"  current: {change.current}")
+        print(f"  result:  {change.result}")
+    for note in plan.notes:
+        print(note)
+    if not plan.command:
+        print("No packages changed.")
+        return
+    from .command_display import _command_example
+
+    preview = [redact_source(value) for value in plan.command]
+    redacted = preview != list(plan.command)
+    if redacted:
+        print(
+            "Source URLs are redacted; this preview is not a copyable command.",
+            flush=True,
+        )
+    print(_command_example(*preview), flush=True)
+    if args.dry_run:
+        return
+    if sys.platform == "win32":
+        message = (
+            "No packages changed. Manage this request with uv directly after "
+            "medre.exe exits; the preview contains redacted source URLs."
+            if redacted
+            else "No packages changed. Run the command above after medre.exe exits; Windows can lock its running executable."
+        )
+        print(message, file=sys.stderr)
+        raise SystemExit(2)
+    print(
+        "Stop running bridges before changing packages; restart them after this command completes.",
+        flush=True,
+    )
+    if getattr(installation, "validate_with_dry_run", False):
+        # In-place installers resolve without a receipt; let uv validate the
+        # whole request before touching the environment.
+        probe = subprocess.run([*plan.command, "--dry-run"], check=False)
+        if probe.returncode:
+            raise SystemExit(probe.returncode if probe.returncode > 0 else 1)
+    result = subprocess.run(list(plan.command), check=False)
+    if result.returncode:
+        raise SystemExit(result.returncode if result.returncode > 0 else 1)
+    assert plan.state is not None  # every executed replay records its request
+    if kind in {"pipx", "venv"}:
+        print(
+            f"Changed environment: {installation.prefix}. The original "
+            "installer's own record was not updated; run 'medre sources "
+            "restore' rather than your installer's upgrade command until "
+            "restored."
+        )
+    if args.source_action == "restore":
+        save_overlay_state(plan.state)
+        print(
+            "Restore complete. The overlay is no longer active; run "
+            "'medre sources show' to inspect sources."
+        )
+        return
+    save_overlay_state(plan.state)
+    if args.source_action in {"overlay", "apply"}:
+        print(
+            "Overlay applied. The previous request is saved; run "
+            "'medre sources restore' to return to it."
+        )
+    elif plan.clear_state:
+        print(
+            "Switch complete. The overlay is no longer active; run "
+            "'medre sources show' to inspect the new state."
+        )
+    else:
+        print("Switch complete. Run 'medre sources show' to inspect the new state.")
+
+
 def _manage_installation(args: argparse.Namespace) -> None:
     """Render source choices or execute a verified uv operation."""
     try:
@@ -112,6 +370,16 @@ def _manage_installation(args: argparse.Namespace) -> None:
             print("Use --sync-sources to apply deliberate catalog changes.")
             return
         switching = args.command == "sources"
+        if switching and args.source_action in {
+            "pypi",
+            "main",
+            "overlay",
+            "apply",
+            "restore",
+            "capture",
+        }:
+            _switch_source_state(args)
+            return
         if switching:
             from medre.package_sources import source_inventory
 
@@ -119,10 +387,17 @@ def _manage_installation(args: argparse.Namespace) -> None:
             if args.source_action == "show":
                 import json
 
+                from medre.source_overlay import (
+                    display_requirements,
+                    overlay_summary,
+                )
+
                 report = source_inventory(catalog)
+                report["overlay"] = overlay_summary(display_requirements())
                 if args.json:
                     print(json.dumps(report, indent=2))
                 else:
+                    _print_source_state(report["overlay"])
                     print(
                         "Configured catalog choices and actual installed sources are separate."
                     )
