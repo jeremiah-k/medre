@@ -24,6 +24,16 @@ from medre.core.rendering.attribution import (
         (None, "telegram", "East", False, "é🚀abcdef: ", "{sender}: "),
         ("custom", "telegram", "East", False, "é🚀abcdef: ", "{sender}: "),
         (
+            "irc",
+            "matrix",
+            "East",
+            False,
+            "[IR] é🚀abcdef/East: ",
+            "[IR] {sender}/{origin_label}: ",
+        ),
+        ("irc", "bitchat", "", False, "[IR] é🚀abcdef: ", "[IR] {sender}: "),
+        ("irc", "irc", "East", False, "é🚀abcdef: ", "{sender}: "),
+        (
             "simplexchat",
             "meshtastic",
             "East",
