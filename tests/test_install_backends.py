@@ -361,14 +361,15 @@ def test_uv_tool_backend_still_owns_the_uv_tool_path(home, monkeypatch):
         uv="uv", python="/bin/python", kind="venv", requirements_list=(CORE,)
     )
     assert venv.prefix == Path(sys.prefix)
-    # The flag rides only on entries whose artifact must change: a moved or
-    # restored source, or a dropped overlay addition still depended upon.
+    # Working-directory uv configuration must not reach the request; the
+    # reinstall flag rides only on entries whose artifact must change.
     assert venv.install_request([CORE], reinstall=()) == [
         "uv",
         "pip",
         "install",
         "--python",
         "/bin/python",
+        "--no-config",
         CORE,
     ]
     assert venv.install_request(
@@ -379,6 +380,7 @@ def test_uv_tool_backend_still_owns_the_uv_tool_path(home, monkeypatch):
         "install",
         "--python",
         "/bin/python",
+        "--no-config",
         "--reinstall-package",
         "medre-adapter-matrix",
         "medre==0.3.2",

@@ -689,8 +689,10 @@ class VenvBackend:
         # or restored source, or a dropped overlay addition that a remaining
         # requested package still depends on. Entries replayed verbatim keep
         # their installed build, and the record's version pins keep a replay
-        # from moving to newer releases.
-        command = [self.uv, "pip", "install", "--python", self.python]
+        # from moving to newer releases. --no-config keeps uv.toml or
+        # pyproject.toml settings discovered from the working directory out
+        # of the request; environment variables still configure indexes.
+        command = [self.uv, "pip", "install", "--python", self.python, "--no-config"]
         for name in reinstall:
             command.extend(["--reinstall-package", name])
         for requirement in requirements:
