@@ -68,7 +68,10 @@ medre sources capture --output overlay-baseline.yaml
 # Edit only the entries under test; remove other entries for a narrow overlay.
 ```
 
-Tester:
+Tester: before applying an overlay that names core, save the original
+installer request separately. A replacement core may predate the source-state
+commands; if it does not provide `sources restore`, replay the original
+request using the original installer.
 
 ```bash
 medre sources overlay overlay-baseline.yaml --dry-run
@@ -82,7 +85,9 @@ unedited file is a no-op on its originating installation, not necessarily
 on another host. Inspect the preview before applying. Named local paths
 require the corresponding files on the tester's host. On a uv tool install
 the receipt stays authoritative; pipx and supported plain virtual
-environments use uv with MEDRE's installation-bound record. Windows
+environments use uv with MEDRE's installation-bound record. For a plain
+venv, pass `--allow-in-place` on state-changing commands after confirming it
+is not owned by a deployment project. Windows
 source-state mutations are unsupported. See
 [the operator procedure](../ops/package-management.md#releases-main-or-an-overlay).
 

@@ -211,7 +211,7 @@ one command from any other:
 medre sources pypi            # released packages for core and first-party adapters
 medre sources main            # core and first-party adapters track their main branches
 medre sources overlay FILE    # apply a catalog file as a restorable test overlay
-medre sources restore         # back to the request saved before the last overlay
+medre sources restore         # back to the request saved before the first active overlay
 medre sources show            # names the current state in one line
 ```
 
@@ -219,7 +219,10 @@ medre sources show            # names the current state in one line
 every other explicit request exactly, and tell you which moving requests uv
 will refresh. When an overlay is active, `pypi` and `main` undo it in the
 same request: what the overlay added is dropped, and the packages it moved
-return to the saved pre-overlay request. `medre upgrade` keeps frozen overlay
+return to the saved pre-overlay request before applying the named destination.
+`restore` alone replays the original sources; `pypi` and `main` then select
+index or main-branch requirements for core and the first-party adapters.
+`medre upgrade` keeps frozen overlay
 packages frozen until `restore`, `pypi`, or `main`.
 
 ### Test an in-development change (the tester hand-off)
@@ -234,8 +237,8 @@ medre sources show                                     # names the overlay and h
 medre sources restore                                  # back to the previous sources
 ```
 
-A `--dry-run` labels every package `moved`, `added`, `frozen`, or
-`unchanged`, shows the current and resulting requirement, and prints the
+A `--dry-run` labels every package `moved`, `added`, `frozen`,
+`unchanged`, or `inactive`, shows the current and resulting requirement, and prints the
 complete uv request. This is a real capture from a tool installed from four
 moving Git branches, with a catalog naming only the meshcore adapter and a
 plain SDK distribution:
@@ -256,7 +259,7 @@ medre-adapter-meshcore: moved
 meshcore-sdk: added
   current: not installed
   result:  meshcore-sdk @ git+…/meshcore-sdk@4a0ab545c4369b5430820c0516b0d5488cb07dc3
-Packages the catalog does not name are frozen at their installed commits; 'medre upgrade' keeps them frozen until 'medre sources restore'.
+Unnamed active Git and index sources freeze at their installed commits and versions until the saved request is restored. Inactive requests are preserved.
 The previous request is recorded before installation; the overlay is marked complete only after success.
 uv tool install --python 3.12 --with 'medre-adapter-matrix @ git+…@7ea5b824…' --with 'medre-adapter-meshtastic @ git+…@2de711dd…' --with 'medre-adapter-meshcore @ git+…@4d8e3578…' --with 'meshcore-sdk @ git+…@4a0ab545…' --reinstall-package medre-adapter-meshcore --reinstall-package meshcore-sdk 'medre @ git+…/core@89a3c81a…'
 ```
@@ -286,8 +289,18 @@ not necessarily the packages untouched. Inspect `sources show` and replay
 the restore point. A record write failure after successful installation exits
 non-zero and names the record path. Restore points belong to the interpreter
 prefix that created them; use a separate `MEDRE_HOME` for each installation.
-State-changing commands are serialized. Do not run other installers or
-package commands against the same environment during a replay.
+State-changing commands are serialized using a lock beside the environment
+prefix and another beside the state record. The prefix's parent must be
+writable, and these lock files must not be removed while an operation is
+running. The installer inherits both locks, so a replacement process cannot
+begin a MEDRE source-state replay while the installer is still running even
+if the initiating MEDRE process exits. Other installers do not honor these
+locks; do not run them against the same environment during a replay.
+
+When an overlay changes core, save the original installer request separately
+before applying it. The replacement core may predate the source-state CLI;
+if `sources restore` is unavailable, replay the saved request with the
+original installer. This is manual recovery, not a MEDRE-managed restore.
 
 To start an overlay file, capture the current request and edit the lines
 under test:
@@ -297,7 +310,7 @@ medre sources capture
 ```
 
 writes `sources-overlay.yaml` beside MEDRE's config (or pass `--output PATH`)
-with one entry per explicit request at its installed commit — then edit the
+with one entry per explicit request (active Git sources at their installed commits) — then edit the
 lines under test and hand the file over. Applying an unedited captured file on the originating installation changes
 nothing. For a narrow hand-off, remove entries that should remain at the
 tester's installed sources; a named local path must exist on the recipient
@@ -421,8 +434,22 @@ request is validated with `--dry-run` first, MEDRE's own state record
 (`source_overlay.json` in MEDRE's state directory) is the source of truth
 because pip keeps no explicit request, and the installer's own record is left untouched — use
 `medre sources restore` while an overlay restore point exists; otherwise use the saved original installer request. System
-interpreters (PEP 668), uv deployment projects, and developer source
-checkouts are refused before any change.
+interpreters (PEP 668), identified uv deployment projects, and developer source
+checkouts are refused before any change. A plain virtual environment has no
+reliable ownership marker when a deployment creates it outside the project
+root. Confirm that the environment is not project-managed with `--allow-in-place`
+on each state-changing command, including previews and restore. This option
+is not an override for a detected project or checkout. For example:
+
+```bash
+medre sources overlay test.yaml --allow-in-place --dry-run
+medre sources overlay test.yaml --allow-in-place
+medre sources restore --allow-in-place
+```
+
+Metadata-derived baselines cannot recover extras that were already unknown;
+subsequent captures continue to disclose that limitation. `sources show`
+uses the validated in-place request record for requested-package inventory.
 
 See [uv's tool documentation](https://docs.astral.sh/uv/concepts/tools/) for
 installation, upgrades, source constraints, and the distinction between tool
