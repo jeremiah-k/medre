@@ -53,6 +53,32 @@ A local checkout can be an installed snapshot or editable. See
 [source switching](../ops/package-management.md#switch-installed-package-sources)
 for execution, scopes and complete examples.
 
+## Hand an in-development stack to a tester
+
+Produce the overlay file from whatever is installed, edit the lines under
+test, and hand the file over; the tester applies it, runs the bridge, and
+restores. Nothing else about the tester's installation changes.
+
+```bash
+medre sources capture --output overlay-baseline.yaml
+# Edit the captured file: point the packages under test at your branches or
+# commits, and add any extra distribution to test (for example an SDK). The
+# unedited file is a no-op when applied, so diffs stay honest.
+medre sources overlay overlay-baseline.yaml --dry-run
+medre sources overlay overlay-baseline.yaml
+# Tester side:
+medre sources show      # State: overlay (...); return with 'medre sources restore'
+medre sources restore
+```
+
+`capture` pins Git requirements to their installed commits, so applying the
+unedited file changes nothing and the tester's diff shows exactly what you
+are testing. On a uv tool install the receipt stays authoritative; from pipx
+or a plain virtual environment the same commands manage the environment in
+place through uv, with MEDRE's own state record as the request. The overlay
+contract, including what happens to packages the file does not name, is in
+[the operator procedure](../ops/package-management.md#releases-main-or-an-overlay).
+
 ## Requested intent and resolved state
 
 Source catalogs configure aliases and explicit synchronization preferences.
