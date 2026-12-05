@@ -228,8 +228,8 @@ A developer captures the current sources, edits the lines under test, and
 hands the file over. The tester applies it, runs the bridge, and restores:
 
 ```bash
-medre sources overlay janelle-overlay.yaml --dry-run   # see exactly what changes
-medre sources overlay janelle-overlay.yaml             # apply; run the bridge now
+medre sources overlay adapter-test.yaml --dry-run   # see exactly what changes
+medre sources overlay adapter-test.yaml             # apply; run the bridge now
 medre sources show                                     # names the overlay and how to leave it
 medre sources restore                                  # back to the previous sources
 ```
@@ -267,7 +267,7 @@ packages stayed at their installed commits, so uv could not advance them.
 `medre sources show` during the test says the state and the way back:
 
 ```text
-State: overlay (recorded from janelle-overlay.yaml at 2026-12-05T12:46:51+00:00); return with 'medre sources restore'
+State: overlay (recorded from adapter-test.yaml at 2026-12-05T09:15:00+00:00); return with 'medre sources restore'
 ```
 
 Afterwards `medre sources restore` returns the receipt to the original
