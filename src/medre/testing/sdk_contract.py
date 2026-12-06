@@ -14,6 +14,13 @@ from packaging.specifiers import SpecifierSet
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
+from medre.source_overlay import (
+    _COMMIT,
+    _git_identity_matches,
+    _installed_direct_record,
+    _split_git_source,
+)
+
 _LOWER_BOUND_OPERATORS = frozenset({">=", ">", "~=", "=="})
 _UPPER_BOUND_OPERATORS = frozenset({"<", "<="})
 _OPERATOR_BOUND = _LOWER_BOUND_OPERATORS | _UPPER_BOUND_OPERATORS
@@ -21,16 +28,20 @@ _OPERATOR_BOUND = _LOWER_BOUND_OPERATORS | _UPPER_BOUND_OPERATORS
 
 @dataclass(frozen=True)
 class DeclaredSdkPin:
-    """An adapter-owned SDK constraint: an exact pin or a bounded range.
+    """An adapter-owned SDK constraint: an exact pin, a bounded range, or a
+    commit-pinned Git source.
 
-    ``version`` is the pinned version, or the declared floor of a bounded
-    range; ``specifier`` carries the full constraint text for ranges and
-    stays empty for exact pins.
+    ``version`` is the pinned version, the declared floor of a bounded
+    range, or the pinned full commit; ``specifier`` carries the full
+    constraint text for ranges and stays empty for exact pins and Git
+    sources; ``git_source`` carries the declared ``git+`` direct reference
+    for commit-pinned sources and stays empty otherwise.
     """
 
     distribution: str
     version: str
     specifier: str = ""
+    git_source: str = ""
 
 
 def declared_sdk_pins(
@@ -38,9 +49,11 @@ def declared_sdk_pins(
 ) -> dict[str, DeclaredSdkPin]:
     """Read active SDK constraints from installed distribution metadata.
 
-    Each active dependency is either a single exact pin or a bounded range
-    with at least one lower-bound and one upper-bound operator; unbounded,
-    wildcard, and URL requirements remain qualification errors.
+    Each active dependency is a single exact index pin, a bounded range
+    with at least one lower-bound and one upper-bound operator, or a Git
+    direct reference pinned to a full commit; unbounded, wildcard,
+    non-Git URL, and moving-revision Git requirements remain
+    qualification errors.
     """
     dist = metadata.distribution(adapter_distribution)
     selected = ("", *extras)
@@ -56,11 +69,24 @@ def declared_sdk_pins(
             continue
         specifiers = list(requirement.specifier)
         operators = {spec.operator for spec in specifiers}
-        exact = (
-            len(specifiers) == 1
-            and specifiers[0].operator == "=="
-            and "*" not in specifiers[0].version
-        )
+        url = requirement.url
+        git_pin: DeclaredSdkPin | None = None
+        if url is not None and url.startswith("git+"):
+            _base, ref, _fragment = _split_git_source(url)
+            if ref is None or _COMMIT.fullmatch(ref) is None:
+                raise AssertionError(
+                    f"{adapter_distribution} Git requirement needs a full "
+                    f"commit pin; a branch, tag, short sha, or bare "
+                    f"reference is not an exact pin: {raw}"
+                )
+            git_pin = DeclaredSdkPin(requirement.name, ref, git_source=url)
+            exact = True
+        else:
+            exact = (
+                len(specifiers) == 1
+                and specifiers[0].operator == "=="
+                and "*" not in specifiers[0].version
+            )
         bounded = (
             not requirement.url
             and bool(operators)
@@ -74,7 +100,9 @@ def declared_sdk_pins(
                 f"{adapter_distribution} dependency is neither an exact pin "
                 f"nor a bounded range: {raw}"
             )
-        if exact:
+        if git_pin is not None:
+            pin = git_pin
+        elif exact:
             pin = DeclaredSdkPin(requirement.name, specifiers[0].version)
         else:
             floor = max(
@@ -88,8 +116,15 @@ def declared_sdk_pins(
             pin = DeclaredSdkPin(requirement.name, floor, str(requirement.specifier))
         existing = pins.get(name)
         if existing is not None and (
-            Version(existing.version) != Version(pin.version)
-            or SpecifierSet(existing.specifier) != SpecifierSet(pin.specifier)
+            existing.git_source != pin.git_source
+            or (
+                not pin.git_source
+                and (
+                    Version(existing.version) != Version(pin.version)
+                    or SpecifierSet(existing.specifier) != SpecifierSet(pin.specifier)
+                )
+            )
+            or (pin.git_source and existing.version != pin.version)
         ):
             raise AssertionError(f"conflicting SDK requirement: {name}")
         pins[name] = pin
@@ -114,7 +149,26 @@ def assert_installed_sdk_pins(
     for name in sorted(requested):
         pin = pins[name]
         installed = metadata.version(pin.distribution)
-        if pin.specifier:
+        if pin.git_source:
+            direct = _installed_direct_record(pin.distribution)
+            assert direct is not None and _git_identity_matches(
+                pin.git_source, direct
+            ), (
+                f"installed {pin.distribution} {installed} has no Git "
+                f"provenance matching {adapter_distribution} source "
+                f"{pin.git_source}"
+            )
+            vcs = direct.get("vcs_info")
+            commit = vcs.get("commit_id") if isinstance(vcs, dict) else None
+            assert isinstance(commit, str) and _COMMIT.fullmatch(commit) is not None, (
+                f"installed {pin.distribution} {installed} records no full "
+                f"commit in its Git provenance for {adapter_distribution}"
+            )
+            assert commit == pin.version, (
+                f"installed {pin.distribution} commit {commit} does not match "
+                f"{adapter_distribution} pin {pin.version}"
+            )
+        elif pin.specifier:
             constraint = SpecifierSet(pin.specifier)
             assert constraint.contains(
                 Version(installed), prereleases=bool(constraint.prereleases)

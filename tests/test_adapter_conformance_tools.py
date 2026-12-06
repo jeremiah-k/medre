@@ -172,6 +172,7 @@ def test_sdk_ranges_with_explicit_bounds_are_accepted(monkeypatch):
         "privacy-sdk!=99.111.0",
         "privacy-sdk",
         "privacy-sdk @ https://example.invalid/privacy.whl",
+        "privacy-sdk @ file:///opt/providers/privacy-sdk",
     ],
 )
 def test_sdk_requirements_without_bounded_shape_stay_rejected(monkeypatch, requirement):
@@ -184,6 +185,167 @@ def test_sdk_requirements_without_bounded_shape_stay_rejected(monkeypatch, requi
         AssertionError, match="neither an exact pin nor a bounded range"
     ):
         sdk_contract.declared_sdk_pins("arbitrary-provider-package")
+
+
+_FULL_COMMIT = "2f4b" * 10
+_OTHER_COMMIT = "9c8d" * 10
+_GIT_SOURCE = f"git+https://example.invalid/provider/sdk.git@{_FULL_COMMIT}"
+
+
+def _git_direct_record(
+    url: str = "https://example.invalid/provider/sdk.git",
+    commit: str = _FULL_COMMIT,
+    subdirectory: str | None = None,
+) -> dict[str, object]:
+    record: dict[str, object] = {
+        "url": url,
+        "vcs_info": {"vcs": "git", "requested_revision": commit, "commit_id": commit},
+    }
+    if subdirectory is not None:
+        record["subdirectory"] = subdirectory
+    return record
+
+
+def _declare_git_sdk(monkeypatch, requirement: str) -> None:
+    monkeypatch.setattr(
+        sdk_contract.metadata,
+        "distribution",
+        lambda name: SimpleNamespace(requires=[requirement]),
+    )
+
+
+def test_commit_pinned_git_requirement_is_an_exact_pin(monkeypatch):
+    _declare_git_sdk(monkeypatch, f"privacy-sdk @ {_GIT_SOURCE}")
+    pins = sdk_contract.declared_sdk_pins("arbitrary-provider-package")
+    assert set(pins) == {"privacy-sdk"}
+    pin = pins["privacy-sdk"]
+    assert pin.version == _FULL_COMMIT
+    assert pin.specifier == ""
+    assert pin.git_source == _GIT_SOURCE
+
+
+def test_installed_commit_pinned_sdk_matches_declared_source(monkeypatch):
+    _declare_git_sdk(monkeypatch, f"privacy-sdk @ {_GIT_SOURCE}")
+    monkeypatch.setattr(sdk_contract.metadata, "version", lambda name: "99.111.0")
+    monkeypatch.setattr(
+        sdk_contract, "_installed_direct_record", lambda name: _git_direct_record()
+    )
+    sdk_contract.assert_installed_sdk_pins(
+        "arbitrary-provider-package", ["privacy-sdk"]
+    )
+
+
+def test_installed_commit_pinned_sdk_matches_declared_subdirectory(monkeypatch):
+    requirement = f"privacy-sdk @ {_GIT_SOURCE}#subdirectory=pkg"
+    _declare_git_sdk(monkeypatch, requirement)
+    monkeypatch.setattr(sdk_contract.metadata, "version", lambda name: "99.111.0")
+    monkeypatch.setattr(
+        sdk_contract,
+        "_installed_direct_record",
+        lambda name: _git_direct_record(subdirectory="pkg"),
+    )
+    sdk_contract.assert_installed_sdk_pins(
+        "arbitrary-provider-package", ["privacy-sdk"]
+    )
+
+
+def test_installed_commit_pinned_sdk_refuses_commit_mismatch(monkeypatch):
+    _declare_git_sdk(monkeypatch, f"privacy-sdk @ {_GIT_SOURCE}")
+    monkeypatch.setattr(sdk_contract.metadata, "version", lambda name: "99.111.0")
+    monkeypatch.setattr(
+        sdk_contract,
+        "_installed_direct_record",
+        lambda name: _git_direct_record(commit=_OTHER_COMMIT),
+    )
+    with pytest.raises(AssertionError, match="does not match .* pin"):
+        sdk_contract.assert_installed_sdk_pins(
+            "arbitrary-provider-package", ["privacy-sdk"]
+        )
+
+
+@pytest.mark.parametrize(
+    ("case", "installed"),
+    [
+        (
+            "different repository",
+            _git_direct_record(
+                url="https://example.invalid/provider/fork.git", subdirectory="pkg"
+            ),
+        ),
+        # A missing subdirectory builds a different tree.
+        ("missing subdirectory", _git_direct_record()),
+    ],
+)
+def test_installed_commit_pinned_sdk_refuses_provenance_mismatch(
+    monkeypatch, case, installed
+):
+    requirement = f"privacy-sdk @ {_GIT_SOURCE}#subdirectory=pkg"
+    _declare_git_sdk(monkeypatch, requirement)
+    monkeypatch.setattr(sdk_contract.metadata, "version", lambda name: "99.111.0")
+    monkeypatch.setattr(
+        sdk_contract,
+        "_installed_direct_record",
+        lambda name: installed,
+    )
+    with pytest.raises(AssertionError, match="no Git provenance matching"):
+        sdk_contract.assert_installed_sdk_pins(
+            "arbitrary-provider-package", ["privacy-sdk"]
+        )
+
+
+def test_installed_commit_pinned_sdk_refuses_non_git_provenance(monkeypatch):
+    _declare_git_sdk(monkeypatch, f"privacy-sdk @ {_GIT_SOURCE}")
+    monkeypatch.setattr(sdk_contract.metadata, "version", lambda name: "99.111.0")
+    monkeypatch.setattr(
+        sdk_contract,
+        "_installed_direct_record",
+        lambda name: {"url": "https://example.invalid/privacy.whl"},
+    )
+    with pytest.raises(AssertionError, match="no Git provenance matching"):
+        sdk_contract.assert_installed_sdk_pins(
+            "arbitrary-provider-package", ["privacy-sdk"]
+        )
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "git+https://example.invalid/provider/sdk.git@main",
+        "git+https://example.invalid/provider/sdk.git@develop",
+        "git+https://example.invalid/provider/sdk.git@v1.2.3",
+        f"git+https://example.invalid/provider/sdk.git@{_FULL_COMMIT[:8]}",
+        "git+https://example.invalid/provider/sdk.git",
+    ],
+)
+def test_git_requirements_without_a_full_commit_stay_rejected(monkeypatch, source):
+    _declare_git_sdk(monkeypatch, f"privacy-sdk @ {source}")
+    with pytest.raises(AssertionError, match="needs a full commit pin"):
+        sdk_contract.declared_sdk_pins("arbitrary-provider-package")
+
+
+def test_commit_pin_and_index_pin_for_one_sdk_conflict(monkeypatch):
+    monkeypatch.setattr(
+        sdk_contract.metadata,
+        "distribution",
+        lambda name: SimpleNamespace(
+            requires=[f"privacy-sdk @ {_GIT_SOURCE}", "privacy-sdk==99.111.0"]
+        ),
+    )
+    with pytest.raises(AssertionError, match="conflicting SDK requirement"):
+        sdk_contract.declared_sdk_pins("arbitrary-provider-package")
+
+
+def test_installed_index_pin_still_matches_by_version(monkeypatch):
+    monkeypatch.setattr(
+        sdk_contract.metadata,
+        "distribution",
+        lambda name: SimpleNamespace(requires=["privacy-sdk==99.111.0"]),
+    )
+    monkeypatch.setattr(sdk_contract.metadata, "version", lambda name: "99.111.0")
+    monkeypatch.setattr(sdk_contract, "_installed_direct_record", lambda name: None)
+    sdk_contract.assert_installed_sdk_pins(
+        "arbitrary-provider-package", ["privacy-sdk"]
+    )
 
 
 @pytest.mark.parametrize(
