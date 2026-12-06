@@ -697,12 +697,13 @@ class TestReproducibilityEvidence:
         self._data = _load_pyproject()
         self._project = self._data["project"]
 
-    def test_single_base_dependency(self) -> None:
+    def test_base_dependencies(self) -> None:
         """Base install should have exactly the known required dependencies.
 
         PyYAML was added for strict YAML loading; msgspec is the core
         serialisation library; termaid renders the default terminal route
-        graph.  The package-name set is the invariant
+        graph; packaging evaluates PEP 508 requirements and markers for source
+        overlays. The package-name set is the invariant
         (it prevents accidental dependency creep); versions are exact
         pins maintained by Renovate (``rangeStrategy: pin``) and are
         intentionally not asserted here, so pin bumps need no test edit.
@@ -711,9 +712,10 @@ class TestReproducibilityEvidence:
         names = {_dep_name(d) for d in deps}
         assert names == {
             "msgspec",
+            "packaging",
             "pyyaml",
             "termaid",
-        }, f"Base dependencies changed: expected {{msgspec, pyyaml, termaid}}, got {names}"
+        }, f"Base dependencies changed: expected {{msgspec, packaging, pyyaml, termaid}}, got {names}"
         unpinned = [d for d in deps if "==" not in d]
         assert not unpinned, (
             f"Base dependencies must be exact pins (Renovate-maintained): "

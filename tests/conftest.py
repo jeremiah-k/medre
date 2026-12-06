@@ -41,6 +41,12 @@ from medre.core.storage.sqlite.storage import SQLiteStorage
 # `isolated_config_env` directly or activate it with module-level
 # ``pytest.mark.usefixtures`` markers.
 from tests.helpers.config_env import isolated_config_env  # noqa: F401
+from tests.helpers.source_overlay_env import (  # noqa: F401
+    home,
+    installation,
+    installed_commits,
+    managed_tool,
+)
 from tests.helpers.storage_outbox import admit_default_event
 
 # ---------------------------------------------------------------------------

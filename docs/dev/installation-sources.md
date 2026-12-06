@@ -53,6 +53,44 @@ A local checkout can be an installed snapshot or editable. See
 [source switching](../ops/package-management.md#switch-installed-package-sources)
 for execution, scopes and complete examples.
 
+## Hand an in-development stack to a tester
+
+Produce an overlay file from the developer's installation, edit the entries
+under test, and hand it to the tester. A full capture names all explicit
+requirements; it can therefore move packages on a tester whose installation
+differs. For a narrow test, remove entries that should remain at the tester's
+installed sources.
+
+Developer:
+
+```bash
+medre sources capture --output overlay-baseline.yaml
+# Edit only the entries under test; remove other entries for a narrow overlay.
+```
+
+Tester: before applying an overlay that names core, save the original
+installer request separately. A replacement core may predate the source-state
+commands; if it does not provide `sources restore`, replay the original
+request using the original installer.
+
+```bash
+medre sources overlay overlay-baseline.yaml --dry-run
+medre sources overlay overlay-baseline.yaml
+medre sources show
+medre sources restore
+```
+
+`capture` pins Git requirements to their installed commits. Applying an
+unedited file is a no-op on its originating installation, not necessarily
+on another host. Inspect the preview before applying. Named local paths
+require the corresponding files on the tester's host. On a uv tool install
+the receipt stays authoritative; pipx and supported plain virtual
+environments use uv with MEDRE's installation-bound record. For a plain
+venv, pass `--allow-in-place` on state-changing commands and previews,
+including restore, after confirming it is not owned by a deployment project. Windows
+source-state mutations are unsupported. See
+[the operator procedure](../ops/package-management.md#releases-main-or-an-overlay).
+
 ## Requested intent and resolved state
 
 Source catalogs configure aliases and explicit synchronization preferences.
