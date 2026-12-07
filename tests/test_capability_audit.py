@@ -136,7 +136,7 @@ def _get_real_caps(transport: str) -> AdapterCapabilities | None:
                 return None
             raise
         return _MESHCORE_CAPS_BASE
-    if transport in {"xmpp", "chatmail", "simplexchat", "bitchat"}:
+    if transport in {"xmpp", "chatmail", "simplexchat", "bitchat", "irc"}:
         try:
             return default_provider_capabilities(transport)
         except ImportError as exc:
@@ -179,6 +179,7 @@ def _get_fake_caps(transport: str) -> AdapterCapabilities:
         "telegram",
         "discord",
         "bitchat",
+        "irc",
     }:
         spec = get_adapter_spec(transport)
         assert spec is not None and spec.fake_adapter is not None

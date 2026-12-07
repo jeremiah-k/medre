@@ -122,7 +122,14 @@ def _get_adapter_capabilities(transport: str) -> AdapterCapabilities:
             pytest.skip("Bitchat provider is outside this adapter selection")
         pytest.fail("Installed medre-adapter-bitchat did not register its provider")
 
-    if transport in {"xmpp", "chatmail", "simplexchat", "bitchat"}:
+    if transport == "irc" and get_adapter_spec(transport) is None:
+        try:
+            distribution("medre-adapter-irc")
+        except PackageNotFoundError:
+            pytest.skip("IRC provider is outside this adapter selection")
+        pytest.fail("Installed medre-adapter-irc did not register its provider")
+
+    if transport in {"xmpp", "chatmail", "simplexchat", "bitchat", "irc"}:
         try:
             capabilities = default_provider_capabilities(transport)
         except ImportError as exc:
@@ -161,12 +168,21 @@ def _get_adapter_capabilities(transport: str) -> AdapterCapabilities:
 # ---------------------------------------------------------------------------
 
 
+#: Providers documented in the transport profiles ahead of their release.
+#: An entry here has a profile page and a capability declaration bound to its
+#: provider package, but no curated compatibility pin: the distribution is
+#: unpublished, so release registration adds it to the compatibility snapshot.
+UNRELEASED_DOCUMENTED_PROVIDERS = frozenset({"irc"})
+
+
 def test_profiles_cover_qualified_providers() -> None:
     """Every provider in the compatibility selection has a capability contract."""
     providers = json.loads(
         (PROFILES_DIR.parents[2] / ".github" / "adapter-compatibility.json").read_text()
     )
-    assert set(TRANSPORTS) == {provider["transport"] for provider in providers}
+    qualified = {provider["transport"] for provider in providers}
+    assert not qualified & UNRELEASED_DOCUMENTED_PROVIDERS
+    assert set(TRANSPORTS) == qualified | UNRELEASED_DOCUMENTED_PROVIDERS
 
 
 @pytest.mark.parametrize("transport", TRANSPORTS)

@@ -9,15 +9,16 @@ Follow **Before you begin**, **Set up**, and **Verify** for your adapter. When
 both connections are ready, use [Getting Started](../getting-started.md#4-choose-which-conversations-to-connect)
 to connect their conversations.
 
-| Adapter                        | Prepare                                         | Room, chat, or channel value                   |
-| ------------------------------ | ----------------------------------------------- | ---------------------------------------------- |
-| [Matrix](matrix.md)            | Dedicated account, joined rooms, optional E2EE  | Canonical room ID, such as `!room:example.org` |
-| [Meshtastic](meshtastic.md)    | Serial, TCP or BLE node and radio channels      | Channel index, such as `0`                     |
-| [MeshCore](meshcore.md)        | Companion node, contacts and channels           | Configured channel or contact                  |
-| [LXMF](lxmf.md)                | Reticulum configuration and persistent identity | LXMF destination hash                          |
-| [XMPP](xmpp.md)                | TLS account, allowed MUC rooms and peers        | Bare room or contact JID                       |
-| [Chatmail](chatmail.md)        | Dedicated account and accepted chats            | Profile-local decimal chat ID                  |
-| [SimpleX Chat](simplexchat.md) | Dedicated profile and active conversations      | Profile-local `group:ID` or `contact:ID`       |
+| Adapter                        | Prepare                                                             | Room, chat, or channel value                   |
+| ------------------------------ | ------------------------------------------------------------------- | ---------------------------------------------- |
+| [Matrix](matrix.md)            | Dedicated account, joined rooms, optional E2EE                      | Canonical room ID, such as `!room:example.org` |
+| [Meshtastic](meshtastic.md)    | Serial, TCP or BLE node and radio channels                          | Channel index, such as `0`                     |
+| [MeshCore](meshcore.md)        | Companion node, contacts and channels                               | Configured channel or contact                  |
+| [LXMF](lxmf.md)                | Reticulum configuration and persistent identity                     | LXMF destination hash                          |
+| [XMPP](xmpp.md)                | TLS account, allowed MUC rooms and peers                            | Bare room or contact JID                       |
+| [Chatmail](chatmail.md)        | Dedicated account and accepted chats                                | Profile-local decimal chat ID                  |
+| [SimpleX Chat](simplexchat.md) | Dedicated profile and active conversations                          | Profile-local `group:ID` or `contact:ID`       |
+| [IRC](irc.md)                  | Repository checkout, TLS account with SASL, and configured channels | Configured channel, such as `#medre`           |
 
 Use `medre adapters` to inspect the installed adapters. A generated
 `medre config sample` includes their SDK-free fakes. A fake smoke test checks
