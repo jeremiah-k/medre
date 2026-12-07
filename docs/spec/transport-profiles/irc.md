@@ -27,29 +27,29 @@ failure so core retries a line the server may have missed.
 
 ## Configuration Fields
 
-| Field                       | Type             | Default      | Description                                                                          |
-| --------------------------- | ---------------- | ------------ | ------------------------------------------------------------------------------------ |
-| `adapter_id`                | `str`            | _(required)_ | Unique adapter instance identifier                                                    |
-| `server`                    | `str`            | _(required)_ | IRC server hostname; TLS is always on                                                 |
-| `channels`                  | `tuple[str,...]` | _(required)_ | Exact configured channel spellings; the only routable destinations                    |
-| `port`                      | `int`            | `6697`       | TLS server port                                                                       |
-| `nickname`                  | `str`            | `"medre"`    | Bot nickname; a refused nickname without an accepted fallback stops the adapter       |
-| `fallback_nicknames`        | `tuple[str,...]` | `()`         | Ordered fallbacks tried before the nickname is reported exhausted                     |
-| `sasl_mechanism`            | `str`            | `"PLAIN"`    | `PLAIN` (username and password) or `EXTERNAL` (TLS client certificate)                |
-| `sasl_username`             | `str`            | `""`         | SASL PLAIN account; sensitive deployment state                                        |
-| `sasl_password`             | `str`            | `""`         | SASL PLAIN password; sensitive — supply through an environment override               |
-| `tls_client_cert`           | `str`            | `""`         | Client certificate path; required together with `tls_client_key` for `EXTERNAL`       |
-| `tls_client_key`            | `str`            | `""`         | Client key path; sensitive — never exposed in diagnostics/logs/errors                 |
-| `connect_timeout_seconds`   | `float`          | `30.0`       | Bounded startup time for the connection, SASL, and the first channel joins            |
-| `reconnect_delay_seconds`   | `float`          | `5.0`        | Base delay of the bounded reconnect and join-retry backoff                            |
-| `reconnect_max_delay_seconds` | `float`        | `60.0`       | Backoff ceiling                                                                       |
-| `send_timeout_seconds`      | `float`          | `8.0`        | Bound for a pace slot and the write; the echo window is separate                      |
-| `send_pace_seconds`         | `float`          | `1.0`        | Minimum spacing between outbound wire lines                                           |
-| `echo_window_seconds`       | `float`          | `5.0`        | How long a write waits for its correlated echo                                        |
-| `max_text_bytes`            | `int`            | `440`        | UTF-8 byte budget for outbound bodies inside the 512-byte wire line                   |
-| `inbound_queue_size`        | `int`            | `100`        | Bounded ingress queue depth; overflow drops with a counted warning                    |
-| `origin_label`              | `str`            | `""`         | Platform-neutral operator-defined source label for relay prefixes                     |
-| `relay_prefix`              | `str \| None`    | `None`       | Composed attribution by default, empty to disable, or a strict custom template        |
+| Field                         | Type             | Default      | Description                                                                     |
+| ----------------------------- | ---------------- | ------------ | ------------------------------------------------------------------------------- |
+| `adapter_id`                  | `str`            | _(required)_ | Unique adapter instance identifier                                              |
+| `server`                      | `str`            | _(required)_ | IRC server hostname; TLS is always on                                           |
+| `channels`                    | `tuple[str,...]` | _(required)_ | Exact configured channel spellings; the only routable destinations              |
+| `port`                        | `int`            | `6697`       | TLS server port                                                                 |
+| `nickname`                    | `str`            | `"medre"`    | Bot nickname; a refused nickname without an accepted fallback stops the adapter |
+| `fallback_nicknames`          | `tuple[str,...]` | `()`         | Ordered fallbacks tried before the nickname is reported exhausted               |
+| `sasl_mechanism`              | `str`            | `"PLAIN"`    | `PLAIN` (username and password) or `EXTERNAL` (TLS client certificate)          |
+| `sasl_username`               | `str`            | `""`         | SASL PLAIN account; sensitive deployment state                                  |
+| `sasl_password`               | `str`            | `""`         | SASL PLAIN password; sensitive — supply through an environment override         |
+| `tls_client_cert`             | `str`            | `""`         | Client certificate path; required together with `tls_client_key` for `EXTERNAL` |
+| `tls_client_key`              | `str`            | `""`         | Client key path; sensitive — never exposed in diagnostics/logs/errors           |
+| `connect_timeout_seconds`     | `float`          | `30.0`       | Bounded startup time for the connection, SASL, and the first channel joins      |
+| `reconnect_delay_seconds`     | `float`          | `5.0`        | Base delay of the bounded reconnect and join-retry backoff                      |
+| `reconnect_max_delay_seconds` | `float`          | `60.0`       | Backoff ceiling                                                                 |
+| `send_timeout_seconds`        | `float`          | `8.0`        | Bound for a pace slot and the write; the echo window is separate                |
+| `send_pace_seconds`           | `float`          | `1.0`        | Minimum spacing between outbound wire lines                                     |
+| `echo_window_seconds`         | `float`          | `5.0`        | How long a write waits for its correlated echo                                  |
+| `max_text_bytes`              | `int`            | `440`        | UTF-8 byte budget for outbound bodies inside the 512-byte wire line             |
+| `inbound_queue_size`          | `int`            | `100`        | Bounded ingress queue depth; overflow drops with a counted warning              |
+| `origin_label`                | `str`            | `""`         | Platform-neutral operator-defined source label for relay prefixes               |
+| `relay_prefix`                | `str \| None`    | `None`       | Composed attribution by default, empty to disable, or a strict custom template  |
 
 Channel names occupy at most 50 UTF-8 bytes. A body that no longer fits the
 512-byte wire line is refused before any write; the renderer truncates to the

@@ -110,22 +110,22 @@ participant.
 
 ## Options
 
-| Key                           | Default                        | What it changes                                                  | When to touch it                                   |
-| ----------------------------- | ------------------------------ | ---------------------------------------------------------------- | -------------------------------------------------- |
-| `channels`                    | _(required)_                   | The allowlisted, routable channel spellings                      | Every bridged channel                              |
-| `server` / `port`             | _(required)_ / `6697`          | TLS network endpoint                                             | Any network                                        |
-| `nickname`                    | `medre`                        | Bot nickname, with `fallback_nicknames` behind it                | Collisions on the network                          |
-| `sasl_mechanism`              | `PLAIN`                        | `PLAIN` (username and password) or `EXTERNAL` (client cert)      | Account policy                                     |
-| `connect_timeout_seconds`     | `30.0`                         | Bound for registration and the first channel joins               | Slow networks                                      |
-| `reconnect_delay_seconds`     | `5.0`                          | Base of the bounded reconnect and join-retry backoff             | Network-directed pacing                            |
-| `reconnect_max_delay_seconds` | `60.0`                         | Backoff ceiling                                                  | Long outages                                       |
-| `send_pace_seconds`           | `1.0`                          | Spacing between outbound wire lines                              | Flood thresholds                                   |
-| `send_timeout_seconds`        | `8.0`                          | Bound for a pace slot and the write                              | Slow peers                                         |
-| `echo_window_seconds`         | `5.0`                          | How long a write waits for its correlated echo                   | Quiet channels                                     |
-| `max_text_bytes`              | `440`                          | UTF-8 byte budget inside the 512-byte wire line                  | Budget tuning                                      |
-| `inbound_queue_size`          | `100`                          | Adapter-local inbound queue capacity                             | Bursty channels                                    |
-| `origin_label`                | empty                          | Prefix identifying this origin on the other side                 | Labeling in mixed bridges                          |
-| `relay_prefix`                | composed attribution           | `""` disables the prefix; a template overrides it                | Custom presentation                                |
+| Key                           | Default               | What it changes                                             | When to touch it          |
+| ----------------------------- | --------------------- | ----------------------------------------------------------- | ------------------------- |
+| `channels`                    | _(required)_          | The allowlisted, routable channel spellings                 | Every bridged channel     |
+| `server` / `port`             | _(required)_ / `6697` | TLS network endpoint                                        | Any network               |
+| `nickname`                    | `medre`               | Bot nickname, with `fallback_nicknames` behind it           | Collisions on the network |
+| `sasl_mechanism`              | `PLAIN`               | `PLAIN` (username and password) or `EXTERNAL` (client cert) | Account policy            |
+| `connect_timeout_seconds`     | `30.0`                | Bound for registration and the first channel joins          | Slow networks             |
+| `reconnect_delay_seconds`     | `5.0`                 | Base of the bounded reconnect and join-retry backoff        | Network-directed pacing   |
+| `reconnect_max_delay_seconds` | `60.0`                | Backoff ceiling                                             | Long outages              |
+| `send_pace_seconds`           | `1.0`                 | Spacing between outbound wire lines                         | Flood thresholds          |
+| `send_timeout_seconds`        | `8.0`                 | Bound for a pace slot and the write                         | Slow peers                |
+| `echo_window_seconds`         | `5.0`                 | How long a write waits for its correlated echo              | Quiet channels            |
+| `max_text_bytes`              | `440`                 | UTF-8 byte budget inside the 512-byte wire line             | Budget tuning             |
+| `inbound_queue_size`          | `100`                 | Adapter-local inbound queue capacity                        | Bursty channels           |
+| `origin_label`                | empty                 | Prefix identifying this origin on the other side            | Labeling in mixed bridges |
+| `relay_prefix`                | composed attribution  | `""` disables the prefix; a template overrides it           | Custom presentation       |
 
 ## Troubleshooting
 
