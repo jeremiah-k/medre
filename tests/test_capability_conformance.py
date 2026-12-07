@@ -171,8 +171,9 @@ def _get_adapter_capabilities(transport: str) -> AdapterCapabilities:
 #: Providers documented in the transport profiles ahead of their release.
 #: An entry here has a profile page and a capability declaration bound to its
 #: provider package, but no curated compatibility pin: the distribution is
-#: unpublished, so release registration adds it to the compatibility snapshot.
-UNRELEASED_DOCUMENTED_PROVIDERS = frozenset({"irc"})
+#: unpublished, so release registration empties the entry and adds the
+#: transport to the compatibility snapshot.
+UNRELEASED_DOCUMENTED_PROVIDERS = frozenset()
 
 
 def test_profiles_cover_qualified_providers() -> None:

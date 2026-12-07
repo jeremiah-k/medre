@@ -28,6 +28,7 @@ _SNAPSHOT_TRANSPORTS = {
     "telegram",
     "discord",
     "bitchat",
+    "irc",
 }
 
 

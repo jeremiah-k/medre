@@ -99,6 +99,14 @@
       "reported_native_evidence": "backend interoperability and adapter local send and release observations documented in the provider's BACKEND.md",
       "outside_reported_scope": "independent native peer receipt at the compatibility revision and sustained operation",
       "scope": "historical backend observations scoped to the revisions recorded by the provider"
+    },
+    {
+      "transport": "irc",
+      "compatibility_ref_source": ".github/adapter-compatibility.json",
+      "historical_substrate": "none; provider registered without historical native campaigns",
+      "reported_native_evidence": "none reported",
+      "outside_reported_scope": "independent native peer receipt and sustained operation",
+      "scope": "registration-time entry; do not infer later source revision qualification"
     }
   ],
   "qualification_runs": [
