@@ -73,11 +73,28 @@ between PyPI, Git, and local builds.
 
 ## What to expect
 
-A relayed message can show up as `[MT] River: Meet at the trailhead` so a Matrix
-reader knows who sent it and where it came from. Set a source label when you
-bridge several channels from one network. The destination's `relay_prefix`
-controls how that attribution appears. On short radio links, the prefix and
-message share the same byte budget.
+A relayed message carries its origin with it. With several adapters bridged,
+delivered lines look like:
+
+```text
+[MT] Alice: Meet at the trailhead
+[MC] Bob: Copy, coming down the west ridge
+[MA] Alice: Heading up from the south gate around six
+```
+
+The two-letter tag is the origin code core composes for a known foreign
+source.
+
+Set a source label when you bridge several channels from one network: on a
+tagged foreign line the label joins the sender as
+`[MT] Alice/Your MT Groupname: Meet at the trailhead`, while a same-transport
+route keeps the bare sender — no tag and no label — unless the destination's
+`relay_prefix` template adds them. That template overrides the composed
+default, and an empty `relay_prefix` disables the prefix. On radio targets the
+tagged composed prefix truncates the sender to five characters, while an
+untagged same-transport relay keeps the short sender name untruncated (a
+MeshCore line without a contact label falls back to its public-key prefix);
+the prefix and message share the same byte budget.
 
 MEDRE records what happened at each destination. A chat server accepting a
 message and a radio taking a packet for transmission are different results.
