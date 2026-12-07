@@ -112,6 +112,7 @@ _ORIGIN_CODES: dict[str, str] = {
     "xmpp": "XM",
     "simplexchat": "SC",
     "chatmail": "CM",
+    "irc": "IR",
 }
 
 
