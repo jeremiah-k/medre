@@ -16,6 +16,7 @@ adapter does not imply that its network supports every message feature.
 | [Telegram](telegram.md)        | Allowed chats and forum topics             | [JSON](telegram-capabilities.json)    |
 | [Discord](discord.md)          | Allowed guild text channels                | [JSON](discord-capabilities.json)     |
 | [Bitchat](bitchat.md)          | One public mesh channel                    | [JSON](bitchat-capabilities.json)     |
+| [IRC](irc.md)                  | Configured channels                        | [JSON](irc-capabilities.json)         |
 
 Capability declarations describe default instances. Configuration can further
 restrict behavior or change a text budget; the adapter's reported capabilities
