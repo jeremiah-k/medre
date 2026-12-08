@@ -11,14 +11,14 @@ to connect their conversations.
 
 | Adapter                        | Prepare                                                             | Room, chat, or channel value                   |
 | ------------------------------ | ------------------------------------------------------------------- | ---------------------------------------------- |
-| [Matrix](matrix.md)            | Dedicated account, joined rooms, optional E2EE                      | Canonical room ID, such as `!room:example.org` |
-| [Meshtastic](meshtastic.md)    | Serial, TCP or BLE node and radio channels                          | Channel index, such as `0`                     |
-| [MeshCore](meshcore.md)        | Companion node, contacts and channels                               | Configured channel or contact                  |
-| [LXMF](lxmf.md)                | Reticulum configuration and persistent identity                     | LXMF destination hash                          |
-| [XMPP](xmpp.md)                | TLS account, allowed MUC rooms and peers                            | Bare room or contact JID                       |
 | [Chatmail](chatmail.md)        | Dedicated account and accepted chats                                | Profile-local decimal chat ID                  |
-| [SimpleX Chat](simplexchat.md) | Dedicated profile and active conversations                          | Profile-local `group:ID` or `contact:ID`       |
 | [IRC](irc.md)                  | Repository checkout, TLS account with SASL, and configured channels | Configured channel, such as `#medre`           |
+| [LXMF](lxmf.md)                | Reticulum configuration and persistent identity                     | LXMF destination hash                          |
+| [Matrix](matrix.md)            | Dedicated account, joined rooms, optional E2EE                      | Canonical room ID, such as `!room:example.org` |
+| [MeshCore](meshcore.md)        | Companion node, contacts and channels                               | Configured channel or contact                  |
+| [Meshtastic](meshtastic.md)    | Serial, TCP or BLE node and radio channels                          | Channel index, such as `0`                     |
+| [SimpleX Chat](simplexchat.md) | Dedicated profile and active conversations                          | Profile-local `group:ID` or `contact:ID`       |
+| [XMPP](xmpp.md)                | TLS account, allowed MUC rooms and peers                            | Bare room or contact JID                       |
 
 Use `medre adapters` to inspect the installed adapters. A generated
 `medre config sample` includes their SDK-free fakes. A fake smoke test checks
@@ -37,6 +37,6 @@ compatible core and adapter revisions in a
 
 | Adapter                                                                                  | Prepare                                                                   | Route context                          |
 | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------- |
-| [Telegram](https://github.com/jeremiah-k/medre-adapter-telegram/blob/main/docs/setup.md) | Bot token and an allowed chat or forum topic                              | Chat ID or `CHAT_ID/TOPIC_ID`          |
-| [Discord](https://github.com/jeremiah-k/medre-adapter-discord/blob/main/docs/setup.md)   | Bot token, message-content intent, and an allowed guild text channel      | Channel snowflake ID                   |
 | [Bitchat](https://github.com/jeremiah-k/medre-adapter-bitchat/blob/main/docs/BACKEND.md) | A qualified Witchat headless executable and Bluetooth access for live BLE | Public mesh channel, typically `#mesh` |
+| [Discord](https://github.com/jeremiah-k/medre-adapter-discord/blob/main/docs/setup.md)   | Bot token, message-content intent, and an allowed guild text channel      | Channel snowflake ID                   |
+| [Telegram](https://github.com/jeremiah-k/medre-adapter-telegram/blob/main/docs/setup.md) | Bot token and an allowed chat or forum topic                              | Chat ID or `CHAT_ID/TOPIC_ID`          |
