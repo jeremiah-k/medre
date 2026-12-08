@@ -1822,3 +1822,58 @@ timestamp; the heartbeat MUST NOT initiate sampling to populate it. Known
 startup route counts remain available during stopping and terminal phases.
 The registered count is available as soon as route registration completes.
 The blocked count requires a startup readiness result.
+
+### Status-file probe consumers
+
+`medre probe` is the reference read-only consumer of a runtime status file.
+It MUST remain stdlib-only: evaluating a status file MUST NOT import adapter
+providers, SDKs, configuration loading, secrets, or storage, and MUST NOT
+open, poll, or write anything other than the selected status file. Consumers
+MUST open, read, and close the file in one bounded step.
+
+The evaluator MUST reject, fail-closed, and treat as unavailable:
+
+1. Missing, symlinked, non-regular, oversized, unreadable, or malformed
+   (non-UTF-8, non-JSON, NaN/Infinity) documents.
+2. Documents whose `schema` is not exactly `medre.runtime-status.v1`, whose
+   key set differs from the frozen schema, or whose values violate any frozen
+   schema invariant, including the `health_scope` conditional rules and
+   `startup_routes_blocked` exceeding `startup_routes_registered`.
+3. Heartbeats older than the consumer's freshness budget or dated more than a
+   small tolerated skew ahead of the local clock.
+4. Observations that predate the current container's PID 1 start time or the
+   heartbeat `process_id`'s current kernel process start time when `/proc`
+   exposes them, and heartbeat process IDs that no longer exist on POSIX
+   hosts. On Linux containers with `/proc`, this fence prevents a restarted
+   container from qualifying on its predecessor's surviving status file even
+   when the directory persists across container restarts.
+
+Probe modes MUST measure distinct operator signals and MUST NOT be merged:
+
+- **Liveness** measures process progress: a fresh heartbeat in the `running`
+  or `stopping` phase. It MUST NOT fail on `runtime_health` values, blocked
+  startup routes, or unavailable route counts, so an upstream outage or
+  degraded adapter never triggers a restart loop.
+- **Startup** waits for a fresh `running` heartbeat with at least one started
+  adapter. A progressing `starting` heartbeat is diagnostic evidence during
+  the bounded startup interval, not success.
+- **Readiness** confirms a usable running bridge: the liveness-eligible
+  `running` phase plus at least one started adapter, non-`failed` runtime
+  health, and startup routes that are registered with none blocked. Zero
+  registered routes, any blocked routes, or unavailable runtime health fail
+  readiness while liveness stays green. An operator opt-in MAY additionally
+  require `runtime_health == "healthy"` and/or retained adapter health
+  observed within its own freshness limit; retained-health freshness applies
+  only to the `retained` scope and its observations MUST also satisfy the
+  process-lifetime fence.
+
+The startup route counts are startup-derived expanded-route counts. They
+describe registration-time eligibility, not current per-route delivery
+health; readiness MUST present them with that scope.
+
+`medre run` and `medre probe` MAY select the status file through the
+`MEDRE_STATUS_FILE` environment variable when `--status-file` is omitted;
+an explicit `--status-file` value always wins. The variable selects an
+output or observation path only: it is discovery, not a config-field
+override, and MUST NOT alter parsed configuration values. Empty or
+whitespace-only values select nothing.

@@ -130,7 +130,10 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
         "--status-file",
         default=None,
         metavar="PATH",
-        help="Publish a content-free runtime heartbeat to a dedicated JSON file",
+        help=(
+            "Publish a content-free runtime heartbeat to a dedicated JSON file "
+            "(default: MEDRE_STATUS_FILE environment variable)"
+        ),
     )
 
     # config (with sub-subcommands)
@@ -1247,6 +1250,9 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
     )
 
     from .help_navigation import describe_defaults
+    from .probe_commands import register_probe_parser
+
+    register_probe_parser(sub)
 
     describe_defaults(parser)
     return parser
@@ -1259,6 +1265,14 @@ def main(argv: list[str] | None = None) -> None:
     arguments, help_only = help_request(
         list(argv) if argv is not None else sys.argv[1:]
     )
+    if arguments and arguments[0] == "probe" and not help_only:
+        # medre probe is the container health-check fast path: parse and run
+        # directly so adapter CLI registration and heavyweight imports never
+        # execute for the probe invocation.
+        from .probe_commands import run_probe_cli
+
+        run_probe_cli(arguments[1:])
+        return
     package_actions = {"sources", "install", "remove", "upgrade", "update", "reset"}
     adapter_action = None
     if arguments and arguments[0] == "adapters":
@@ -1273,14 +1287,19 @@ def main(argv: list[str] | None = None) -> None:
         arguments[0] in {"init", "upgrade", "update", "sources"}
         or (arguments[0] == "adapters" and adapter_action in package_actions)
     )
-    # Updating/removing a broken provider and read-only readiness MUST NOT
-    # import optional provider CLI modules (which may load native SDKs).
+    # Updating/removing a broken provider, read-only readiness, and probe
+    # MUST NOT import optional provider CLI modules (which may load native SDKs).
     offline_readiness = bool(arguments) and arguments[0] == "readiness"
+    offline_probe = bool(arguments) and arguments[0] == "probe"
     offline_preview = arguments[:2] == ["config", "preview-message"]
     offline_native = arguments[:2] == ["config", "native"]
     parser = _build_parser(
         include_adapter_cli=not (
-            managing_packages or offline_readiness or offline_preview or offline_native
+            managing_packages
+            or offline_readiness
+            or offline_probe
+            or offline_preview
+            or offline_native
         )
     )
     if help_only:
