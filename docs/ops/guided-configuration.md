@@ -199,9 +199,9 @@ medre config bridge --config connections.yaml --output bridge.yaml \
 ```
 
 `medre routes plan` then shows `bridge` with forward and reverse legs and
-`bridge_oneway` with a single forward-only leg. A derived group route is
-replaced together with the main route under `--replace-route`; without that
-flag an existing derived route ID is rejected like any existing route.
+`bridge_oneway` with a single forward-only leg. To replace an existing
+derived group, review its contents and pass `--replace-derived-routes`
+along with `--replace-route` and the group's replacement mappings.
 Re-running a replacement without the one-way flags leaves the previous
 `<route-id>_oneway` route in the file — remove or edit it manually if it is
 no longer wanted.

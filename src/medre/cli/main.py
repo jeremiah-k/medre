@@ -208,6 +208,11 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
         help="Replace an existing guided text route by --route-id in a NEW output file",
     )
     bridge_p.add_argument(
+        "--replace-derived-routes",
+        action="store_true",
+        help="Also replace existing routes named by the supplied one-way mapping groups",
+    )
+    bridge_p.add_argument(
         "--preview", action="store_true", help="Validate and preview without writing"
     )
     bridge_p.add_argument(

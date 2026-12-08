@@ -125,6 +125,7 @@ class BridgeRequest:
     replace_route: bool = False
     one_way_contexts: tuple[tuple[str, str], ...] = ()
     reverse_only_contexts: tuple[tuple[str, str], ...] = ()
+    replace_derived_routes: bool = False
 
 
 @dataclass(frozen=True)
@@ -142,11 +143,10 @@ def precheck_bridge(
 
     Checks that both endpoints exist and are enabled, that the endpoints
     differ, that each route ID the draft would write is unused (or exists
-    for explicit replacement of the main route; a derived one-way or
-    reverse-only group route is replaced when it exists and created when
-    it does not), and — unless *require_contexts* is
-    False — that at least one context mapping is supplied. Importable and
-    callable without running the full draft; :func:`draft_bridge` calls it
+    for explicit replacement of the main route or a derived mapping group),
+    and that at least one context mapping is supplied when *require_contexts*
+    is true. Importable and callable without running the full draft.
+    :func:`draft_bridge` calls it
     before any context-level validation so callers can reject structural
     mistakes before collecting contexts.
     """
@@ -165,11 +165,20 @@ def precheck_bridge(
         raise ConfigValidationError(
             f"Cannot replace missing route {request.route_id!r}"
         )
+    if request.replace_derived_routes and not request.replace_route:
+        raise ConfigValidationError("--replace-derived-routes requires --replace-route")
     route_ids = {route.route_id for route in config.routes.routes}
     groups = _direction_groups(request)
     for index, group in enumerate(groups):
-        if index > 0 and group.route_id in route_ids and not request.replace_route:
-            raise ConfigValidationError(f"Route {group.route_id!r} already exists")
+        if (
+            index > 0
+            and group.route_id in route_ids
+            and not request.replace_derived_routes
+        ):
+            raise ConfigValidationError(
+                f"Route {group.route_id!r} already exists; use "
+                "--replace-derived-routes to replace it explicitly"
+            )
         RouteConfig.from_dict(
             group.route_id,
             {
@@ -238,8 +247,8 @@ class BridgeAuthoring:
 
         Returns the raw document sections of the routes this draft will
         replace, keyed by route ID.  The main route must exist when
-        ``replace_route`` is set; a derived one-way or reverse-only group
-        route is replaced only when it already exists.
+        ``replace_route`` is set. Existing derived groups require
+        ``replace_derived_routes`` as well.
         """
         precheck_bridge(self.config, request, require_contexts=require_contexts)
         originals: dict[str, dict[str, Any]] = {}

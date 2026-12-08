@@ -324,6 +324,7 @@ def _config_bridge(args: argparse.Namespace) -> None:
                     RouteDirectionality(direction),
                     args.route_id,
                     replace_route=args.replace_route,
+                    replace_derived_routes=args.replace_derived_routes,
                     one_way_contexts=one_way_contexts,
                     reverse_only_contexts=reverse_only_contexts,
                 ),
@@ -385,6 +386,7 @@ def _config_bridge(args: argparse.Namespace) -> None:
                     RouteDirectionality(direction),
                     args.route_id,
                     replace_route=args.replace_route,
+                    replace_derived_routes=args.replace_derived_routes,
                     one_way_contexts=one_way_contexts,
                     reverse_only_contexts=reverse_only_contexts,
                 )
@@ -429,6 +431,7 @@ def _config_bridge(args: argparse.Namespace) -> None:
             source_label,
             dest_label,
             replace_route=args.replace_route,
+            replace_derived_routes=args.replace_derived_routes,
             one_way_contexts=one_way_contexts,
             reverse_only_contexts=reverse_only_contexts,
         )

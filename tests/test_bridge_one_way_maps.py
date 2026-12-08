@@ -205,12 +205,19 @@ def test_replace_refreshes_both_groups_with_changed_maps():
         request(one_way_contexts=(("stale room", "topic=9"),)),
         paths=resolve(),
     )
+    with pytest.raises(ConfigValidationError, match="--replace-derived-routes"):
+        draft_bridge(
+            first.yaml,
+            request(one_way_contexts=ONE_WAY_CONTEXTS, replace_route=True),
+            paths=resolve(),
+        )
     second = draft_bridge(
         first.yaml,
         request(
             contexts=(("room α", "topic=0"),),
             one_way_contexts=ONE_WAY_CONTEXTS,
             replace_route=True,
+            replace_derived_routes=True,
         ),
         paths=resolve(),
     )
