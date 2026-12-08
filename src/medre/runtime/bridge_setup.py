@@ -98,6 +98,29 @@ def _direction_groups(request: BridgeRequest) -> list[_DirectionGroup]:
     return groups
 
 
+def _group_context_map(
+    contexts: tuple[tuple[str, str], ...],
+) -> dict[str, dict[str, str]]:
+    """Build one direction group's ``context_map`` for the YAML draft.
+
+    Raises
+    ------
+    ConfigValidationError
+        If a pair is empty or whitespace-padded, or if the group repeats
+        a source context (the loader keys the map by source).
+    """
+    context_map: dict[str, dict[str, str]] = {}
+    for source, dest in contexts:
+        if not all(
+            isinstance(value, str) and value.strip() for value in (source, dest)
+        ):
+            raise ConfigValidationError("Contexts must be non-empty strings")
+        if source in context_map:
+            raise ConfigValidationError(f"Duplicate source context {source!r}")
+        context_map[source] = {"dest_context": dest}
+    return context_map
+
+
 def bridge_route_ids(request: BridgeRequest) -> list[str]:
     """Return every route ID a draft of *request* writes, main group first."""
     return [group.route_id for group in _direction_groups(request)]
@@ -139,16 +162,17 @@ class BridgeDraft:
 def precheck_bridge(
     config: RuntimeConfig, request: BridgeRequest, *, require_contexts: bool = True
 ) -> None:
-    """Reject request preconditions that are independent of any context value.
+    """Reject request preconditions that re-entered contexts cannot repair.
 
     Checks that both endpoints exist and are enabled, that the endpoints
     differ, that each route ID the draft would write is unused (or exists
     for explicit replacement of the main route or a derived mapping group),
-    and that at least one context mapping is supplied when *require_contexts*
-    is true. Importable and callable without running the full draft.
-    :func:`draft_bridge` calls it
-    before any context-level validation so callers can reject structural
-    mistakes before collecting contexts.
+    that every direction group's context map is buildable and satisfies
+    the loader's route-level invariants, and that at least one context
+    mapping is supplied when *require_contexts* is true. Importable and
+    callable without running the full draft. :func:`draft_bridge` calls it
+    before the per-pair checks so callers can reject structural mistakes
+    before collecting contexts.
     """
     inventory = {aid: rtc for _, aid, rtc in config.adapters.all_configs()}
     for endpoint in (request.source_adapter, request.dest_adapter):
@@ -179,14 +203,18 @@ def precheck_bridge(
                 f"Route {group.route_id!r} already exists; use "
                 "--replace-derived-routes to replace it explicitly"
             )
-        RouteConfig.from_dict(
-            group.route_id,
-            {
-                "source_adapters": [request.source_adapter],
-                "dest_adapters": [request.dest_adapter],
-                "directionality": group.directionality.value,
-            },
-        )
+        data = {
+            "source_adapters": [request.source_adapter],
+            "dest_adapters": [request.dest_adapter],
+            "directionality": group.directionality.value,
+        }
+        context_map = _group_context_map(group.contexts)
+        if context_map:
+            # Route-level validation of the map the draft will write. A
+            # defect inside a fixed group cannot be repaired by re-entering
+            # main pairs, so it must surface before any prompt collects them.
+            data["context_map"] = context_map
+        RouteConfig.from_dict(group.route_id, data)
     if require_contexts and not request.contexts:
         raise ConfigValidationError("At least one explicit context mapping is required")
 
@@ -309,15 +337,7 @@ class BridgeAuthoring:
 
         written_routes: dict[str, dict[str, Any]] = {}
         for group in _direction_groups(request):
-            context_map: dict[str, dict[str, str]] = {}
-            for source, dest in group.contexts:
-                if not all(
-                    isinstance(value, str) and value.strip() for value in (source, dest)
-                ):
-                    raise ConfigValidationError("Contexts must be non-empty strings")
-                if source in context_map:
-                    raise ConfigValidationError(f"Duplicate source context {source!r}")
-                context_map[source] = {"dest_context": dest}
+            context_map = _group_context_map(group.contexts)
             route = {
                 "source_adapters": [request.source_adapter],
                 "dest_adapters": [request.dest_adapter],

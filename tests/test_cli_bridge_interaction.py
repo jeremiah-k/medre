@@ -66,6 +66,34 @@ def test_unfixable_configuration_fails_before_collecting_contexts(
     assert not (tmp_path / "bridge.yaml").exists()
 
 
+def test_unfixable_fixed_flags_fail_before_collecting_contexts(tmp_path, monkeypatch):
+    """Fixed-group mapping failures abort the session instead of looping.
+
+    Re-entering main pairs cannot repair ``--map-one-way`` flags that
+    repeat a source context, so the structural precheck refuses the
+    session before any context prompt instead of leaving the retry loop
+    rejecting every entered pair.
+    """
+    _, stderr, code = run_guided(
+        tmp_path,
+        monkeypatch,
+        "left\nright\nbidirectional\nroom-A\nroom-B\n",
+        options=(
+            "--map-one-way",
+            "announce",
+            "topic=2",
+            "--map-one-way",
+            "announce",
+            "topic=3",
+        ),
+    )
+    assert code == 2, stderr
+    assert "Duplicate source context" in stderr
+    assert "Context rejected" not in stderr
+    assert "left context" not in stderr
+    assert not (tmp_path / "bridge.yaml").exists()
+
+
 @pytest.mark.parametrize("answer", ["y\n", "maybe\nyes\n", " Y \n"])
 def test_save_confirmation_accepts_yes_and_recovers_from_typos(
     tmp_path, monkeypatch, answer

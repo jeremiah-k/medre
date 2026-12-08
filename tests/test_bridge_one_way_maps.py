@@ -19,7 +19,7 @@ from medre.config._yaml import dump_yaml_config, parse_yaml_config
 from medre.config.errors import ConfigValidationError
 from medre.config.paths import resolve
 from medre.config.routes import RouteDirectionality
-from medre.runtime.bridge_setup import BridgeRequest, draft_bridge
+from medre.runtime.bridge_setup import BridgeAuthoring, BridgeRequest, draft_bridge
 from tests.helpers.bridge_setup import CONFIG, install_provider
 from tests.helpers.cli import _run_cli_raw
 
@@ -128,6 +128,27 @@ def test_group_redundant_with_selected_direction_is_rejected(direction, kwargs):
     with pytest.raises(ConfigValidationError, match="already flow"):
         draft_bridge(
             CONFIG, request(directionality=direction, **kwargs), paths=resolve()
+        )
+
+
+def test_fixed_group_duplicate_source_is_rejected_before_prompting():
+    """A fixed group that cannot draft must surface before any context prompt.
+
+    Re-entering main pairs cannot repair the ``--map-one-way`` flags, so
+    the structural precheck refuses the request instead of leaving the
+    interactive loop rejecting every entered pair.
+    """
+    authoring = BridgeAuthoring(CONFIG, paths=resolve())
+    with pytest.raises(ConfigValidationError, match="Duplicate source context"):
+        authoring.precheck(
+            request(
+                contexts=(),
+                one_way_contexts=(
+                    ("announce room", "topic=2"),
+                    ("announce room", "topic=3"),
+                ),
+            ),
+            require_contexts=False,
         )
 
 

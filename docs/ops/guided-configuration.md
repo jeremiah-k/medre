@@ -186,7 +186,10 @@ per group, all with the same endpoints, event policy, and origin labels: the
 pairs go to a separate `<route-id>_oneway` route (`source_to_dest`), and
 reverse-only pairs go to a `<route-id>_reverse` route (`dest_to_source`). A
 mapping cannot appear in two groups, and a group cannot repeat the selected
-direction (its mappings belong in `--map` instead).
+direction (its mappings belong in `--map` instead). A structural problem
+inside the fixed flags themselves, such as the same source context repeated
+in `--map-one-way`, is reported before the context prompts start, because
+re-entering main pairs cannot repair it.
 
 For example, a Matrix ↔ Meshtastic bridge where `!announce:example.org`
 feeds Meshtastic channel `3` but nothing comes back:
