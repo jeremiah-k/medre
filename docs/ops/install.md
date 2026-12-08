@@ -11,13 +11,14 @@ SDK is included in core; adapters are separately installable distributions.
 
 ## Which installation method?
 
-| Goal                                           | Use                                                | Repeatability                                                        |
-| ---------------------------------------------- | -------------------------------------------------- | -------------------------------------------------------------------- |
-| Operate a bridge                               | [Locked uv deployment project](#locked-deployment) | Pin Git commits and commit `uv.lock`                                 |
-| Keep a short `medre` command without a project | `uv tool install` below                            | Exact index versions or Git revisions, without a deployment lockfile |
-| Try help or version once                       | `uvx --from ... medre version`                     | Temporary isolated tool environment                                  |
-| Develop MEDRE                                  | Editable source checkout below                     | Core `uv.lock`                                                       |
-| Use a built artifact or pip                    | Virtualenv with wheel / direct Git requirement     | Depends on your requirements lock                                    |
+| Goal                                           | Use                                                   | Repeatability                                                        |
+| ---------------------------------------------- | ----------------------------------------------------- | -------------------------------------------------------------------- |
+| Operate a bridge                               | [Locked uv deployment project](#locked-deployment)    | Pin Git commits and commit `uv.lock`                                 |
+| Run in Docker with all adapters pre-installed  | [Docker](#docker) (`ghcr.io/jeremiah-k/medre:latest`) | Pin an image version tag or digest                                   |
+| Keep a short `medre` command without a project | `uv tool install` below                               | Exact index versions or Git revisions, without a deployment lockfile |
+| Try help or version once                       | `uvx --from ... medre version`                        | Temporary isolated tool environment                                  |
+| Develop MEDRE                                  | Editable source checkout below                        | Core `uv.lock`                                                       |
+| Use a built artifact or pip                    | Virtualenv with wheel / direct Git requirement        | Depends on your requirements lock                                    |
 
 Adapters install from **Git, local paths, or package indexes**; no PyPI
 publication is required. See [adapter installation](adapter-installation.md)
@@ -112,8 +113,19 @@ cannot see adapters installed elsewhere. Prefer a project for live services.
 
 ## Docker
 
-Use the [Docker deployment guide](docker.md) for the all-adapter image,
-persistent state, source-selected builds and hardware access.
+Pull the published `ghcr.io/jeremiah-k/medre:latest` image (public GHCR package,
+`linux/amd64`) to run MEDRE without installing Python on the host. All eleven
+built-in adapters and their SDK dependencies are pre-installed in the image, so
+no `medre adapters install` step is needed:
+
+```bash
+docker pull ghcr.io/jeremiah-k/medre:latest
+docker run --rm ghcr.io/jeremiah-k/medre:latest adapters
+```
+
+See the [Docker deployment guide](docker.md) for the standalone `compose.yaml`
+quickstart, `.env` secret overrides, interactive configuration, persistent
+`/data` state, hardware access, and source-selected builds.
 
 ## Source checkout (development)
 
