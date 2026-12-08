@@ -117,13 +117,13 @@
         },
         "encryption_mode": {
           "type": "string",
-          "default": "plaintext",
+          "default": "e2ee_required",
           "enum": [
             "plaintext",
             "e2ee_required",
             "e2ee_optional"
           ],
-          "description": "Encryption policy."
+          "description": "Encryption policy. Defaults to 'e2ee_required', which fails startup closed when the crypto backend or its store is unavailable; unencrypted rooms keep working unless require_encrypted_rooms is true. Use 'plaintext' as an explicit opt-out for unencrypted-only deployments, or 'e2ee_optional' to fall back with degraded health."
         },
         "verification_policy": {
           "type": "string",
