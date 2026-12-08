@@ -145,7 +145,11 @@ Manual alternative (plaintext or hand-managed rooms):
 5. Copy the room ID exactly. Legacy rooms use `!opaquestring:localhost`;
    room version 12 uses a domainless `!opaque_id`. Both forms work. Room aliases
    (the `#name:server` form) will not work in the allowlist.
-6. Confirm the room is unencrypted for plaintext testing. If the room has a lock icon in Element, it is encrypted — see E2EE section below.
+6. Expect an encrypted room: rooms Element creates have encryption on unless it
+   is turned off, and the example below sets `encryption_mode: e2ee_required`.
+   A lock icon in Element marks an encrypted room. `plaintext` is the option
+   for a room without encryption; in that mode an encrypted room's messages
+   cannot be read, so nothing is processed.
 
 ### Allowlist Configuration
 
