@@ -85,6 +85,11 @@ MEDRE_ADAPTER__BOT__ACCESS_TOKEN=<matrix-access-token>
 MEDRE_ADAPTER__IRC_BRIDGE__SASL_PASSWORD=<irc-sasl-password>
 ```
 
+For adapters defined in `config.yaml` that require a secret field (such as
+Matrix `access_token` without a credential sidecar), keep a nonempty,
+non-secret placeholder (for example `"override-via-env"`) in YAML because YAML
+validation runs before environment overrides are applied.
+
 Keep host-only `MEDRE_CONFIG` paths out of `.env` when `.env` is loaded via
 `env_file`: setting `MEDRE_CONFIG` inside the container overrides the mounted
 `/data/config.yaml` path. Pass `MEDRE_CONFIG=/absolute/path/config.yaml` on the
@@ -140,24 +145,37 @@ docker run --rm -it --user "$(id -u):$(id -g)" -v "$PWD:/work" \
   config bridge --config /work/connections.yaml --output /work/config.yaml
 ```
 
-If you prefer keeping tokens in `.env`, omit or remove secret fields from
-`config.yaml` and define the matching `MEDRE_ADAPTER__<TOKEN>__<FIELD>` entries
-in `.env`; environment overrides take precedence over YAML values and are
-validated by `config check`.
+If you prefer keeping tokens in `.env`, do not remove required secret fields
+from `config.yaml`: YAML validation runs before environment overrides are
+applied, so an omitted or empty required secret (such as Matrix `access_token`
+when no credential sidecar is used) fails `config check` even when `.env` sets
+`MEDRE_ADAPTER__BOT__ACCESS_TOKEN`. Keep a nonempty, non-secret placeholder
+value in `config.yaml` (for example `"override-via-env"`) for required secrets
+and define the matching `MEDRE_ADAPTER__<TOKEN>__<FIELD>` entries in `.env`;
+environment overrides replace the placeholder at load time and are validated by
+`config check`.
 
-Once `config.yaml` exists, run Compose commands against the mounted
+Once `config.yaml` exists, run read-only Compose checks against the mounted
 `/data/config.yaml` and `.env`:
 
 ```bash
 docker compose run --rm medre config check
 docker compose run --rm medre routes plan
 docker compose run --rm medre diagnostics
-docker compose run --rm medre diagnostics --refresh-health
 ```
 
 `medre diagnostics` prints a read-only build-time snapshot without starting
-adapters; `--refresh-health` starts the runtime briefly to probe live adapter
-health.
+adapters. Passing `--refresh-health` starts a second MEDRE runtime briefly to
+probe live adapter health. For single-client transports such as a Meshtastic
+`websocket_url` (where a second client displaces the running connection and
+reconnect loops can displace each other) or exclusive serial/BLE links, stop
+the running service before probing and start it again afterward:
+
+```bash
+docker compose stop medre
+docker compose run --rm medre diagnostics --refresh-health
+docker compose start medre
+```
 
 To revise an existing configuration interactively through Compose without
 overwriting `config.yaml` in place:
@@ -174,6 +192,10 @@ docker compose run --rm -it --user "$(id -u):$(id -g)" -v "$PWD:/work" \
 | Network and chat transports (Matrix, Telegram, Discord, IRC, XMPP, Chatmail, SimpleX, Meshtastic/MeshCore/LXMF TCP) | Works out of the box with standard container networking. Inside the container, `localhost` refers to the container itself, not the host.                                     |
 | USB serial radios (Meshtastic, MeshCore, LXMF over USB)                                                             | Linux hosts only. Map a stable `/dev/serial/by-id/...` path with `--device` or Compose `devices:` and add the host serial GID via `group_add:`. No `--privileged` is needed. |
 | Bluetooth / BLE (Meshtastic BLE, MeshCore BLE, Bitchat)                                                             | Linux hosts only. Bind-mount `/run/dbus/system_bus_socket:ro`, pair on the host with BlueZ, and allow container UID 1000 in host D-Bus policy.                               |
+
+Bitchat note: the image does not provide the LitChat headless executable
+required for live Bitchat. Supply the LitChat 0.2.0 release binary inside the
+container, or mount it, and set `backend_command` to its path.
 
 Docker Desktop on macOS and Windows does not pass through Linux USB serial
 devices or host BlueZ D-Bus sockets; use TCP gateways or a native installation
