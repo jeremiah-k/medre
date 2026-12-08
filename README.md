@@ -104,8 +104,8 @@ See [recovery and replay](docs/ops/recovery-and-replay.md) for how MEDRE
 handles a send whose outcome could not be confirmed.
 
 Text is the common path across the eleven adapters. Replies and other features
-depend on the destination, and the released Matrix adapter supports media in
-unencrypted rooms when attachments are enabled. The
+depend on the destination, and the released Matrix adapter supports media when
+attachments are enabled. The
 [transport profiles](docs/spec/transport-profiles/README.md) describe what each
 adapter can carry and what delivery evidence it provides.
 
