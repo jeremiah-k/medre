@@ -136,7 +136,7 @@ effective on join. The command verifies the encryption algorithm, power
 read-back, and parent/child linkage from server state, and prints room/space
 IDs plus permalinks (IDs are not credentials).
 
-Manual alternative (plaintext or hand-managed rooms):
+#### Create the room in a Matrix client
 
 1. Open a Matrix client (Element, or any other).
 2. Create a new room. Give it any name.
@@ -145,11 +145,9 @@ Manual alternative (plaintext or hand-managed rooms):
 5. Copy the room ID exactly. Legacy rooms use `!opaquestring:localhost`;
    room version 12 uses a domainless `!opaque_id`. Both forms work. Room aliases
    (the `#name:server` form) will not work in the allowlist.
-6. Expect an encrypted room: rooms Element creates have encryption on unless it
-   is turned off, and the example below sets `encryption_mode: e2ee_required`.
-   A lock icon in Element marks an encrypted room. `plaintext` is the option
-   for a room without encryption; in that mode an encrypted room's messages
-   cannot be read, so nothing is processed.
+6. Check the room's encryption setting. Many Matrix clients enable encryption
+   for private rooms. The example uses `encryption_mode: e2ee_required` so the
+   bot can read encrypted messages when it has the room keys.
 
 ### Allowlist Configuration
 
@@ -291,7 +289,9 @@ The Matrix adapter distribution declares `mindroom-nio[e2e]`, with Olm/Megolm cr
 
 The adapter discovers its device ID via `whoami()` and derives an internal store path automatically — no operator configuration of `device_id` or `store_path` is required. The store persists Olm/Megolm session keys and device keys across restarts.
 
-In `plaintext` mode the adapter does not initialise the crypto subsystem. No device ID discovery or store path is needed.
+The durable sync path requires the installed crypto backend, a device ID
+and a persistent store in every mode. In `plaintext` mode the adapter only
+processes messages from rooms without encryption.
 
 #### E2EE Limitations
 
