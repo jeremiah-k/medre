@@ -722,3 +722,141 @@ def test_all_manifest_adapters_support_local_build_and_install_selection(tmp_pat
         ]
 
     assert installer.requirements(manifest, "all", "git", all_local) == expected_all
+
+
+def test_checked_local_sources_requires_mounted_pyproject(tmp_path):
+    installer.checked_local_sources(set(), tmp_path)
+    with pytest.raises(ToolManagementError, match="telegram"):
+        installer.checked_local_sources({"telegram"}, tmp_path)
+    empty_stage = tmp_path / "telegram"
+    empty_stage.mkdir()
+    with pytest.raises(ToolManagementError, match="telegram"):
+        installer.checked_local_sources({"telegram"}, tmp_path)
+    (empty_stage / "pyproject.toml").write_text(
+        '[project]\nname = "medre-adapter-telegram"\n'
+    )
+    installer.checked_local_sources({"telegram"}, tmp_path)
+
+
+def test_verify_installed_adapters_enforces_entry_points_and_local_provenance(tmp_path):
+    sources_root = tmp_path / "sources"
+    manifest = [
+        {"transport": "telegram", "distribution": "medre-adapter-telegram"},
+        {"transport": "discord", "distribution": "medre-adapter-discord"},
+    ]
+    local_url = (sources_root / "telegram").resolve().as_uri()
+    valid_direct = {
+        "medre-adapter-telegram": json.dumps({"url": local_url, "dir_info": {}})
+    }
+
+    installer.verify_installed_adapters(
+        manifest,
+        ["telegram", "discord"],
+        {"telegram"},
+        registered_providers={"telegram", "discord"},
+        direct_urls=valid_direct,
+        sources_root=sources_root,
+    )
+    # Disabled or non-manifest aliases do not trigger false manifest failures.
+    installer.verify_installed_adapters(
+        manifest,
+        ["telegram", "custom_plugin"],
+        {"telegram"},
+        registered_providers={"telegram"},
+        direct_urls=valid_direct,
+        sources_root=sources_root,
+    )
+    with pytest.raises(ToolManagementError, match="discord"):
+        installer.verify_installed_adapters(
+            manifest,
+            ["telegram", "discord"],
+            {"telegram"},
+            registered_providers={"telegram"},
+            direct_urls=valid_direct,
+            sources_root=sources_root,
+        )
+    for bad_direct in (
+        {},
+        {"medre-adapter-telegram": None},
+        {"medre-adapter-telegram": "not-json"},
+        {
+            "medre-adapter-telegram": json.dumps(
+                {"url": "https://github.com/example/telegram.git", "vcs_info": {}}
+            )
+        },
+        {
+            "medre-adapter-telegram": json.dumps(
+                {"url": local_url, "dir_info": {"editable": True}}
+            )
+        },
+    ):
+        with pytest.raises(ToolManagementError, match="telegram"):
+            installer.verify_installed_adapters(
+                manifest,
+                ["telegram"],
+                {"telegram"},
+                registered_providers={"telegram"},
+                direct_urls=bad_direct,
+                sources_root=sources_root,
+            )
+
+
+def test_local_install_registers_entry_point_and_local_direct_url(tmp_path):
+    uv = shutil.which("uv")
+    if uv is None:
+        pytest.skip("The local adapter installation proof requires uv")
+    sources_root = tmp_path / "sources"
+    checkout = sources_root / "telegram"
+    checkout.mkdir(parents=True)
+    (checkout / "pyproject.toml").write_text(
+        '[project]\nname = "medre-adapter-telegram"\nversion = "1.0"\n'
+        '[project.entry-points."medre.adapters"]\ntelegram = "example_telegram:provider"\n'
+        '[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n'
+    )
+    (checkout / "backend.py").write_text(
+        BACKEND.replace(
+            '"[medre.adapters]\\n" + name + " = " + name + ":main\\n"',
+            '"[medre.adapters]\\ntelegram = " + name + ":main\\n"',
+        )
+    )
+    env = {key: value for key, value in os.environ.items() if not key.startswith("UV_")}
+    env.pop("PYTHONPATH", None)
+    env.update(
+        UV_CACHE_DIR=str(tmp_path / "uv-cache"),
+        UV_PYTHON_DOWNLOADS="never",
+        UV_NO_CONFIG="1",
+    )
+    venv = tmp_path / "venv"
+    run([uv, "venv", "--python", sys.executable, str(venv)], env=env)
+    python = venv / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+    req_file = tmp_path / "requirements.txt"
+    requirements = [f"medre-adapter-telegram @ {checkout.resolve().as_uri()}"]
+    req_file.write_text("\n".join(requirements) + "\n")
+    command = installer.install_command(req_file, requirements)
+    command[0] = uv
+    command[command.index("/opt/venv/bin/python")] = str(python)
+    command.remove("/core")
+    run([*command, "--no-index"], env=env)
+    observed = json.loads(
+        run(
+            [
+                str(python),
+                "-c",
+                "import importlib.metadata as m, json; "
+                "print(json.dumps({"
+                "'providers': sorted(ep.name for ep in m.entry_points(group='medre.adapters')), "
+                "'direct_url': m.distribution('medre-adapter-telegram').read_text('direct_url.json')"
+                "}))",
+            ],
+            env=env,
+        )
+    )
+    manifest = [{"transport": "telegram", "distribution": "medre-adapter-telegram"}]
+    installer.verify_installed_adapters(
+        manifest,
+        ["telegram"],
+        {"telegram"},
+        registered_providers=set(observed["providers"]),
+        direct_urls={"medre-adapter-telegram": observed["direct_url"]},
+        sources_root=sources_root,
+    )
