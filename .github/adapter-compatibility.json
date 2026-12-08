@@ -19,7 +19,7 @@
   {
     "transport": "meshcore",
     "repository": "jeremiah-k/medre-adapter-meshcore",
-    "ref": "be53c8404844cb2aae3aefb12c1b02283cd2cf0f",
+    "ref": "dcb1e41b132396710a9160c0bd3c751fd5c5da7c",
     "extras": "",
     "local_integration": true,
     "distribution": "medre-adapter-meshcore"
