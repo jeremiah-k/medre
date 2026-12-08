@@ -25,10 +25,95 @@ from medre.runtime.route_plan import RoutePlan, RoutePlanLeg, build_route_plan
 
 _TEXT_EVENT_KINDS = (EventKind.MESSAGE_CREATED, EventKind.MESSAGE_TEXT)
 
+#: Route-ID suffix of the ``source_to_dest`` group built from
+#: ``one_way_contexts``.
+ONE_WAY_ROUTE_SUFFIX = "_oneway"
+
+#: Route-ID suffix of the ``dest_to_source`` group built from
+#: ``reverse_only_contexts``.
+REVERSE_ONLY_ROUTE_SUFFIX = "_reverse"
+
+
+@dataclass(frozen=True)
+class _DirectionGroup:
+    """One route a bridge draft writes, grouped by mapping direction."""
+
+    route_id: str
+    directionality: RouteDirectionality
+    contexts: tuple[tuple[str, str], ...]
+
+
+def _direction_groups(request: BridgeRequest) -> list[_DirectionGroup]:
+    """Group a request's mappings by direction, main group first.
+
+    Raises
+    ------
+    ConfigValidationError
+        If a derived group repeats the selected directionality (its
+        mappings already flow that way and belong in ``contexts``) or if
+        the same normalized mapping appears in two groups.
+    """
+    main = request.directionality
+    groups = [_DirectionGroup(request.route_id, main, request.contexts)]
+    derived = (
+        (
+            "--map-one-way",
+            ONE_WAY_ROUTE_SUFFIX,
+            RouteDirectionality.SOURCE_TO_DEST,
+            request.one_way_contexts,
+        ),
+        (
+            "--map-reverse-only",
+            REVERSE_ONLY_ROUTE_SUFFIX,
+            RouteDirectionality.DEST_TO_SOURCE,
+            request.reverse_only_contexts,
+        ),
+    )
+    for flag, suffix, directionality, contexts in derived:
+        if not contexts:
+            continue
+        if directionality is main:
+            raise ConfigValidationError(
+                f"{flag} mappings already flow in the selected direction "
+                f"{main.value}; pass them with --map"
+            )
+        groups.append(
+            _DirectionGroup(f"{request.route_id}{suffix}", directionality, contexts)
+        )
+    seen: dict[tuple[str, str], str] = {}
+    for group in groups:
+        for source, dest in group.contexts:
+            normalized = (
+                source.strip() if isinstance(source, str) else source,
+                dest.strip() if isinstance(dest, str) else dest,
+            )
+            owner = seen.get(normalized)
+            if owner is not None:
+                raise ConfigValidationError(
+                    f"Mapping {normalized[0]!r} -> {normalized[1]!r} appears in "
+                    f"more than one direction group ({owner!r} and "
+                    f"{group.route_id!r})"
+                )
+            seen[normalized] = group.route_id
+    return groups
+
+
+def bridge_route_ids(request: BridgeRequest) -> list[str]:
+    """Return every route ID a draft of *request* writes, main group first."""
+    return [group.route_id for group in _direction_groups(request)]
+
 
 @dataclass(frozen=True)
 class BridgeRequest:
-    """A bounded conversation bridge between two configured adapter instances."""
+    """A bounded conversation bridge between two configured adapter instances.
+
+    ``contexts`` carries the mappings that follow the selected
+    ``directionality`` under the main ``route_id``.  ``one_way_contexts``
+    and ``reverse_only_contexts`` carry per-channel overrides that always
+    flow one way within the selected pair regardless of that
+    directionality; each non-empty group is written as an additional
+    ordinary route whose ID is derived from ``route_id``.
+    """
 
     source_adapter: str
     dest_adapter: str
@@ -38,6 +123,8 @@ class BridgeRequest:
     source_origin_label: str | None = None
     dest_origin_label: str | None = None
     replace_route: bool = False
+    one_way_contexts: tuple[tuple[str, str], ...] = ()
+    reverse_only_contexts: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -54,8 +141,10 @@ def precheck_bridge(
     """Reject request preconditions that are independent of any context value.
 
     Checks that both endpoints exist and are enabled, that the endpoints
-    differ, that the route ID is unused (or exists for explicit replacement),
-    and — unless *require_contexts* is
+    differ, that each route ID the draft would write is unused (or exists
+    for explicit replacement of the main route; a derived one-way or
+    reverse-only group route is replaced when it exists and created when
+    it does not), and — unless *require_contexts* is
     False — that at least one context mapping is supplied. Importable and
     callable without running the full draft; :func:`draft_bridge` calls it
     before any context-level validation so callers can reject structural
@@ -76,14 +165,19 @@ def precheck_bridge(
         raise ConfigValidationError(
             f"Cannot replace missing route {request.route_id!r}"
         )
-    RouteConfig.from_dict(
-        request.route_id,
-        {
-            "source_adapters": [request.source_adapter],
-            "dest_adapters": [request.dest_adapter],
-            "directionality": request.directionality.value,
-        },
-    )
+    route_ids = {route.route_id for route in config.routes.routes}
+    groups = _direction_groups(request)
+    for index, group in enumerate(groups):
+        if index > 0 and group.route_id in route_ids and not request.replace_route:
+            raise ConfigValidationError(f"Route {group.route_id!r} already exists")
+        RouteConfig.from_dict(
+            group.route_id,
+            {
+                "source_adapters": [request.source_adapter],
+                "dest_adapters": [request.dest_adapter],
+                "directionality": group.directionality.value,
+            },
+        )
     if require_contexts and not request.contexts:
         raise ConfigValidationError("At least one explicit context mapping is required")
 
@@ -139,14 +233,20 @@ class BridgeAuthoring:
 
     def precheck(
         self, request: BridgeRequest, *, require_contexts: bool = True
-    ) -> dict[str, Any] | None:
-        """Validate template-specific replacement constraints before prompting."""
+    ) -> dict[str, dict[str, Any]]:
+        """Validate template-specific replacement constraints before prompting.
+
+        Returns the raw document sections of the routes this draft will
+        replace, keyed by route ID.  The main route must exist when
+        ``replace_route`` is set; a derived one-way or reverse-only group
+        route is replaced only when it already exists.
+        """
         precheck_bridge(self.config, request, require_contexts=require_contexts)
-        original: dict[str, Any] | None = None
+        originals: dict[str, dict[str, Any]] = {}
         if request.replace_route:
+            routes = self._document.get("routes") or {}
             # Do not flatten arbitrary route policy, structured destinations,
             # retry settings or operator extensions into a text-only bridge.
-            original = (self._document.get("routes") or {})[request.route_id]
             accepted = {
                 "source_adapters",
                 "dest_adapters",
@@ -156,80 +256,97 @@ class BridgeAuthoring:
                 "source_origin_label",
                 "dest_origin_label",
             }
-            if (
-                not isinstance(original, dict)
-                or set(original) - accepted
-                or not isinstance(original.get("context_map"), dict)
-                or any(
-                    not isinstance(entry, dict) or set(entry) != {"dest_context"}
-                    for entry in original.get("context_map", {}).values()
-                )
-                or original.get("policy")
-                != {"allowed_event_types": list(_TEXT_EVENT_KINDS)}
-            ):
-                raise ConfigValidationError(
-                    f"Route {request.route_id!r} is not a simple guided text "
-                    "bridge; edit its advanced settings manually"
-                )
-            if original.get("source_adapters") != [
-                request.source_adapter
-            ] or original.get("dest_adapters") != [request.dest_adapter]:
-                raise ConfigValidationError(
-                    "Cannot change the endpoints of a guided route in place; "
-                    "create a new route instead"
-                )
+            for group in _direction_groups(request):
+                original = routes.get(group.route_id)
+                if original is None:
+                    continue
+                if (
+                    not isinstance(original, dict)
+                    or set(original) - accepted
+                    or not isinstance(original.get("context_map"), dict)
+                    or any(
+                        not isinstance(entry, dict) or set(entry) != {"dest_context"}
+                        for entry in original.get("context_map", {}).values()
+                    )
+                    or original.get("policy")
+                    != {"allowed_event_types": list(_TEXT_EVENT_KINDS)}
+                ):
+                    raise ConfigValidationError(
+                        f"Route {group.route_id!r} is not a simple guided text "
+                        "bridge; edit its advanced settings manually"
+                    )
+                if original.get("source_adapters") != [
+                    request.source_adapter
+                ] or original.get("dest_adapters") != [request.dest_adapter]:
+                    raise ConfigValidationError(
+                        "Cannot change the endpoints of a guided route in place; "
+                        "create a new route instead"
+                    )
+                originals[group.route_id] = original
 
-        return original
+        return originals
 
     def draft(self, request: BridgeRequest) -> BridgeDraft:
-        """Return complete validated YAML and its plan, preserving the template."""
+        """Return complete validated YAML and its plan, preserving the template.
+
+        The mappings are grouped by direction (:func:`_direction_groups`);
+        the main group keeps ``route_id`` and the selected directionality,
+        and every additional group is written as an ordinary route with
+        the same endpoints, policy, and origin labels.
+        """
         document = dict(self._document)
         paths = self._paths
-        original = self.precheck(request)
+        originals = self.precheck(request)
 
-        context_map = {}
-        for source, dest in request.contexts:
-            if not all(
-                isinstance(value, str) and value.strip() for value in (source, dest)
-            ):
-                raise ConfigValidationError("Contexts must be non-empty strings")
-            if source in context_map:
-                raise ConfigValidationError(f"Duplicate source context {source!r}")
-            context_map[source] = {"dest_context": dest}
-        route = {
-            "source_adapters": [request.source_adapter],
-            "dest_adapters": [request.dest_adapter],
-            "directionality": request.directionality.value,
-            "context_map": context_map,
-            "policy": {"allowed_event_types": list(_TEXT_EVENT_KINDS)},
-        }
-        for field in ("source_origin_label", "dest_origin_label"):
-            value = getattr(request, field)
-            if value is None and request.replace_route:
-                # Omission means "keep" when editing, not "erase attribution".
-                value = original.get(field) if original is not None else None
-            if value is not None:
-                route[field] = value
-        document["routes"] = {**(document.get("routes") or {}), request.route_id: route}
+        written_routes: dict[str, dict[str, Any]] = {}
+        for group in _direction_groups(request):
+            context_map: dict[str, dict[str, str]] = {}
+            for source, dest in group.contexts:
+                if not all(
+                    isinstance(value, str) and value.strip() for value in (source, dest)
+                ):
+                    raise ConfigValidationError("Contexts must be non-empty strings")
+                if source in context_map:
+                    raise ConfigValidationError(f"Duplicate source context {source!r}")
+                context_map[source] = {"dest_context": dest}
+            route = {
+                "source_adapters": [request.source_adapter],
+                "dest_adapters": [request.dest_adapter],
+                "directionality": group.directionality.value,
+                "context_map": context_map,
+                "policy": {"allowed_event_types": list(_TEXT_EVENT_KINDS)},
+            }
+            for field in ("source_origin_label", "dest_origin_label"):
+                value = getattr(request, field)
+                original = originals.get(group.route_id)
+                if value is None and request.replace_route:
+                    # Omission means "keep" when editing, not "erase attribution".
+                    value = original.get(field) if original is not None else None
+                if value is not None:
+                    route[field] = value
+            written_routes[group.route_id] = route
+        document["routes"] = {**(document.get("routes") or {}), **written_routes}
         text = dump_yaml_config(document)
         effective = apply_env_overrides(
             parse_runtime_config(parse_yaml_config(text), paths), paths
         )
         plan = _checked_plan(effective, paths)
-        entry = next(
-            entry for entry in plan.routes if entry.route_id == request.route_id
-        )
-        if not entry.enabled or not entry.legs:
-            raise ConfigValidationError("The new bridge has no active route legs")
+        entries = {entry.route_id: entry for entry in plan.routes}
+        written_ids = set(written_routes)
+        for route_id in written_ids:
+            entry = entries[route_id]
+            if not entry.enabled or not entry.legs:
+                raise ConfigValidationError("The new bridge has no active route legs")
         policies = {route.route_id: route.policy for route in effective.routes.routes}
         new_addresses = {
             _leg_address(leg, wildcard_source=wildcard, wildcard_dest=wildcard_dest)
-            for leg in entry.legs
+            for route_id in written_ids
+            for leg in entries[route_id].legs
             for wildcard in (False, True)
             for wildcard_dest in (False, True)
         }
         for existing in plan.routes:
-            if not existing.enabled or existing.route_id == request.route_id:
+            if not existing.enabled or existing.route_id in written_ids:
                 continue
             policy = policies[existing.route_id]
             if (

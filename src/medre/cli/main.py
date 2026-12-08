@@ -172,6 +172,25 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
         help="Conversation mapping; repeat for more contexts",
     )
     bridge_p.add_argument(
+        "--map-one-way",
+        dest="one_way_contexts",
+        nargs=2,
+        action="append",
+        metavar=("SOURCE_CONTEXT", "DEST_CONTEXT"),
+        help="One-way mapping: messages travel from the source context to "
+        "the destination context only, as a separate <route-id>_oneway route",
+    )
+    bridge_p.add_argument(
+        "--map-reverse-only",
+        dest="reverse_only_contexts",
+        nargs=2,
+        action="append",
+        metavar=("SOURCE_CONTEXT", "DEST_CONTEXT"),
+        help="Reverse-only mapping: messages travel from the destination "
+        "context back to the source context only, as a separate "
+        "<route-id>_reverse route",
+    )
+    bridge_p.add_argument(
         "--direction",
         choices=("source_to_dest", "dest_to_source", "bidirectional"),
         default=None,
