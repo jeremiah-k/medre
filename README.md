@@ -55,16 +55,17 @@ to stop it. For containers, see the [Docker guide](docs/ops/docker.md).
 
 | Transport                                                               | What you can connect                        | Python requirement | Setup                                                                                 |
 | ----------------------------------------------------------------------- | ------------------------------------------- | ------------------ | ------------------------------------------------------------------------------------- |
-| [Matrix](https://github.com/jeremiah-k/medre-adapter-matrix)            | Rooms                                       | 3.12+              | [Guide](docs/ops/transport-setup/matrix.md)                                           |
-| [Meshtastic](https://github.com/jeremiah-k/medre-adapter-meshtastic)    | Radio channels                              | 3.11+              | [Guide](docs/ops/transport-setup/meshtastic.md)                                       |
-| [MeshCore](https://github.com/jeremiah-k/medre-adapter-meshcore)        | Companion channels and contacts             | 3.11+              | [Guide](docs/ops/transport-setup/meshcore.md)                                         |
-| [LXMF](https://github.com/jeremiah-k/medre-adapter-lxmf)                | Reticulum destinations                      | 3.11+              | [Guide](docs/ops/transport-setup/lxmf.md)                                             |
-| [XMPP](https://github.com/jeremiah-k/medre-adapter-xmpp)                | Rooms and direct conversations              | 3.13+              | [Guide](docs/ops/transport-setup/xmpp.md)                                             |
+| [Bitchat](https://github.com/jeremiah-k/medre-adapter-bitchat)          | Public Bluetooth mesh text                  | 3.11+              | [Guide](https://github.com/jeremiah-k/medre-adapter-bitchat#set-up-a-bridge)          |
 | [Chatmail](https://github.com/jeremiah-k/medre-adapter-chatmail)        | Accepted groups and direct chats            | 3.11+              | [Guide](docs/ops/transport-setup/chatmail.md)                                         |
+| [Discord](https://github.com/jeremiah-k/medre-adapter-discord)          | Server text channels                        | 3.11–3.15          | [Guide](https://github.com/jeremiah-k/medre-adapter-discord/blob/main/docs/setup.md)  |
+| [IRC](https://github.com/jeremiah-k/medre-adapter-irc)                  | Configured channels                         | 3.11–3.15          | [Guide](docs/ops/transport-setup/irc.md)                                              |
+| [LXMF](https://github.com/jeremiah-k/medre-adapter-lxmf)                | Reticulum destinations                      | 3.11+              | [Guide](docs/ops/transport-setup/lxmf.md)                                             |
+| [Matrix](https://github.com/jeremiah-k/medre-adapter-matrix)            | Rooms                                       | 3.12+              | [Guide](docs/ops/transport-setup/matrix.md)                                           |
+| [MeshCore](https://github.com/jeremiah-k/medre-adapter-meshcore)        | Companion channels and contacts             | 3.11+              | [Guide](docs/ops/transport-setup/meshcore.md)                                         |
+| [Meshtastic](https://github.com/jeremiah-k/medre-adapter-meshtastic)    | Radio channels                              | 3.11+              | [Guide](docs/ops/transport-setup/meshtastic.md)                                       |
 | [SimpleX Chat](https://github.com/jeremiah-k/medre-adapter-simplexchat) | Allowlisted groups and direct conversations | 3.11+              | [Guide](docs/ops/transport-setup/simplexchat.md)                                      |
 | [Telegram](https://github.com/jeremiah-k/medre-adapter-telegram)        | Bot chats, groups and forum topics          | 3.11–3.15          | [Guide](https://github.com/jeremiah-k/medre-adapter-telegram/blob/main/docs/setup.md) |
-| [Discord](https://github.com/jeremiah-k/medre-adapter-discord)          | Server text channels                        | 3.11–3.15          | [Guide](https://github.com/jeremiah-k/medre-adapter-discord/blob/main/docs/setup.md)  |
-| [Bitchat](https://github.com/jeremiah-k/medre-adapter-bitchat)          | Public Bluetooth mesh text                  | 3.11+              | [Guide](https://github.com/jeremiah-k/medre-adapter-bitchat#set-up-a-bridge)          |
+| [XMPP](https://github.com/jeremiah-k/medre-adapter-xmpp)                | Rooms and direct conversations              | 3.13+              | [Guide](docs/ops/transport-setup/xmpp.md)                                             |
 
 Core requires Python 3.11 or later. Pick one Python version that satisfies the
 requirements of all adapters in your bridge. See
@@ -102,9 +103,9 @@ SQLite keeps inbound identities and pending delivery work across restarts.
 See [recovery and replay](docs/ops/recovery-and-replay.md) for how MEDRE
 handles a send whose outcome could not be confirmed.
 
-Text is the common path across the ten adapters. Replies and other features
-depend on the destination, and the released Matrix adapter supports media in
-unencrypted rooms when attachments are enabled. The
+Text is the common path across the eleven adapters. Replies and other features
+depend on the destination, and the released Matrix adapter supports media when
+attachments are enabled. The
 [transport profiles](docs/spec/transport-profiles/README.md) describe what each
 adapter can carry and what delivery evidence it provides.
 
