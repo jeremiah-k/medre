@@ -7,6 +7,8 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
+import shlex
 import shutil
 import sys
 from pathlib import Path
@@ -463,3 +465,260 @@ def test_sample_inventory_requires_one_enabled_fake_per_manifest_provider(bad):
         inventory["other"] = {}
     with pytest.raises(ValueError):
         validate_sample_inventory(inventory, manifest)
+
+
+def _dockerfile_instructions(text: str) -> list[tuple[str, str]]:
+    """Join Dockerfile continuation lines into ``(INSTRUCTION, args)`` pairs."""
+    instructions: list[tuple[str, str]] = []
+    buffer: list[str] = []
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        if stripped.endswith("\\"):
+            buffer.append(stripped[:-1].rstrip())
+            continue
+        buffer.append(stripped)
+        logical = " ".join(part for part in buffer if part)
+        buffer.clear()
+        keyword, _, rest = logical.partition(" ")
+        instructions.append((keyword.upper(), rest.strip()))
+    if buffer:
+        logical = " ".join(part for part in buffer if part)
+        keyword, _, rest = logical.partition(" ")
+        instructions.append((keyword.upper(), rest.strip()))
+    return instructions
+
+
+def _parse_mount_spec(token: str) -> dict[str, str | None]:
+    spec = token.removeprefix("--mount=")
+    options: dict[str, str | None] = {}
+    for part in spec.split(","):
+        if "=" in part:
+            key, value = part.split("=", 1)
+        else:
+            key, value = part, None
+        if key in options:
+            raise AssertionError(f"Duplicate mount option {key!r}: {token}")
+        options[key] = value
+    return options
+
+
+def _validate_dockerfile_local_contexts(
+    dockerfile_text: str, manifest: list[dict[str, object]]
+) -> None:
+    """Assert Dockerfile scratch stages and /sources bind mounts match the manifest."""
+    expected = [str(entry["transport"]) for entry in manifest]
+    assert expected and len(expected) == len(
+        set(expected)
+    ), "Compatibility manifest must declare unique adapter transports"
+    expected_set = set(expected)
+
+    instructions = _dockerfile_instructions(dockerfile_text)
+
+    scratch_stages: list[str] = []
+    for keyword, args in instructions:
+        if keyword != "FROM":
+            continue
+        match = re.fullmatch(
+            r"(?:--platform=\S+\s+)?scratch(?:\s+AS\s+(\S+))?",
+            args,
+            flags=re.IGNORECASE,
+        )
+        if match is None:
+            continue
+        stage = match.group(1)
+        if stage is None:
+            raise AssertionError("Unnamed FROM scratch stage in Dockerfile")
+        scratch_stages.append(stage)
+
+    if len(scratch_stages) != len(set(scratch_stages)):
+        raise AssertionError(
+            f"Duplicate FROM scratch stages in Dockerfile: {scratch_stages}"
+        )
+    if set(scratch_stages) != expected_set:
+        missing = sorted(expected_set - set(scratch_stages))
+        extra = sorted(set(scratch_stages) - expected_set)
+        raise AssertionError(
+            "Dockerfile FROM scratch stages drifted from compatibility manifest "
+            f"(missing={missing}, extra={extra})"
+        )
+
+    install_runs: list[str] = []
+    stray_source_mounts: list[str] = []
+    for keyword, args in instructions:
+        if keyword != "RUN":
+            continue
+        tokens = shlex.split(args)
+        mounts = [tok for tok in tokens if tok.startswith("--mount=")]
+        source_mounts = [
+            tok
+            for tok in mounts
+            if (_parse_mount_spec(tok).get("target") or "").startswith("/sources")
+        ]
+        if "/core/docker/install_adapters.py" in tokens:
+            install_runs.append(args)
+        elif source_mounts:
+            stray_source_mounts.extend(source_mounts)
+
+    if stray_source_mounts:
+        raise AssertionError(
+            "Unexpected /sources bind mounts outside install_adapters RUN: "
+            f"{stray_source_mounts}"
+        )
+    if len(install_runs) != 1:
+        raise AssertionError(
+            "Expected one RUN invoking /core/docker/install_adapters.py, "
+            f"found {len(install_runs)}"
+        )
+
+    mounted: list[str] = []
+    for token in shlex.split(install_runs[0]):
+        if not token.startswith("--mount="):
+            continue
+        options = _parse_mount_spec(token)
+        target = options.get("target") or ""
+        if options.get("type") != "bind" and not target.startswith("/sources"):
+            continue
+        if options.get("type") != "bind":
+            raise AssertionError(f"Expected bind mount for {target!r}: {token}")
+        if not target.startswith("/sources/"):
+            raise AssertionError(f"Bind mount target must be under /sources/: {token}")
+        name = target.removeprefix("/sources/")
+        if not name or "/" in name:
+            raise AssertionError(f"Bind mount target must name one adapter: {token}")
+        source_stage = options.get("from")
+        if source_stage != name:
+            raise AssertionError(
+                f"Bind mount stage/target mismatch (from={source_stage!r}, target={target!r})"
+            )
+        readonly = ("ro" in options and options["ro"] not in {"false", "0"}) or (
+            "readonly" in options and options["readonly"] not in {"false", "0"}
+        )
+        writable = ("rw" in options and options["rw"] not in {"false", "0"}) or (
+            "readwrite" in options and options["readwrite"] not in {"false", "0"}
+        )
+        if readonly or not writable:
+            raise AssertionError(
+                f"Bind mount for {name!r} must be writable (rw): {token}"
+            )
+        mounted.append(name)
+
+    if len(mounted) != len(set(mounted)):
+        raise AssertionError(f"Duplicate /sources bind mounts in Dockerfile: {mounted}")
+    if set(mounted) != expected_set:
+        missing = sorted(expected_set - set(mounted))
+        extra = sorted(set(mounted) - expected_set)
+        raise AssertionError(
+            "Dockerfile /sources bind mounts drifted from compatibility manifest "
+            f"(missing={missing}, extra={extra})"
+        )
+
+
+def test_dockerfile_local_contexts_match_compatibility_manifest():
+    manifest = json.loads((ROOT / ".github/adapter-compatibility.json").read_text())
+    transports = {entry["transport"] for entry in manifest}
+    assert {"telegram", "discord", "bitchat", "irc"} <= transports
+    _validate_dockerfile_local_contexts((ROOT / "Dockerfile").read_text(), manifest)
+
+
+@pytest.mark.parametrize(
+    "drift",
+    [
+        "missing_stage",
+        "extra_stage",
+        "duplicate_stage",
+        "missing_mount",
+        "extra_mount",
+        "duplicate_mount",
+        "mismatched_from",
+        "readonly_mount",
+        "stray_mount",
+    ],
+)
+def test_dockerfile_local_context_drift_check_fails_closed(drift):
+    manifest = json.loads((ROOT / ".github/adapter-compatibility.json").read_text())
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    if drift == "missing_stage":
+        mutated = dockerfile.replace("FROM scratch AS irc\n", "", 1)
+    elif drift == "extra_stage":
+        mutated = dockerfile.replace(
+            "FROM scratch AS irc\n",
+            "FROM scratch AS irc\nFROM scratch AS phantom\n",
+            1,
+        )
+    elif drift == "duplicate_stage":
+        mutated = dockerfile.replace(
+            "FROM scratch AS irc\n",
+            "FROM scratch AS irc\nFROM scratch AS irc\n",
+            1,
+        )
+    elif drift == "missing_mount":
+        mutated = dockerfile.replace(
+            "    --mount=type=bind,from=irc,rw,target=/sources/irc \\\n", "", 1
+        )
+    elif drift == "extra_mount":
+        mutated = dockerfile.replace(
+            "    --mount=type=bind,from=irc,rw,target=/sources/irc \\\n",
+            "    --mount=type=bind,from=irc,rw,target=/sources/irc \\\n"
+            "    --mount=type=bind,from=phantom,rw,target=/sources/phantom \\\n",
+            1,
+        )
+    elif drift == "duplicate_mount":
+        mutated = dockerfile.replace(
+            "    --mount=type=bind,from=irc,rw,target=/sources/irc \\\n",
+            "    --mount=type=bind,from=irc,rw,target=/sources/irc \\\n"
+            "    --mount=type=bind,from=irc,rw,target=/sources/irc \\\n",
+            1,
+        )
+    elif drift == "mismatched_from":
+        mutated = dockerfile.replace(
+            "--mount=type=bind,from=irc,rw,target=/sources/irc",
+            "--mount=type=bind,from=discord,rw,target=/sources/irc",
+            1,
+        )
+    elif drift == "readonly_mount":
+        mutated = dockerfile.replace(
+            "--mount=type=bind,from=irc,rw,target=/sources/irc",
+            "--mount=type=bind,from=irc,target=/sources/irc",
+            1,
+        )
+    else:
+        mutated = dockerfile.replace(
+            "RUN /opt/venv/bin/python /core/docker/verify.py --prepare",
+            "RUN --mount=type=bind,from=irc,rw,target=/sources/irc "
+            "/opt/venv/bin/python /core/docker/verify.py --prepare",
+            1,
+        )
+    assert mutated != dockerfile
+    with pytest.raises(AssertionError):
+        _validate_dockerfile_local_contexts(mutated, manifest)
+
+
+def test_all_manifest_adapters_support_local_build_and_install_selection(tmp_path):
+    manifest = json.loads((ROOT / ".github/adapter-compatibility.json").read_text())
+    all_local = {entry["transport"] for entry in manifest}
+    expected_all = []
+    for entry in manifest:
+        transport = entry["transport"]
+        checkout = tmp_path / transport
+        checkout.mkdir()
+        (checkout / "pyproject.toml").write_text(
+            f'[project]\nname = "{entry["distribution"]}"\n'
+        )
+        argv = builder.command(
+            arguments(adapters=transport, local=[f"{transport}={checkout}"])
+        )
+        assert f"{transport}={checkout}" in argv
+        assert f"MEDRE_LOCAL_ADAPTERS={transport}" in argv
+
+        spec = entry["distribution"]
+        if extras := entry.get("extras"):
+            spec += f"[{extras}]"
+        expected_req = f"{spec} @ file:///sources/{transport}"
+        expected_all.append(expected_req)
+        assert installer.requirements(manifest, transport, "git", {transport}) == [
+            expected_req
+        ]
+
+    assert installer.requirements(manifest, "all", "git", all_local) == expected_all
