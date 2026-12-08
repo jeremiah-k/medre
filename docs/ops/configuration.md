@@ -729,6 +729,42 @@ Keep in mind:
   destinations). Per-entry labels do not change targeting — they only
   label the legs the map already expands.
 
+#### Mixing one-way channels into a two-way bridge
+
+Directionality is a property of a route, and a `context_map` entry cannot
+opt out of the reverse legs its route creates. To keep one adapter pair
+two-way while relaying a single channel one way, split the mappings into two
+routes for the same pair: the bidirectional route holds the two-way
+mappings, and a second `source_to_dest` route holds the one-way mapping:
+
+```yaml
+routes:
+  matrix_meshcore:
+    source_adapters: [matrix_1]
+    dest_adapters: [meshcore_1]
+    directionality: bidirectional
+    context_map:
+      "!room-one:example.com": { dest_context: "1" }
+      "!room-two:example.com": { dest_context: "2" }
+  matrix_meshcore_oneway:
+    source_adapters: [matrix_1]
+    dest_adapters: [meshcore_1]
+    directionality: source_to_dest
+    context_map:
+      "!announce:example.com": { dest_context: "3" }
+```
+
+Matrix messages in `!announce:example.com` relay to channel `3`; channel `3`
+matches no reverse leg and stays local. The mirrored shape (a
+`dest_to_source` companion route) works the same way. Duplicating the same
+mapping in both routes is rejected by the guided builder; in hand-written
+YAML it creates duplicate delivery legs, so keep each mapping in exactly one
+group. `medre config bridge --map-one-way` and `--map-reverse-only` write
+this split automatically; see
+[guided bridge configuration](guided-configuration.md#relay-some-channels-one-way-only)
+for the flags and for the route-ID and pending-work notes that matter when
+migrating an existing bridge.
+
 #### Transient typing
 
 Typing forwarding is opt-in because it discloses activity independently of
