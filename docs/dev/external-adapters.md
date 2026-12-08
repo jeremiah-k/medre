@@ -191,3 +191,17 @@ device discovery and identity. The adapter requires a backend handshake and
 reports the radio's readiness separately. Public broadcast supplies local
 handoff evidence. Independent receiver observation is required to establish
 recipient receipt.
+
+## IRC qualification
+
+The curated compatibility snapshot also includes IRC at its merged
+default-branch commit. The adapter imports and runs SDK-free: the core
+compatibility suite installs and exercises it without `pydle`, and its own
+repository qualifies the pinned `pydle[sasl]` client surface against a local
+fake server.
+
+IRC routes plain text only, in explicitly configured channels of one
+TLS-protected network authenticated through SASL PLAIN or SASL EXTERNAL.
+Network account registration, channel administration, and credential
+distribution through the bridge environment stay explicit operator actions
+outside startup. Independent recipient receipt remains unqualified.

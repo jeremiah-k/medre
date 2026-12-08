@@ -232,6 +232,7 @@ def test_platform_variable() -> None:
         ("xmpp", "XM"),
         ("simplexchat", "SC"),
         ("chatmail", "CM"),
+        ("irc", "IR"),
     ],
 )
 def test_origin_code_variable(platform: str, expected: str) -> None:
