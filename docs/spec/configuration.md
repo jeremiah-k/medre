@@ -293,10 +293,13 @@ Notes on fields whose YAML surface is non-obvious:
   on login and the crypto store path from the resolved state directory
   (`{state}/adapters/{adapter_id}/matrix/store`). Operators SHOULD NOT set
   these fields in production YAML.
-- `MatrixConfig.require_encrypted_rooms` (default `false`) narrows delivery
-  to rooms established as encrypted; combining it with
-  `encryption_mode="plaintext"` is rejected at validation. Semantics are
-  normative in [security-privacy.md](security-privacy.md) §6.1.
+- `MatrixConfig.encryption_mode` defaults to `"e2ee_required"`: omitting the
+  field starts on the encrypted path and fails startup closed when the crypto
+  backend or its store is unavailable. Unencrypted rooms remain operable unless
+  `MatrixConfig.require_encrypted_rooms` (default `false`) is enabled;
+  combining `require_encrypted_rooms=true` with `encryption_mode="plaintext"`
+  is rejected at validation. Semantics are normative in
+  [security-privacy.md](security-privacy.md) §6.1.
 - `MeshtasticConfig` carries four packet-routing fields that control
   inbound packet classification: `encrypted_action` (literal `"drop"` or
   `"deferred"`, default `"drop"`), `chat_portnums` and `disabled_portnums`

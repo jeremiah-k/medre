@@ -48,8 +48,8 @@ deduplication.
 ## What to set on MEDRE
 
 Set the shared room in the Matrix adapter's `room_allowlist`. For an
-encrypted room, use `encryption_mode: e2ee_required` and confirm that **both**
-bridges have working device identity, room keys, and permissions; selecting
+encrypted room, keep the default `encryption_mode: e2ee_required` and confirm
+that **both** bridges have working device identity, room keys, and permissions; selecting
 the setting does not prove either bridge can decrypt. For a deliberately
 unencrypted room, use the separate plaintext procedure in the
 [Matrix setup guide](transport-setup/matrix.md).
