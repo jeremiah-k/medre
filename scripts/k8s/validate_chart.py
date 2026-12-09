@@ -44,14 +44,16 @@ class ValidationFailure(Exception):
 
 
 def _docker_base() -> list[str]:
-    uid = os.getuid()
-    gid = os.getgid()
+    # Map the invoking user into the container so rendered output stays
+    # host-owned. A host without POSIX user ids gets the container's own
+    # unprivileged user instead.
+    user = f"{os.getuid()}:{os.getgid()}" if os.name == "posix" else "1000:1000"
     return [
         "docker",
         "run",
         "--rm",
         "--user",
-        f"{uid}:{gid}",
+        user,
         "--cap-drop",
         "ALL",
         "--security-opt",

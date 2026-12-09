@@ -351,3 +351,12 @@ def test_validator_handles_timeout_with_byte_stderr(monkeypatch):
     monkeypatch.setattr(validator.subprocess, "run", timeout)
     with pytest.raises(validator.ValidationFailure, match="diagnostic"):
         validator._run("image", [], [], {})
+
+
+def test_validator_maps_a_container_user_without_posix_ids(monkeypatch):
+    from scripts.k8s import validate_chart as validator
+
+    monkeypatch.setattr(validator.os, "name", "nt")
+    command = validator._docker_base()
+    assert command[command.index("--user") + 1] == "1000:1000"
+    assert "--cap-drop" in command and "no-new-privileges" in command
