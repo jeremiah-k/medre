@@ -958,14 +958,10 @@ def test_probe_freshness_clock_samples_after_the_heartbeat_read(
     assert result is dummy
     # No pre-sampled freshness clock: the evaluator samples after the read.
     assert recorded["now"] is None
-    # The lifetime fence keeps its own contemporaneous sampling where the
-    # platform exposes process metadata; without /proc it is unavailable.
-    if Path("/proc/1/stat").is_file():
-        fresh_epoch = status_probe_module.detect_pid1_start_epoch()
-        assert fresh_epoch is not None
-        assert recorded["container_start_epoch"] == pytest.approx(fresh_epoch, abs=1.0)
-    else:
-        assert recorded["container_start_epoch"] is None
+    # Forward the sampled epoch, not an assertion about host permissions.
+    monkeypatch.setattr(status_probe_module, "detect_pid1_start_epoch", lambda: 999.0)
+    status_probe_module.probe_status_file(Path("/unused/runtime.json"), mode="liveness")
+    assert recorded["container_start_epoch"] == 999.0
     assert recorded["process_inspector"] is status_probe_module.inspect_local_process
 
     status_probe_module.probe_status_file(
@@ -1363,3 +1359,38 @@ def test_medre_status_file_registered_in_core_env_names_not_config_override() ->
         _has_config_env_overrides({"MEDRE_STATUS_FILE": "/run/medre/runtime.json"})
         is False
     )
+
+
+@pytest.mark.parametrize(
+    "key,value", [("phase", '"failed"'), ("process_id", "0"), ("adapters_started", "0")]
+)
+def test_duplicate_members_are_rejected(tmp_path, key, value):
+    path = _write_status(tmp_path)
+    path.write_text("{" + json.dumps(key) + ":" + value + "," + path.read_text()[1:])
+    result = evaluate_status_file(path, mode="readiness", now=1005.0)
+    assert not result.ok
+    assert result.code == "status_file_malformed"
+
+
+def test_unrepresentable_pid_path_does_not_bypass_process_check(tmp_path):
+    if os.name != "posix":
+        pytest.skip("POSIX process inspection")
+    path = _write_status(tmp_path, process_id=10**300)
+    result = evaluate_status_file(
+        path, mode="liveness", now=1005.0, process_inspector=inspect_local_process
+    )
+    assert result.code == "process_not_running"
+
+
+@pytest.mark.parametrize("now", [float("nan"), float("inf"), float("-inf")])
+def test_nonfinite_injected_clock_is_refused(tmp_path, now):
+    with pytest.raises(ValueError, match="now must be a finite number"):
+        evaluate_status_file(_write_status(tmp_path), mode="liveness", now=now)
+
+
+def test_extreme_timestamps_do_not_emit_nonstandard_json(tmp_path):
+    result = evaluate_status_file(
+        _write_status(tmp_path, updated_at=-1e308), mode="liveness", now=1e308
+    )
+    assert not result.ok
+    json.dumps(result.to_dict(), allow_nan=False)

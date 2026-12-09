@@ -1836,7 +1836,7 @@ Consumers MUST open, read, and close the status file in one bounded step.
 The evaluator MUST reject, fail-closed, and treat as unavailable:
 
 1. Missing, symlinked, non-regular, oversized, unreadable, or malformed
-   (non-UTF-8, non-JSON, NaN/Infinity) documents.
+   (non-UTF-8, non-JSON, duplicate object members, NaN/Infinity) documents.
 2. Documents whose `schema` is not exactly `medre.runtime-status.v1`, whose
    key set differs from the frozen schema, or whose values violate any frozen
    schema invariant, including the `health_scope` conditional rules.

@@ -1094,7 +1094,7 @@ Readiness details:
   or the observation is older than the window.
 
 Every mode also rejects missing, symlinked, non-regular, oversized, or
-malformed files, unsupported schemas, stale heartbeats, timestamps far in
+malformed files (including duplicate JSON members), unsupported schemas, stale heartbeats, timestamps far in
 the future, and — unless `--no-process-check` is passed — observations that
 predate the current container's PID 1 or the heartbeat PID's current process
 start time, or heartbeat PIDs that no longer exist. This last fence is what

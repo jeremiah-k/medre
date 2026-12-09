@@ -185,6 +185,15 @@ def _read_proc_stat(pid: int) -> str:
     return stat_path.read_text(encoding="ascii", errors="replace")
 
 
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object member")
+        result[key] = value
+    return result
+
+
 def _reject_json_constant(token: str) -> Any:
     raise ValueError(f"non-standard JSON constant: {token}")
 
@@ -262,7 +271,11 @@ def inspect_local_process(pid: int) -> ProcessObservation | None:
                 return ProcessObservation(alive=True, start_epoch=None)
             return None
         except OSError:
-            return None
+            # An overlong PID path (or another failed stat lookup) is not
+            # proof that process inspection is unavailable. Signal 0 can
+            # still reject a PID that cannot exist on this host.
+            alive = _pid_alive_via_signal(pid)
+            return ProcessObservation(alive=alive) if alive is not None else None
 
         if ")" not in raw:
             return ProcessObservation(alive=True, start_epoch=None)
@@ -539,6 +552,7 @@ def evaluate_status_file(
             raw_bytes.decode("utf-8"),
             parse_float=Decimal,
             parse_constant=_reject_json_constant,
+            object_pairs_hook=_unique_json_object,
         )
     except (UnicodeError, ValueError, RecursionError, InvalidOperation):
         return ProbeResult(
@@ -553,6 +567,9 @@ def evaluate_status_file(
         return ProbeResult(ok=False, mode=mode, code=doc_code, reason=doc_reason)
 
     current_now = time.time() if now is None else now
+    if not _is_finite_number(current_now):
+        raise ValueError("now must be a finite number")
+    current_now = float(current_now)
     updated_at = float(doc["updated_at"])
     age_seconds = current_now - updated_at
     health_observed_at: float | None = (
@@ -563,6 +580,16 @@ def evaluate_status_file(
     health_age_seconds = (
         current_now - health_observed_at if health_observed_at is not None else None
     )
+
+    if not math.isfinite(age_seconds) or (
+        health_age_seconds is not None and not math.isfinite(health_age_seconds)
+    ):
+        return ProbeResult(
+            ok=False,
+            mode=mode,
+            code="invalid_document",
+            reason="status timestamps exceed the supported age range",
+        )
 
     phase: str = doc["phase"]
     run_id: str = doc["run_id"]
