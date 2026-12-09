@@ -234,11 +234,13 @@ credentials out of those values, including when the chart creates a Secret
 for the config file.
 
 File-shaped inputs such as an IRC CertFP certificate and key, a private CA
-bundle for a Meshtastic WebSocket connection, or a Reticulum profile belong
-in Secrets mounted read-only through `secretFiles`; the LXMF example shows
-the profile mounted under `/etc/medre/secrets`. Set restrictive file
-permissions and verify that the container user can read the files through
-the selected pod group.
+bundle for a Meshtastic WebSocket connection, or a Reticulum profile input
+belong in Secrets mounted read-only through `secretFiles`; the LXMF example
+mounts the profile input under `/etc/medre/secrets` and seeds the live
+profile on the claim from it, because Reticulum writes storage and caches
+beside its config file and a read-only mount cannot hold them. Set
+restrictive file permissions and verify that the container user can read
+the files through the selected pod group.
 
 The MEDRE configuration itself mounts read-only at `/etc/medre/config.yaml`
 from either a chart-managed object (`config.create: true` with
