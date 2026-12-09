@@ -208,8 +208,10 @@ spec:
         - name: {{ .name }}
           secret:
             secretName: {{ .secretName }}
-            {{- with .defaultMode }}
-            defaultMode: {{ . }}
+            {{- if hasKey . "defaultMode" }}
+            # hasKey keeps an explicit 0 (no permissions) from being
+            # dropped the way a falsy value is inside `with`.
+            defaultMode: {{ .defaultMode }}
             {{- end }}
             {{- with .items }}
             items:
