@@ -1077,17 +1077,18 @@ Modes and defaults:
 | ----------- | -------------------------------------------------------------------------------------------- | --------------- |
 | `liveness`  | Fresh heartbeat with phase `running` or `stopping`                                           | 45s             |
 | `startup`   | Fresh heartbeat with phase `running` and `adapters_started >= 1`                             | 30s             |
-| `readiness` | Startup conditions plus non-`failed` health and known startup route counts with none blocked | 30s             |
+| `readiness` | Startup conditions, known healthy or degraded health, and known startup route counts with none blocked | 30s             |
 
 Readiness details:
 
 - Degraded health passes readiness (MEDRE's intentional partial operation
-  stays ready); failed health fails it. Add `--require-healthy` to also
+  stays ready); failed or unavailable health fails it. Add `--require-healthy` to also
   reject degraded health.
 - Zero registered startup routes, any blocked startup routes, or unknown
-  route counts fail readiness while liveness stays green, so a dependency
-  outage never causes a restart loop. Route counts are startup-derived
-  registration facts, not current delivery health.
+  route counts fail readiness. Liveness ignores those counts and adapter
+  health while the process is running or stopping. If every adapter fails
+  during startup, MEDRE exits and the container restart policy takes effect.
+  Startup route counts describe registration, not current delivery health.
 - `--max-health-age SECONDS` opts into requiring retained adapter health
   observed within that window; it fails when health scope is not `retained`
   or the observation is older than the window.
@@ -1107,8 +1108,9 @@ impossible.
 
 `--max-age SECONDS` and `--max-future-skew SECONDS` override the freshness
 budgets. `--json` prints the structured result (`ok`, `mode`, `code`,
-`reason`, plus observed fields) on both success and failure, which keeps
-exit codes (0 = pass, 1 = probe failed, 2 = usage error) machine-parseable.
+`reason`, plus observed fields) when the probe returns a verdict (exit 0
+on pass or 1 on failure). Command-line usage errors return exit 2 with an
+error on stderr.
 Human output prints a one-line verdict to stdout on success and stderr on
 failure.
 

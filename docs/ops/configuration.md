@@ -1449,8 +1449,7 @@ medre probe {startup|readiness|liveness} [--status-file PATH] [--max-age SECONDS
     (read-only, stdlib-only; --status-file defaults to the
     MEDRE_STATUS_FILE environment variable; see --help for freshness and
     retained-health options). Exits 0 on pass, 1 on probe failure, 2 on
-    usage errors. See
-    [diagnostics-and-evidence.md](diagnostics-and-evidence.md#medre-probe-health-checks-on-the-status-file).
+    usage errors.
 
 medre routes validate [--config PATH]
     Validate route configuration (offline, no network I/O).
@@ -1645,6 +1644,8 @@ medre support bundle [--config PATH] [--output PATH]
     adapter health refresh, or hardware/network checks. See
     troubleshooting.md § "Support Bundles".
 ```
+
+See [runtime health probes](diagnostics-and-evidence.md#medre-probe-health-checks-on-the-status-file) for probe modes and verdicts.
 
 ## Environment Variable `.env` Files
 
