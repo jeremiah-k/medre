@@ -1424,12 +1424,13 @@ def main(argv: list[str] | None = None) -> int:
     pod = names["pod"]
     kubectl = Kubectl(args.namespace)
 
-    config_text = Path(args.config_file).read_text(encoding="utf-8")
-    validate_sample_config(config_text)
-    bundle.put("sample-config.yaml", config_text)
-
+    config_text = ""
     failed = False
     try:
+        config_text = Path(args.config_file).read_text(encoding="utf-8")
+        validate_sample_config(config_text)
+        bundle.put("sample-config.yaml", config_text)
+
         create_namespace(kubectl, recorder, bundle)
         scenario_scheduling(
             kubectl,
@@ -1489,6 +1490,11 @@ def main(argv: list[str] | None = None) -> int:
         failed = True
     finally:
         if failed:
+            # A rejected sample config is itself evidence: bundle the content
+            # that failed the step before collecting cluster state, so the
+            # artifact explains the refusal without cluster access.
+            if config_text and "sample-config.yaml" not in bundle.files:
+                bundle.put("sample-config.yaml", config_text)
             try:
                 collect_failure_evidence(bundle, kubectl, names, recorder)
             except Exception as evidence_error:  # evidence never masks the failure

@@ -12,6 +12,7 @@ import json
 import subprocess
 import threading
 import time
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -912,3 +913,26 @@ def test_scenario_scale_zero_still_fails_without_an_observed_exit(
     staged = json.loads(bundle.files["scale-down-observations.json"])
     assert staged[-1]["gone"] is True
     assert not any("exit_code" in entry for entry in staged)
+
+
+def test_main_bundles_a_rejected_sample_config(tmp_path: Path) -> None:
+    """A failed sample-config step leaves the content and error in the bundle."""
+    config = tmp_path / "sample-config.yaml"
+    config.write_text(
+        "runtime:\n  name: live\nstorage:\n  backend: memory\n", encoding="utf-8"
+    )
+    artifacts = tmp_path / "artifacts"
+    exit_code = kind_smoke.main(
+        [
+            "--config-file",
+            str(config),
+            "--artifact-dir",
+            str(artifacts),
+        ]
+    )
+    assert exit_code == 1
+    assert (artifacts / "sample-config.yaml").read_text(
+        encoding="utf-8"
+    ) == config.read_text(encoding="utf-8")
+    report = (artifacts / "00-harness-report.txt").read_text(encoding="utf-8")
+    assert "sample config declares no fake adapters" in report
