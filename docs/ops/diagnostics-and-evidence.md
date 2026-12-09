@@ -1049,26 +1049,27 @@ or storage, and it opens, reads, and closes the file in one step, so it is
 safe to run as a frequent container health check.
 
 Run the bridge in one shell (it stays in the foreground until shutdown) and
-probe from another. On a plain host, create the status directory first
-(`install -d -m 700 /run/medre`) or substitute a user-owned path in both
-shells; `medre run` fails before starting when the directory is missing:
+probe from another. On a plain host, create a user-owned status directory
+first (`install -d -m 700 ~/.local/state/medre`); `medre run` fails before
+starting when the directory is missing, and `/run/medre` itself needs root
+privileges to create:
 
 ```bash
 # Shell A: publishes the heartbeat until the bridge stops.
-medre run --config bridge.yaml --status-file /run/medre/runtime.json
+medre run --config bridge.yaml --status-file ~/.local/state/medre/runtime.json
 ```
 
 ```bash
 # Shell B: while Shell A is running.
 # Is the process making progress? (running or stopping phase, fresh file)
-medre probe liveness --status-file /run/medre/runtime.json
+medre probe liveness --status-file ~/.local/state/medre/runtime.json
 
 # Did startup finish? (running phase with at least one started adapter)
-medre probe startup --status-file /run/medre/runtime.json
+medre probe startup --status-file ~/.local/state/medre/runtime.json
 
 # Is the bridge usable? (running, adapters started, health not failed,
 # known startup route counts with none blocked)
-medre probe readiness --status-file /run/medre/runtime.json --json
+medre probe readiness --status-file ~/.local/state/medre/runtime.json --json
 ```
 
 Modes and defaults:
@@ -1123,13 +1124,13 @@ one of the two commands:
 
 ```bash
 # Shell A: publishes the heartbeat there.
-export MEDRE_STATUS_FILE=/run/medre/runtime.json
+export MEDRE_STATUS_FILE=~/.local/state/medre/runtime.json
 medre run --config bridge.yaml
 ```
 
 ```bash
 # Shell B: reads the same file while Shell A runs.
-export MEDRE_STATUS_FILE=/run/medre/runtime.json
+export MEDRE_STATUS_FILE=~/.local/state/medre/runtime.json
 medre probe readiness
 ```
 
