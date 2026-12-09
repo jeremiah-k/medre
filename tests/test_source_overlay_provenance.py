@@ -208,7 +208,7 @@ def test_capture_reserves_configured_aliases_before_fallback(
     assert document["adapters"] == {"radio": "example-radio==1", "radio-2": "radio==1"}
 
 
-def test_noop_main_reports_historical_leftovers(installation, monkeypatch, capsys):
+def test_main_refresh_reports_historical_leftovers(installation, monkeypatch, capsys):
     overlay.save_overlay_state(
         {
             "version": 1,
@@ -232,11 +232,11 @@ def test_noop_main_reports_historical_leftovers(installation, monkeypatch, capsy
         ),
     )
     monkeypatch.setattr(
-        subprocess, "run", lambda *a, **kw: pytest.fail("no-op invoked installer")
+        subprocess, "run", lambda command, **kw: subprocess.CompletedProcess(command, 0)
     )
     main(["sources", "main"])
     output = capsys.readouterr().out
-    assert "No packages changed" in output
+    assert "Switch complete" not in output
     assert "Leftover: meshcore" in output
 
 

@@ -49,7 +49,6 @@ class RecordingBackend:
     requirements_list: tuple[str, ...] = (CORE,)
     notes: tuple[str, ...] = ("driver note",)
     extras_known: bool = True
-    validate_with_dry_run: bool = False
     requests: list[list[str]] = field(default_factory=list)
     reinstalls: list[list[str]] = field(default_factory=list)
 
@@ -62,8 +61,12 @@ class RecordingBackend:
         *,
         editable: dict[str, bool] | None = None,
         reinstall: object = (),
+        dry_run: bool = False,
     ) -> list[str]:
-        command = [self.uv, "fake", "install", *requirements]
+        command = [self.uv, "fake", "install"]
+        if dry_run:
+            command.append("--dry-run")
+        command.extend(requirements)
         self.requests.append(command)
         self.reinstalls.append(list(reinstall))
         return command
@@ -235,7 +238,6 @@ def test_venv_cli_validates_with_a_dry_run_before_changing(
     backend = RecordingBackend(
         requirements_list=PINNED,
         notes=("Installed extras cannot be discovered",),
-        validate_with_dry_run=True,
     )
     monkeypatch.setattr(tm, "install_kind", lambda: "venv")
 
@@ -255,7 +257,9 @@ def test_venv_cli_validates_with_a_dry_run_before_changing(
     main(["sources", "main", "--allow-in-place"])
     out = capsys.readouterr().out
     assert len(seen) == 2
-    assert seen[0][-1] == "--dry-run" and seen[1] == seen[0][:-1]
+    # The executed probe is the planner preflight: the backend's resolver-only
+    # request, with the CLI's --quiet appended after it.
+    assert seen[0] == [*seen[1][:3], "--dry-run", *seen[1][3:], "--quiet"]
     assert (
         "Changed environment" in out
         and "original installer request" in out
@@ -270,7 +274,7 @@ def test_venv_cli_validates_with_a_dry_run_before_changing(
 def test_venv_dry_run_probe_failure_leaves_the_record_untouched(
     home, tmp_path, monkeypatch, capsys
 ):
-    backend = RecordingBackend(requirements_list=(CORE,), validate_with_dry_run=True)
+    backend = RecordingBackend(requirements_list=(CORE,))
     monkeypatch.setattr(tm, "install_kind", lambda: "venv")
 
     def unmanaged():
@@ -289,7 +293,17 @@ def test_venv_dry_run_probe_failure_leaves_the_record_untouched(
     with pytest.raises(SystemExit) as exc:
         main(["sources", "pypi", "--allow-in-place"])
     assert exc.value.code == 5
-    assert len(calls) == 1 and calls[0][-1] == "--dry-run"
+    assert len(calls) == 1
+    assert calls[0] == [
+        "/bin/uv",
+        "fake",
+        "install",
+        "--dry-run",
+        "medre",
+        "--upgrade-package",
+        "medre",
+        "--quiet",
+    ]
     assert not (home / "state" / "source_overlay.json").exists()
 
 
