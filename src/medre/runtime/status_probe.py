@@ -682,6 +682,9 @@ def evaluate_status_file(
         # pass on the pre-inspection read. Same boundaries, same codes.
         current_now = time.time()
         age_seconds = current_now - updated_at
+        health_age_seconds = (
+            current_now - health_observed_at if health_observed_at is not None else None
+        )
         if age_seconds < -max_future_skew_seconds:
             return _result(
                 False,

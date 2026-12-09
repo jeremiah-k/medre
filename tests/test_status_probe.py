@@ -1101,6 +1101,33 @@ def test_evaluator_resamples_freshness_after_process_inspection(
     assert result.age_seconds == pytest.approx(11.0)
 
 
+def test_readiness_resamples_retained_health_age(tmp_path, monkeypatch):
+    import medre.runtime.status_probe as status_probe_module
+
+    clock = _install_sampled_clock(monkeypatch)
+    path = _write_status(
+        tmp_path,
+        updated_at=1000,
+        health_scope="retained",
+        health_observed_at=995,
+        runtime_health="healthy",
+    )
+
+    def inspect(_pid):
+        clock["now"] = 1007.5
+        return status_probe_module.ProcessObservation(alive=True, start_epoch=None)
+
+    result = evaluate_status_file(
+        path,
+        mode="readiness",
+        max_age_seconds=10,
+        max_health_age_seconds=10,
+        process_inspector=inspect,
+    )
+    assert result.code == "retained_health_stale"
+    assert result.health_age_seconds == 12.5
+
+
 def test_evaluator_reports_the_post_inspection_freshness_sample(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
