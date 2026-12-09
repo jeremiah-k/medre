@@ -20,8 +20,8 @@ startup, so after editing that object run:
 
 Image: {{ include "medre.image" . }}
 The chart never falls back to the appVersion tag. Pin a released image
-tag or digest that contains `medre probe` (published with #652 or later);
-older images cannot satisfy the probes.
+tag or digest whose image contains `medre probe`; images built from
+earlier releases cannot satisfy the probes.
 
 State directory: {{ if .Values.persistence.enabled }}claim {{ include "medre.pvcName" . }} mounted at /data{{ else }}temporary emptyDir at /data (persistence disabled; bridge state is lost on pod replacement){{ end }}.
 Default access mode is ReadWriteOncePod. ReadWriteOnce is the documented
@@ -39,5 +39,5 @@ Verify after rollout:
   kubectl exec statefulset/{{ include "medre.statefulsetName" . }} --namespace {{ .Release.Namespace | quote }} -- medre paths
 
 Chart validation proves rendering and schema conformance only; it does
-not prove live cluster behaviour. See docs/ops/kubernetes.md (planned)
-for the operator guide.
+not prove live cluster behaviour. See docs/ops/kubernetes.md for the
+operator guide.

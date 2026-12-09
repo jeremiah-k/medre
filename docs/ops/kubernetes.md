@@ -6,7 +6,7 @@ directory, restricted Pod Security settings, and probes driven by MEDRE's
 runtime heartbeat. The chart is not published to a chart repository. Clone the
 repository and install from the checkout directory, as the quick start below
 shows; the offline checks (`make k8s-render`, `make k8s-validate`) need only
-Docker.
+Docker and uv.
 
 The chart requires an explicit `image.tag` or `image.digest` and never falls
 back to the chart's appVersion tag. No published MEDRE image contains the
