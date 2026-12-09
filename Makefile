@@ -1,5 +1,6 @@
 # Package changes rebuild an image. Configuration changes recreate a container.
 PYTHON ?= python3
+UV ?= uv
 DOCKER_COMPOSE ?= docker compose
 IMAGE ?= medre:local
 ADAPTERS ?= all
@@ -34,8 +35,8 @@ adapters:
 verify:
 	docker run --rm --network none --read-only --tmpfs /tmp --entrypoint python "$(IMAGE)" /opt/verify-image.py
 k8s-validate:
-	$(PYTHON) scripts/k8s/validate_chart.py
+	$(UV) run --locked python scripts/k8s/validate_chart.py
 k8s-render:
-	$(PYTHON) scripts/k8s/validate_chart.py --render-only
+	$(UV) run --locked python scripts/k8s/validate_chart.py --render-only
 clean:
 	$(DOCKER_COMPOSE) down

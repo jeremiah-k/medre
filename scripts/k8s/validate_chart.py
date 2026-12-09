@@ -3,7 +3,8 @@
 Runs helm lint, expected-failure renders, positive render variants,
 kubeconform schema validation, and structural assertions. Everything
 container-related runs in digest-pinned images under an unprivileged
-user with capabilities dropped; the host only needs Docker and Python.
+user with capabilities dropped; the host only needs Docker and uv,
+which provisions Python and PyYAML from the lockfile.
 
 Validation proves chart rendering and schema conformance only. It does
 not prove live cluster behaviour.
