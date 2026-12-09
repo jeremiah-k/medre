@@ -1,0 +1,190 @@
+"""Offline parity checks for the canonical MEDRE Helm chart.
+
+Runs without Docker: Chart.yaml fields, values.schema.json conformance
+for the shipped defaults (with the documented operator minimum) and
+every example, and the negative schema cases behind the chart's
+guardrails. Rendering and template-level guardrails are covered by
+scripts/k8s/validate_chart.py, which needs Docker.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import jsonschema
+import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CHART_DIR = REPO_ROOT / "deploy" / "helm" / "medre"
+EXAMPLE_NAMES = (
+    "values-chat-bridge.yaml",
+    "values-meshtastic-tcp.yaml",
+    "values-meshcore-openhop.yaml",
+    "values-lxmf-tcp.yaml",
+)
+
+
+def _load_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _load_yaml(path: Path) -> dict[str, Any]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert isinstance(data, dict), f"{path} must be a mapping"
+    return data
+
+
+def _validate(schema: Any, values: dict[str, Any]) -> None:
+    jsonschema.Draft7Validator(schema).validate(values)
+
+
+def _merge(base: dict[str, Any], delta: dict[str, Any]) -> dict[str, Any]:
+    merged = json.loads(json.dumps(base))
+    for key, value in delta.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _merge(merged[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _with_operator_minimum(defaults: dict[str, Any]) -> dict[str, Any]:
+    values = json.loads(json.dumps(defaults))
+    values["image"]["tag"] = "0.0.0-dev"
+    values["config"]["existingName"] = "medre-config"
+    return values
+
+
+def test_chart_metadata_matches_the_package() -> None:
+    chart = _load_yaml(CHART_DIR / "Chart.yaml")
+    assert chart["apiVersion"] == "v2"
+    assert chart["name"] == "medre"
+    assert chart["type"] == "application"
+    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    for line in pyproject.splitlines():
+        if line.startswith("version = "):
+            assert chart["appVersion"] == line.split('"')[1]
+            break
+    else:
+        raise AssertionError("pyproject.toml has no version field")
+
+
+def test_values_schema_is_valid_draft07() -> None:
+    schema = _load_json(CHART_DIR / "values.schema.json")
+    assert schema["$schema"] == "http://json-schema.org/draft-07/schema#"
+    jsonschema.Draft7Validator.check_schema(schema)
+
+
+def test_schema_validates_defaults_with_the_operator_minimum() -> None:
+    schema = _load_json(CHART_DIR / "values.schema.json")
+    defaults = _load_yaml(CHART_DIR / "values.yaml")
+    _validate(schema, _with_operator_minimum(defaults))
+
+
+def test_chart_defaults_intentionally_require_an_image_pin() -> None:
+    """Bare defaults reject: the chart never falls back to appVersion."""
+    schema = _load_json(CHART_DIR / "values.schema.json")
+    defaults = _load_yaml(CHART_DIR / "values.yaml")
+    assert defaults["image"]["tag"] == ""
+    assert defaults["image"]["digest"] == ""
+    try:
+        _validate(schema, defaults)
+    except jsonschema.ValidationError as exc:
+        assert "image" in [str(part) for part in exc.absolute_path]
+    else:
+        raise AssertionError("bare defaults validated despite the missing pin")
+
+
+def test_schema_validates_every_example() -> None:
+    """Validate each example merged over the defaults, as helm coalesces."""
+    schema = _load_json(CHART_DIR / "values.schema.json")
+    defaults = _load_yaml(CHART_DIR / "values.yaml")
+    for name in EXAMPLE_NAMES:
+        example = _load_yaml(CHART_DIR / "examples" / name)
+        _validate(schema, _merge(defaults, example))
+
+
+def test_examples_pin_an_image_and_inline_config() -> None:
+    for name in EXAMPLE_NAMES:
+        example = _load_yaml(CHART_DIR / "examples" / name)
+        assert example["image"]["tag"] or example["image"]["digest"], name
+        config = example["config"]
+        assert config["create"] is True, name
+        assert config["inline"].strip(), name
+
+
+def test_schema_rejects_replica_count_two() -> None:
+    schema = _load_json(CHART_DIR / "values.schema.json")
+    values = _with_operator_minimum(_load_yaml(CHART_DIR / "values.yaml"))
+    values["replicaCount"] = 2
+    try:
+        _validate(schema, values)
+    except jsonschema.ValidationError:
+        pass
+    else:
+        raise AssertionError("replicaCount 2 validated")
+
+
+def test_schema_rejects_readwritemany_and_readonlymany() -> None:
+    schema = _load_json(CHART_DIR / "values.schema.json")
+    for mode in ("ReadWriteMany", "ReadOnlyMany"):
+        values = _with_operator_minimum(_load_yaml(CHART_DIR / "values.yaml"))
+        values["persistence"]["accessModes"] = [mode]
+        try:
+            _validate(schema, values)
+        except jsonschema.ValidationError:
+            continue
+        else:
+            raise AssertionError(f"accessModes [{mode}] validated")
+
+
+def test_schema_rejects_unknown_config_source() -> None:
+    schema = _load_json(CHART_DIR / "values.schema.json")
+    values = _with_operator_minimum(_load_yaml(CHART_DIR / "values.yaml"))
+    values["config"]["source"] = "hostpath"
+    try:
+        _validate(schema, values)
+    except jsonschema.ValidationError:
+        pass
+    else:
+        raise AssertionError("config.source hostpath validated")
+
+
+def test_schema_rejects_termination_grace_below_minimum() -> None:
+    schema = _load_json(CHART_DIR / "values.schema.json")
+    values = _with_operator_minimum(_load_yaml(CHART_DIR / "values.yaml"))
+    values["terminationGracePeriodSeconds"] = 10
+    try:
+        _validate(schema, values)
+    except jsonschema.ValidationError:
+        pass
+    else:
+        raise AssertionError("terminationGracePeriodSeconds 10 validated")
+
+
+def test_defaults_keep_restricted_pod_security_and_writable_once() -> None:
+    defaults = _load_yaml(CHART_DIR / "values.yaml")
+    assert defaults["initChown"]["enabled"] is False
+    pod = defaults["podSecurityContext"]
+    assert pod["runAsNonRoot"] is True
+    assert pod["runAsUser"] == 1000
+    assert pod["fsGroup"] == 1000
+    assert pod["fsGroupChangePolicy"] == "OnRootMismatch"
+    assert pod["seccompProfile"]["type"] == "RuntimeDefault"
+    container = defaults["containerSecurityContext"]
+    assert container["allowPrivilegeEscalation"] is False
+    assert container["readOnlyRootFilesystem"] is True
+    assert container["capabilities"]["drop"] == ["ALL"]
+    assert defaults["persistence"]["accessModes"] == ["ReadWriteOncePod"]
+    assert defaults["replicaCount"] == 1
+
+
+def test_validator_pins_both_validation_images_by_digest() -> None:
+    script = (REPO_ROOT / "scripts" / "k8s" / "validate_chart.py").read_text(
+        encoding="utf-8"
+    )
+    assert "alpine/helm:" in script
+    assert "ghcr.io/yannh/kubeconform:" in script
+    assert script.count("@sha256:") >= 2

@@ -8,10 +8,11 @@ SOURCE ?= git
 BUILD_OPTIONS ?=
 export MEDRE_IMAGE := $(IMAGE)
 
-.PHONY: help build build-nocache pull run stop logs shell check adapters verify clean
+.PHONY: help build build-nocache pull run stop logs shell check adapters verify k8s-validate k8s-render clean
 help:
 	@echo 'build [ADAPTERS="matrix meshtastic" SOURCE=git|index BUILD_OPTIONS="..."]'
 	@echo 'pull run stop logs shell check adapters verify clean (clean retains state)'
+	@echo 'k8s-validate k8s-render (Docker-only Helm chart validation)'
 build:
 	$(PYTHON) scripts/docker/build.py --tag "$(IMAGE)" --adapters "$(ADAPTERS)" --source "$(SOURCE)" $(BUILD_OPTIONS)
 build-nocache:
@@ -32,5 +33,9 @@ adapters:
 	$(DOCKER_COMPOSE) run --rm --no-deps medre adapters
 verify:
 	docker run --rm --network none --read-only --tmpfs /tmp --entrypoint python "$(IMAGE)" /opt/verify-image.py
+k8s-validate:
+	$(PYTHON) scripts/k8s/validate_chart.py
+k8s-render:
+	$(PYTHON) scripts/k8s/validate_chart.py --render-only
 clean:
 	$(DOCKER_COMPOSE) down
