@@ -65,6 +65,7 @@ persistence:
   accessModes:
     - ReadWriteOncePod
   keepOnDelete: true
+  # Use keepOnDelete, not helm.sh/resource-policy, to control claim retention.
   annotations: {}
 
 # Status heartbeat for `medre probe`. The emptyDir is safe across
@@ -168,5 +169,6 @@ extraPorts: []
 nodeSelector: {}
 tolerations: []
 affinity: {}
+# checksum/config and the two selector labels are chart-owned.
 podAnnotations: {}
 podLabels: {}

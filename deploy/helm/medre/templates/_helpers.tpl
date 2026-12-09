@@ -42,8 +42,8 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 
 {{/* Selector labels. */}}
 {{- define "medre.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "medre.name" . }}
-app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/name: {{ include "medre.name" . | quote }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end }}
 
 {{/* Service account to run the pod under. */}}
@@ -112,6 +112,28 @@ Fail on any configuration that would put more than one writer on MEDRE
 state, point the pod at nothing, or weaken the probe contract.
 */}}
 {{- define "medre.validateValues" -}}
+{{- range $key := list "app.kubernetes.io/name" "app.kubernetes.io/instance" }}
+{{- if hasKey $.Values.podLabels $key }}
+{{- fail (printf "podLabels reserves %s for the StatefulSet selector" $key) }}
+{{- end }}
+{{- end }}
+{{- if hasKey .Values.podAnnotations "checksum/config" }}
+{{- fail "podAnnotations reserves checksum/config for configuration rollovers" }}
+{{- end }}
+{{- if hasKey .Values.persistence.annotations "helm.sh/resource-policy" }}
+{{- fail "persistence.annotations reserves helm.sh/resource-policy; use persistence.keepOnDelete" }}
+{{- end }}
+{{- if .Values.statusFile.enabled }}
+{{- $status := .Values.statusFile.mountPath }}
+{{- if or (not (hasPrefix "/" $status)) (eq $status "/") (ne $status (clean $status)) }}
+{{- fail "statusFile.mountPath must be a clean absolute directory other than /" }}
+{{- end }}
+{{- range $reserved := list "/data" "/etc/medre" "/tmp" }}
+{{- if or (eq $status $reserved) (hasPrefix (printf "%s/" $reserved) $status) (hasPrefix (printf "%s/" $status) $reserved) }}
+{{- fail (printf "statusFile.mountPath overlaps chart-managed mount %s" $reserved) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- if and (ne (int .Values.replicaCount) 0) (ne (int .Values.replicaCount) 1) }}
 {{- fail (printf "replicaCount must be 0 or 1 (got %v): MEDRE state allows at most one writer" .Values.replicaCount) }}
 {{- end }}

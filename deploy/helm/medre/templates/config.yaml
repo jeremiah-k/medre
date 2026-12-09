@@ -8,22 +8,22 @@
 apiVersion: v1
 kind: Secret
 metadata:
-  name: {{ include "medre.configName" . }}
+  name: {{ include "medre.configName" . | quote }}
   labels:
     {{- include "medre.labels" . | nindent 4 }}
 type: Opaque
 stringData:
-  {{ .Values.config.key }}: |
+  {{ .Values.config.key | quote }}: |
 {{ .Values.config.inline | indent 4 }}
 {{- else }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "medre.configName" . }}
+  name: {{ include "medre.configName" . | quote }}
   labels:
     {{- include "medre.labels" . | nindent 4 }}
 data:
-  {{ .Values.config.key }}: |
+  {{ .Values.config.key | quote }}: |
 {{ .Values.config.inline | indent 4 }}
 {{- end }}
 {{- end }}

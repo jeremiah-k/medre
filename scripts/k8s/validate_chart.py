@@ -59,7 +59,9 @@ def _docker_base() -> list[str]:
     ]
 
 
-def _run(image: str, args: list[str], mounts: list[str], env: dict[str, str]) -> str:
+def _run(
+    image: str, args: list[str], mounts: list[str], env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
     cmd = _docker_base()
     for mount in mounts:
         cmd += ["-v", mount]
@@ -75,12 +77,17 @@ def _run(image: str, args: list[str], mounts: list[str], env: dict[str, str]) ->
             "docker CLI not found; chart validation requires Docker"
         ) from exc
     except subprocess.TimeoutExpired as exc:
-        tail = "\n".join((exc.stderr or "").splitlines()[-8:])
+        stderr = exc.stderr or ""
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", errors="replace")
+        tail = "\n".join(stderr.splitlines()[-8:])
         raise ValidationFailure(f"container timed out: {image}\n{tail}") from exc
-    return proc.stdout + proc.stderr
+    return proc
 
 
-def _helm(out_dir: Path, chart_dir: Path, args: list[str]) -> str:
+def _helm(
+    out_dir: Path, chart_dir: Path, args: list[str]
+) -> subprocess.CompletedProcess[str]:
     mounts = [f"{chart_dir}:/chart:ro", f"{out_dir}:/out"]
     env = {
         "HELM_CACHE_HOME": "/out/helm-cache",
@@ -90,7 +97,9 @@ def _helm(out_dir: Path, chart_dir: Path, args: list[str]) -> str:
     return _run(HELM_IMAGE, args, mounts, env)
 
 
-def _kubeconform(out_dir: Path, target: str, version: str) -> str:
+def _kubeconform(
+    out_dir: Path, target: str, version: str
+) -> subprocess.CompletedProcess[str]:
     mounts = [f"{out_dir}:/out"]
     env = {"HOME": "/out"}
     args = [
@@ -156,7 +165,7 @@ def _render(
     shutil.rmtree(target, ignore_errors=True)
     target.mkdir(parents=True)
     values_ref = _write_values(out_dir, name, values)
-    output = _helm(
+    proc = _helm(
         out_dir,
         chart_dir,
         [
@@ -169,7 +178,8 @@ def _render(
             f"/out/{name}",
         ],
     )
-    if "Error" in output:
+    output = proc.stdout + proc.stderr
+    if proc.returncode != 0:
         tail = "\n".join(output.splitlines()[-12:])
         raise ValidationFailure(f"render {name} failed\n{tail}")
     docs: list[dict[str, Any]] = []
@@ -189,7 +199,7 @@ def _expect_failure(
     markers: tuple[str, ...],
 ) -> str | None:
     values_ref = _write_values(out_dir, name, values)
-    output = _helm(
+    proc = _helm(
         out_dir,
         chart_dir,
         [
@@ -202,10 +212,11 @@ def _expect_failure(
             f"/out/{name}-rendered",
         ],
     )
+    output = proc.stdout + proc.stderr
     rendered = list((out_dir / f"{name}-rendered").rglob("*.yaml"))
     if rendered:
         return f"{name}: expected a failed render but manifests were produced"
-    if "Error" not in output:
+    if proc.returncode == 0:
         return f"{name}: expected a failed render but helm exited cleanly"
     if not any(marker in output for marker in markers):
         tail = "\n".join(output.splitlines()[-10:])
@@ -457,10 +468,11 @@ def _lint(out_dir: Path, chart_dir: Path, defaults: dict[str, Any]) -> str | Non
     # no config source); lint runs with the documented operator minimum.
     values = _prepare(defaults, {})
     values_ref = _write_values(out_dir, "lint", values)
-    output = _helm(out_dir, chart_dir, ["lint", "--strict", "/chart", "-f", values_ref])
+    proc = _helm(out_dir, chart_dir, ["lint", "--strict", "/chart", "-f", values_ref])
+    output = proc.stdout + proc.stderr
     match = _LINT_SUMMARY.search(output)
     failed = int(match.group(1)) if match else 1
-    if failed:
+    if proc.returncode != 0 or failed:
         tail = "\n".join(output.splitlines()[-12:])
         return f"helm lint --strict failed\n{tail}"
     return None
@@ -484,7 +496,7 @@ def main() -> int:
     parser.add_argument(
         "--render-only",
         action="store_true",
-        help="Run lint and positive renders only (skip kubeconform and assertions)",
+        help="Run lint, rejection checks and positive renders (skip kubeconform and structural assertions)",
     )
     options = parser.parse_args()
     versions = tuple(v.strip() for v in options.k8s_versions.split(",") if v.strip())
@@ -544,6 +556,41 @@ def main() -> int:
                 ("accessModes",),
             ),
             (
+                "reject-selector-override",
+                {"podLabels": {"app.kubernetes.io/name": "other"}},
+                True,
+                True,
+                ("podLabels",),
+            ),
+            (
+                "reject-checksum-override",
+                {"podAnnotations": {"checksum/config": "constant"}},
+                True,
+                True,
+                ("podAnnotations",),
+            ),
+            (
+                "reject-pvc-retention-override",
+                {"persistence": {"annotations": {"helm.sh/resource-policy": "delete"}}},
+                True,
+                True,
+                ("annotations",),
+            ),
+            (
+                "reject-status-mount-overlap",
+                {"statusFile": {"mountPath": "/data/runtime"}},
+                True,
+                True,
+                ("statusFile.mountPath overlaps",),
+            ),
+            (
+                "reject-invalid-digest-with-tag",
+                {"image": {"tag": "v1", "digest": "sha256:invalid"}},
+                True,
+                True,
+                ("digest",),
+            ),
+            (
                 "reject-missing-image-pin",
                 {"image": {"tag": "", "digest": ""}},
                 False,
@@ -572,6 +619,17 @@ def main() -> int:
             ("long-name", {"fullnameOverride": "m" * 63}),
             ("secret-config", {"config": small_inline}),
             ("replica-zero", {"replicaCount": 0}),
+            (
+                "status-disabled",
+                {"statusFile": {"enabled": False}, "probes": {"enabled": False}},
+            ),
+            (
+                "custom-metadata",
+                {
+                    "podLabels": {"team": "operations"},
+                    "podAnnotations": {"owner": "operations"},
+                },
+            ),
             ("existing-claim", {"persistence": {"existingClaim": "restored-claim"}}),
             ("persistence-off", {"persistence": {"enabled": False}}),
             ("network-policy", {"networkPolicy": {"enabled": True}}),
@@ -646,6 +704,9 @@ def main() -> int:
                     )
                 except ValidationFailure as exc:
                     failures.append(str(exc))
+            required.update(
+                {"checksum-a", "checksum-b", "status-disabled", "custom-metadata"}
+            )
             if not required <= renders.keys():
                 failures.append("renders incomplete; structural assertions skipped")
             else:
@@ -659,6 +720,36 @@ def main() -> int:
                 if not checksum_a or not checksum_b or checksum_a == checksum_b:
                     problems.append("checksum/config did not change with config.inline")
                 problems += _assert_default_render(renders["default"])
+                disabled = _statefulset(renders["status-disabled"])
+                disabled_container = _container(disabled)
+                if (
+                    _env_map(disabled_container).get("MEDRE_STATUS_FILE") != ""
+                    or any(
+                        v.get("name") == "status-file"
+                        for v in disabled["spec"]["template"]["spec"]["volumes"]
+                    )
+                    or any(
+                        m.get("name") == "status-file"
+                        for m in disabled_container["volumeMounts"]
+                    )
+                    or any(
+                        p in disabled_container
+                        for p in ("startupProbe", "readinessProbe", "livenessProbe")
+                    )
+                ):
+                    problems.append(
+                        "status-disabled: status volume, env or probe contract violated"
+                    )
+                metadata = _statefulset(renders["custom-metadata"])["spec"]["template"][
+                    "metadata"
+                ]
+                if (
+                    metadata["labels"].get("team") != "operations"
+                    or metadata["annotations"].get("owner") != "operations"
+                ):
+                    problems.append(
+                        "custom-metadata: configured metadata was not rendered"
+                    )
                 long_render = renders["long-name"]
                 headless = _docs_of_kind(long_render, "Service")
                 expected_name = _statefulset(long_render)["spec"]["serviceName"]
@@ -728,8 +819,14 @@ def main() -> int:
             for name in renders:
                 rejected = False
                 for version in versions:
-                    output = _kubeconform(out_dir, f"/out/{name}", version)
-                    if "Invalid: 0" not in output or "Errors: 0" not in output:
+                    proc = _kubeconform(out_dir, f"/out/{name}", version)
+                    output = proc.stdout + proc.stderr
+                    if (
+                        proc.returncode != 0
+                        or "Invalid: 0" not in output
+                        or "Errors: 0" not in output
+                        or "Skipped: 0" not in output
+                    ):
                         tail = "\n".join(output.splitlines()[-12:])
                         failures.append(
                             f"kubeconform {version} rejected {name}\n{tail}"

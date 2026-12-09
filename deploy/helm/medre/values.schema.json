@@ -17,8 +17,8 @@
       "required": ["repository", "tag", "digest", "pullPolicy"],
       "properties": {
         "repository": { "type": "string", "minLength": 1 },
-        "tag": { "type": "string" },
-        "digest": { "type": "string" },
+        "tag": { "type": "string", "pattern": "^(|[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$" },
+        "digest": { "type": "string", "pattern": "^(|sha256:[0-9a-f]{64})$" },
         "pullPolicy": {
           "type": "string",
           "enum": ["Always", "IfNotPresent", "Never"]
@@ -145,6 +145,7 @@
         "keepOnDelete": { "type": "boolean" },
         "annotations": {
           "type": "object",
+          "propertyNames": { "not": { "const": "helm.sh/resource-policy" } },
           "additionalProperties": { "type": "string" }
         }
       }
@@ -247,8 +248,8 @@
           "required": ["repository", "tag", "digest"],
           "properties": {
             "repository": { "type": "string", "minLength": 1 },
-            "tag": { "type": "string" },
-            "digest": { "type": "string" }
+            "tag": { "type": "string", "pattern": "^(|[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$" },
+            "digest": { "type": "string", "pattern": "^(|sha256:[0-9a-f]{64})$" }
           }
         }
       }
@@ -303,10 +304,14 @@
     "affinity": { "type": "object" },
     "podAnnotations": {
       "type": "object",
+      "propertyNames": { "not": { "const": "checksum/config" } },
       "additionalProperties": { "type": "string" }
     },
     "podLabels": {
       "type": "object",
+      "propertyNames": {
+        "not": { "enum": ["app.kubernetes.io/name", "app.kubernetes.io/instance"] }
+      },
       "additionalProperties": { "type": "string" }
     }
   },

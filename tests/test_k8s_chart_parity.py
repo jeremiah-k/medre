@@ -222,3 +222,65 @@ def test_validator_pins_both_validation_images_by_digest() -> None:
     assert "alpine/helm:" in script
     assert "ghcr.io/yannh/kubeconform:" in script
     assert script.count("@sha256:") >= 2
+
+
+@pytest.mark.parametrize(
+    "delta",
+    [
+        {"podLabels": {"app.kubernetes.io/name": "other"}},
+        {"podLabels": {"app.kubernetes.io/instance": "other"}},
+        {"podAnnotations": {"checksum/config": "constant"}},
+        {"persistence": {"annotations": {"helm.sh/resource-policy": "delete"}}},
+        {"image": {"tag": "valid", "digest": "sha256:invalid"}},
+        {"image": {"tag": "bad tag"}},
+        {"initChown": {"enabled": True, "image": {"tag": "valid", "digest": "bad"}}},
+    ],
+)
+def test_schema_rejects_overrides_of_chart_owned_contracts(delta):
+    schema = _load_json(CHART_DIR / "values.schema.json")
+    values = _with_operator_minimum(_load_yaml(CHART_DIR / "values.yaml"))
+    with pytest.raises(jsonschema.ValidationError):
+        _validate(schema, _merge(values, delta))
+
+
+def test_validator_does_not_accept_partial_render_after_failed_helm(
+    tmp_path, monkeypatch
+):
+    import subprocess
+    from scripts.k8s import validate_chart as validator
+
+    def failed_helm(out_dir, chart_dir, args):
+        (out_dir / "partial" / "resource.yaml").write_text("kind: StatefulSet\n")
+        return subprocess.CompletedProcess(args, 1, "rendered one resource", "failed")
+
+    monkeypatch.setattr(validator, "_helm", failed_helm)
+    with pytest.raises(validator.ValidationFailure, match="render partial failed"):
+        validator._render(tmp_path, CHART_DIR, "partial", {})
+
+
+def test_validator_does_not_count_successful_command_as_expected_failure(
+    tmp_path, monkeypatch
+):
+    import subprocess
+    from scripts.k8s import validate_chart as validator
+
+    monkeypatch.setattr(
+        validator,
+        "_helm",
+        lambda *a: subprocess.CompletedProcess([], 0, "Error: in a comment", ""),
+    )
+    assert "exited cleanly" in validator._expect_failure(
+        tmp_path, CHART_DIR, "negative", {}, ("Error",)
+    )
+
+
+def test_validator_handles_timeout_with_byte_stderr(monkeypatch):
+    import subprocess
+    from scripts.k8s import validate_chart as validator
+
+    def timeout(*a, **kw):
+        raise subprocess.TimeoutExpired(a[0], 600, stderr=b"diagnostic\n")
+
+    monkeypatch.setattr(validator.subprocess, "run", timeout)
+    with pytest.raises(validator.ValidationFailure, match="diagnostic"):
+        validator._run("image", [], [], {})

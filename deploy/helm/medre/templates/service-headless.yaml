@@ -1,7 +1,7 @@
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "medre.headlessServiceName" . }}
+  name: {{ include "medre.headlessServiceName" . | quote }}
   labels:
     {{- include "medre.labels" . | nindent 4 }}
 spec:

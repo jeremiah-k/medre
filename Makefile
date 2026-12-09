@@ -13,7 +13,7 @@ export MEDRE_IMAGE := $(IMAGE)
 help:
 	@echo 'build [ADAPTERS="matrix meshtastic" SOURCE=git|index BUILD_OPTIONS="..."]'
 	@echo 'pull run stop logs shell check adapters verify clean (clean retains state)'
-	@echo 'k8s-validate k8s-render (Docker-only Helm chart validation)'
+	@echo 'k8s-validate k8s-render (Docker-based Helm chart validation (uv-managed Python))'
 build:
 	$(PYTHON) scripts/docker/build.py --tag "$(IMAGE)" --adapters "$(ADAPTERS)" --source "$(SOURCE)" $(BUILD_OPTIONS)
 build-nocache:
