@@ -250,7 +250,9 @@ longer.
 The image defines no generic health probe: offline config validity does not
 prove a running Matrix connection, radio link, or remote delivery. Docker
 detects process exit, Compose restarts the process, and operational
-qualification uses `medre diagnostics` and transport evidence.
+qualification uses `medre diagnostics` and transport evidence. On Kubernetes,
+the Helm chart drives startup, readiness and liveness probes with
+`medre probe` against the runtime heartbeat; see [Kubernetes](kubernetes.md).
 
 Container upgrades use images; `medre sources switch`, `medre adapters install`,
 and self-upgrade commands manage `uv tool` environments and are not the image's
