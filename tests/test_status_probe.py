@@ -807,6 +807,17 @@ def test_untraversable_parent_reports_unreadable_not_traceback(
         locked.chmod(0o755)
 
 
+def test_embedded_null_path_reports_unreadable_verdict(tmp_path: Path) -> None:
+    # pathlib raises ValueError (not OSError) for embedded null bytes, and
+    # newer interpreters make the is_symlink/is_dir predicates return False
+    # instead; the probe must still yield the unreadable-file verdict.
+    res = evaluate_status_file(
+        tmp_path / "null\x00byte.json", mode="liveness", now=1005.0
+    )
+    assert res.ok is False
+    assert res.code == "status_file_unreadable"
+
+
 def test_hidden_proc_metadata_falls_back_to_signal_existence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1219,6 +1230,26 @@ def test_cli_probe_unresolvable_home_path_is_usage_error(
     assert out == ""
     assert "Traceback" not in err
     assert "status" in err.lower() or "probe" in err.lower()
+
+
+def test_cli_probe_null_byte_status_path_is_verdict_not_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.helpers.cli import _run_cli_raw
+
+    monkeypatch.delenv("MEDRE_STATUS_FILE", raising=False)
+    out, err, code = _run_cli_raw(
+        "probe",
+        "liveness",
+        "--status-file",
+        str(tmp_path / "null\x00byte.json"),
+        "--json",
+    )
+    assert code == 1
+    data = json.loads(out)
+    assert data["ok"] is False
+    assert data["code"] == "status_file_unreadable"
+    assert "Traceback" not in err
 
 
 async def test_run_uses_medre_status_file_env_and_cli_override(

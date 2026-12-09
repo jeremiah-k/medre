@@ -301,7 +301,8 @@ def _read_status_bytes(path: Path) -> tuple[bytes | None, str, str]:
     try:
         if path.is_symlink():
             return None, "status_file_symlink", "status file must not be a symlink"
-    except OSError:
+    except (OSError, ValueError):
+        # pathlib raises ValueError (not OSError) for embedded null bytes.
         return None, "status_file_unreadable", "status file could not be read"
 
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -317,7 +318,7 @@ def _read_status_bytes(path: Path) -> tuple[bytes | None, str, str]:
         if exc.errno in (errno.EACCES, errno.EPERM):
             try:
                 is_dir = path.is_dir()
-            except OSError:
+            except (OSError, ValueError):
                 is_dir = False
             if is_dir:
                 # Windows refuses os.open on directories with EACCES.
@@ -326,6 +327,10 @@ def _read_status_bytes(path: Path) -> tuple[bytes | None, str, str]:
                     "status_file_not_regular",
                     "status file must be a regular file",
                 )
+        return None, "status_file_unreadable", "status file could not be read"
+    except ValueError:
+        # Newer pathlib predicates swallow embedded null bytes, so os.open
+        # is where the same unusable path can surface as ValueError.
         return None, "status_file_unreadable", "status file could not be read"
 
     try:

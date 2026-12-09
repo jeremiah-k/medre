@@ -235,7 +235,7 @@ def _resolve_probe_path(explicit: str) -> Path:
     """Normalize *explicit*, reporting unresolvable home paths as usage errors."""
     try:
         return Path(explicit).expanduser().absolute()
-    except (RuntimeError, OSError):
+    except (RuntimeError, OSError, ValueError):
         print(
             "Probe configuration error: cannot resolve the requested status file path",
             file=sys.stderr,
