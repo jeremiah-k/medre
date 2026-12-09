@@ -10,7 +10,7 @@ spec:
   # OrderedReady controls replacement of ordinal 0. Claim-level exclusion
   # depends on the chosen access mode and storage driver.
   podManagementPolicy: OrderedReady
-  serviceName: {{ include "medre.fullname" . }}-headless
+  serviceName: {{ include "medre.headlessServiceName" . }}
   updateStrategy:
     type: RollingUpdate
   selector:

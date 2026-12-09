@@ -568,6 +568,7 @@ def main() -> int:
         }
         variants: list[tuple[str, dict[str, Any]]] = [
             ("default", {}),
+            ("long-name", {"fullnameOverride": "m" * 63}),
             ("secret-config", {"config": small_inline}),
             ("replica-zero", {"replicaCount": 0}),
             ("existing-claim", {"persistence": {"existingClaim": "restored-claim"}}),
@@ -620,6 +621,7 @@ def main() -> int:
         if not options.render_only:
             required = {
                 "default",
+                "long-name",
                 "secret-config",
                 "readiness-strict",
                 "example-chat-bridge",
@@ -656,6 +658,17 @@ def main() -> int:
                 if not checksum_a or not checksum_b or checksum_a == checksum_b:
                     problems.append("checksum/config did not change with config.inline")
                 problems += _assert_default_render(renders["default"])
+                long_render = renders["long-name"]
+                headless = _docs_of_kind(long_render, "Service")
+                expected_name = _statefulset(long_render)["spec"]["serviceName"]
+                if (
+                    len(headless) != 1
+                    or headless[0]["metadata"]["name"] != expected_name
+                    or len(expected_name) > 63
+                ):
+                    problems.append(
+                        "long-name: headless Service name is invalid or mismatched"
+                    )
                 problems += _assert_secret_config(
                     renders["secret-config"], "secret-config"
                 )

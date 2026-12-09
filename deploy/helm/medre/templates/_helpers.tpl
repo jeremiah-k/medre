@@ -17,6 +17,16 @@
 {{- end }}
 {{- end }}
 
+{{/* The headless Service name must fit one 63-character DNS label. */}}
+{{- define "medre.headlessServiceName" -}}
+{{- $name := include "medre.fullname" . -}}
+{{- if gt (len $name) 54 -}}
+{{- printf "%s-%s" ($name | trunc 45 | trimSuffix "-") ($name | sha256sum | trunc 8) -}}
+{{- else -}}
+{{- $name -}}
+{{- end -}}-headless
+{{- end -}}
+
 {{/* Chart name and version for labels. */}}
 {{- define "medre.chart" -}}
 {{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" }}
