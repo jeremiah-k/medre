@@ -64,6 +64,9 @@ from tests.helpers.async_utils import wait_until
 _ADAPTER_ID = "lxmf-exact-target-native"
 _MONITOR_ID = "lxmf-exact-target-monitor"
 _SOURCE_ID = "lxmf-native-ci-source"
+# The replay event carries no sender labels, so the renderer's composed
+# default relay attribution prefix resolves its sender to this transport id.
+_SOURCE_TRANSPORT_ID = "core-replay-ci-source"
 _ROUTE_ID = "lxmf-native-exact-route"
 _RESULT_PREFIX = "MEDRE_LXMF_CORE_REPLAY_RESULT="
 
@@ -120,7 +123,7 @@ def _event(event_id: str, body: str) -> CanonicalEvent:
         schema_version=1,
         timestamp=datetime.now(UTC),
         source_adapter=_SOURCE_ID,
-        source_transport_id="core-replay-ci-source",
+        source_transport_id=_SOURCE_TRANSPORT_ID,
         source_channel_id=None,
         parent_event_id=None,
         lineage=(),
@@ -293,7 +296,14 @@ async def _replay_core(base: Path, target: str, propagation: str) -> dict[str, A
         assert received.get("delivery_count") == 1
         assert received.get("destination_hash") == target
         assert received.get("message_hash") == receipt.adapter_message_id
-        assert received.get("body") == body
+        # Attribution contract (docs/spec/routing-delivery.md): with no
+        # relay_prefix configured, the pinned adapter's renderer composes
+        # core's documented default "{sender}: ", and this event's sender
+        # falls back to its source transport id. The recipient therefore
+        # observes prefix + body; a bare-body delivery would mean the
+        # attribution prefix stopped being applied.
+        expected_body = f"{_SOURCE_TRANSPORT_ID}: {body}"
+        assert received.get("body") == expected_body
         manifest = qualification_rows(
             Path(__file__).resolve().parents[2],
             candidate_refs=os.environ.get("MEDRE_CI_CANDIDATE_REFS"),
