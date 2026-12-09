@@ -203,7 +203,7 @@ def precheck_bridge(
                 f"Route {group.route_id!r} already exists; use "
                 "--replace-derived-routes to replace it explicitly"
             )
-        data = {
+        data: dict[str, Any] = {
             "source_adapters": [request.source_adapter],
             "dest_adapters": [request.dest_adapter],
             "directionality": group.directionality.value,
