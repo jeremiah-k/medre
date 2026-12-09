@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
+import time
 from typing import Any
 
 import pytest
@@ -502,3 +504,375 @@ def test_probe_json_rejects_wrong_mode_or_code(verdict):
 
     with pytest.raises(HarnessError, match="disagrees"):
         kind_smoke.probe_json(Stub(), "bridge-0", "readiness")
+
+
+# ---------------------------------------------------------------------------
+# Scale-down teardown observation (scenario-6 evidence collection)
+# ---------------------------------------------------------------------------
+
+
+TEARDOWN_RUN_ID = "c" * 32
+TEARDOWN_MARKER = "medre-smoke-roundtrip"
+
+
+def _running_pod(**overrides: Any) -> dict[str, Any]:
+    return _pod_document(**overrides)
+
+
+def _terminating_pod(**overrides: Any) -> dict[str, Any]:
+    return _pod_document(
+        metadata__deletionTimestamp="2026-12-08T00:01:00Z", **overrides
+    )
+
+
+def _terminated_pod(exit_code: int, **overrides: Any) -> dict[str, Any]:
+    return _pod_document(
+        status__containerStatuses=[
+            {
+                "name": "medre",
+                "restartCount": 0,
+                "state": {"terminated": {"exitCode": exit_code, "reason": "Completed"}},
+            }
+        ],
+        **overrides,
+    )
+
+
+def _scripted_reads(*documents: Any):
+    remaining = list(documents)
+
+    def read_pod() -> Any:
+        if remaining:
+            return remaining.pop(0)
+        return None
+
+    return read_pod
+
+
+def _run_observer(
+    read_pod,
+    read_status=lambda: None,
+    *,
+    clock=None,
+    sleep=None,
+    poll_interval: float = 0.05,
+    status_interval: float = 0.1,
+):
+    if clock is None:
+        fake = _FakeClock()
+        clock = fake.monotonic
+        sleep = sleep or fake.sleep
+    errors: list[str] = []
+    stop = threading.Event()
+    started = threading.Event()
+    observations: list[dict[str, Any]] = []
+    kind_smoke.observe_scale_down(
+        read_pod=read_pod,
+        read_status=read_status,
+        expected_uid="pod-uid-1",
+        expected_restart=0,
+        expected_run=TEARDOWN_RUN_ID,
+        observations=observations,
+        stop=stop,
+        started=started,
+        errors=errors,
+        clock=clock,
+        sleep=sleep,
+        poll_interval=poll_interval,
+        status_interval=status_interval,
+    )
+    return observations, errors, started
+
+
+def test_observe_scale_down_records_the_exit_before_the_pod_disappears() -> None:
+    observations, errors, started = _run_observer(
+        _scripted_reads(_running_pod(), _terminating_pod(), _terminated_pod(0))
+    )
+    assert errors == []
+    assert started.is_set()
+    assert observations
+    assert observations[-1].get("gone") is True
+    assert [entry["exit_code"] for entry in observations if "exit_code" in entry] == [0]
+    assert any(entry.get("terminating") for entry in observations)
+    assert all("t" in entry for entry in observations)
+
+
+def test_observe_scale_down_makes_one_final_read_after_not_found() -> None:
+    observations, errors, _ = _run_observer(
+        _scripted_reads(_running_pod(), None, _terminated_pod(0))
+    )
+    assert errors == []
+    assert observations[-1].get("gone") is True
+    rechecks = [entry for entry in observations if entry.get("recheck")]
+    assert [entry["exit_code"] for entry in rechecks] == [0]
+
+
+def test_observe_scale_down_marks_gone_when_the_exit_is_never_seen() -> None:
+    observations, errors, _ = _run_observer(
+        _scripted_reads(_running_pod(), _terminating_pod())
+    )
+    assert errors == []
+    assert observations[-1].get("gone") is True
+    assert not any("exit_code" in entry for entry in observations)
+
+
+@pytest.mark.parametrize(
+    "foreign",
+    [
+        _pod_document(
+            status__containerStatuses=[
+                {
+                    "name": "medre",
+                    "restartCount": 1,
+                    "state": {"running": {"startedAt": "2026-12-08T00:00:05Z"}},
+                }
+            ]
+        ),
+        _pod_document(metadata__uid="pod-uid-2"),
+    ],
+)
+def test_observe_scale_down_rejects_a_foreign_pod_generation(foreign) -> None:
+    observations, errors, started = _run_observer(
+        _scripted_reads(_running_pod(), foreign)
+    )
+    assert errors == ["pod or container changed before scale-down completed"]
+    assert started.is_set()
+    assert not any(entry.get("gone") for entry in observations)
+
+
+def test_observe_scale_down_records_phases_only_for_the_observed_run() -> None:
+    statuses = iter(
+        [
+            {
+                "schema": kind_smoke.STATUS_SCHEMA,
+                "run_id": "other-run",
+                "phase": "stopped",
+            },
+            {
+                "schema": kind_smoke.STATUS_SCHEMA,
+                "run_id": TEARDOWN_RUN_ID,
+                "phase": "stopping",
+            },
+            {
+                "schema": kind_smoke.STATUS_SCHEMA,
+                "run_id": TEARDOWN_RUN_ID,
+                "phase": "stopped",
+            },
+        ]
+    )
+
+    def read_status():
+        return next(statuses, None)
+
+    observations, errors, _ = _run_observer(
+        _scripted_reads(*([_running_pod()] * 20)),
+        read_status,
+        clock=time.monotonic,
+        sleep=time.sleep,
+        poll_interval=0.02,
+        status_interval=0.02,
+    )
+    assert errors == []
+    assert [entry["phase"] for entry in observations if "phase" in entry] == [
+        "stopping",
+        "stopped",
+    ]
+
+
+def test_observe_scale_down_tolerates_status_probe_failures() -> None:
+    probes = {"count": 0}
+
+    def read_status():
+        probes["count"] += 1
+        if probes["count"] == 1:
+            raise RuntimeError("exec against the dying container failed")
+        return {
+            "schema": kind_smoke.STATUS_SCHEMA,
+            "run_id": TEARDOWN_RUN_ID,
+            "phase": "stopped",
+        }
+
+    observations, errors, _ = _run_observer(
+        _scripted_reads(*([_running_pod()] * 20)),
+        read_status,
+        clock=time.monotonic,
+        sleep=time.sleep,
+        poll_interval=0.02,
+        status_interval=0.02,
+    )
+    assert errors == []
+    phases = [entry["phase"] for entry in observations if "phase" in entry]
+    assert phases and set(phases) == {"stopped"}
+
+
+def test_try_get_json_can_bound_the_request_timeout(monkeypatch) -> None:
+    commands: list[list[str]] = []
+
+    def run(command, *, timeout):
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(kind_smoke, "run_command", run)
+    kubectl = kind_smoke.Kubectl("example")
+    assert kubectl.try_get_json(["pod", "bridge-0"], request_timeout=5.0) is None
+    assert "--request-timeout" in commands[0]
+    assert "5s" in commands[0]
+    kubectl.try_get_json(["pod", "bridge-0"])
+    assert "--request-timeout" not in commands[1]
+
+
+def test_read_status_file_bounds_the_exec_timeout(monkeypatch) -> None:
+    timeouts: list[float] = []
+
+    def run(command, *, timeout, input_text=None):
+        timeouts.append(timeout)
+        return subprocess.CompletedProcess(command, 1, stdout="", stderr="")
+
+    monkeypatch.setattr(kind_smoke, "run_command", run)
+    kubectl = kind_smoke.Kubectl("example")
+    assert kubectl.read_status_file("bridge-0", timeout=5.0) is None
+    assert timeouts[-1] == 5.0
+
+
+class _ScenarioKubectl:
+    """Scripted cluster: one pod lifecycle plus probe and marker verdicts."""
+
+    def __init__(self, pod_reads, statuses, events):
+        self.namespace = "medre-smoke"
+        self._pod_reads = list(pod_reads)
+        self._statuses = list(statuses)
+        self._events = events
+
+    def _event(self, name: str) -> None:
+        self._events.append(name)
+
+    def get_json(self, args, timeout=30.0):
+        self._event("read")
+        return _running_pod()
+
+    def try_get_json(self, args, timeout=30.0, request_timeout=None):
+        self._event("read")
+        if args[0] == "pvc":
+            return {"metadata": {"name": args[1]}}
+        if self._pod_reads:
+            return self._pod_reads.pop(0)
+        return None
+
+    def exec_sh(self, pod, script, timeout=30.0):
+        if script.startswith("medre probe"):
+            verdict = {
+                "ok": True,
+                "mode": "readiness",
+                "code": "ok",
+                "run_id": TEARDOWN_RUN_ID,
+            }
+            return 0, json.dumps(verdict), ""
+        return 0, TEARDOWN_MARKER, ""
+
+    def read_status_file(self, pod, timeout=30.0):
+        if self._statuses:
+            return self._statuses.pop(0)
+        return None
+
+
+def _teardown_scenario(monkeypatch, tmp_path, pod_reads, statuses):
+    events: list[str] = []
+    kubectl = _ScenarioKubectl(pod_reads, statuses, events)
+
+    def fake_helm(args):
+        events.append("helm")
+        return subprocess.CompletedProcess(args, 0, stdout="", stderr="")
+
+    def fake_run(command, *, timeout, input_text=None):
+        events.append("run")
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(kind_smoke, "helm", fake_helm)
+    monkeypatch.setattr(kind_smoke, "run_command", fake_run)
+    recorder = Recorder()
+    bundle = kind_smoke.EvidenceBundle(tmp_path / "artifacts")
+    names = kind_smoke.resource_names("medre-smoke")
+
+    def scenario() -> None:
+        kind_smoke.scenario_scale_zero_and_restore(
+            kubectl,
+            recorder,
+            names,
+            names["pod"],
+            bundle,
+            release="medre-smoke",
+            chart="deploy/helm/medre",
+            config_file="sample.yaml",
+            image="medre:ci",
+            access_mode="ReadWriteOnce",
+            marker=TEARDOWN_MARKER,
+        )
+
+    return recorder, bundle, events, scenario
+
+
+def test_scenario_scale_zero_collects_the_terminating_exit(
+    monkeypatch, tmp_path
+) -> None:
+    pod_reads = [
+        _running_pod(),
+        _terminating_pod(),
+        _terminated_pod(0),
+        None,
+        None,
+        _pod_document(metadata__uid="pod-uid-2"),
+        None,
+    ]
+    statuses = [
+        {
+            "schema": kind_smoke.STATUS_SCHEMA,
+            "run_id": TEARDOWN_RUN_ID,
+            "phase": "stopped",
+        }
+    ]
+    recorder, bundle, events, scenario = _teardown_scenario(
+        monkeypatch, tmp_path, pod_reads, statuses
+    )
+    scenario()
+    assert recorder.failures == []
+    assert any(
+        line.startswith(
+            "scenario-6-rollover-scale | PASS | scale to zero terminates the pod "
+            "within the grace period"
+        )
+        for line in recorder.lines
+    )
+    assert (
+        "scenario-6-rollover-scale | PASS | SIGTERM ends the runtime cleanly "
+        "(exit 0 or stopped heartbeat observed) | exit codes=[0] phases=['stopped']"
+    ) in recorder.lines
+    # The observer's first sample precedes the scale command itself.
+    assert events.index("read") < events.index("helm")
+    staged = json.loads(bundle.files["scale-down-observations.json"])
+    assert staged[-1]["gone"] is True
+    assert any(entry.get("exit_code") == 0 for entry in staged)
+
+
+def test_scenario_scale_zero_still_fails_without_an_observed_exit(
+    monkeypatch, tmp_path
+) -> None:
+    pod_reads = [_running_pod(), None, None]
+    recorder, bundle, events, scenario = _teardown_scenario(
+        monkeypatch, tmp_path, pod_reads, []
+    )
+    with pytest.raises(HarnessError, match="SIGTERM ends the runtime cleanly"):
+        scenario()
+    assert recorder.lines[-1] == (
+        "scenario-6-rollover-scale | FAIL | SIGTERM ends the runtime cleanly "
+        "(exit 0 or stopped heartbeat observed) | exit codes=[] phases=[]"
+    )
+    assert any(
+        line.startswith(
+            "scenario-6-rollover-scale | PASS | scale to zero terminates the pod "
+            "within the grace period"
+        )
+        for line in recorder.lines
+    )
+    staged = json.loads(bundle.files["scale-down-observations.json"])
+    assert staged[-1]["gone"] is True
+    assert not any("exit_code" in entry for entry in staged)

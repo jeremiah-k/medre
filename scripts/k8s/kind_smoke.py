@@ -60,6 +60,13 @@ SCALE_ZERO_TIMEOUT_SECONDS = 120
 TERMINATION_DEADLINE_SECONDS = 90
 TERMINATION_GRACE_SECONDS = 45
 TERMINATION_SLACK_SECONDS = 15
+TEARDOWN_POLL_INTERVAL_SECONDS = 0.05
+TEARDOWN_STATUS_INTERVAL_SECONDS = 1.0
+TEARDOWN_STATUS_EXEC_TIMEOUT_SECONDS = 5.0
+TEARDOWN_STATUS_JOIN_SECONDS = 15.0
+TEARDOWN_REQUEST_TIMEOUT_SECONDS = 5.0
+TEARDOWN_READ_TIMEOUT_SECONDS = 10.0
+TEARDOWN_OBSERVER_START_TIMEOUT_SECONDS = 10.0
 UNINSTALL_TIMEOUT_SECONDS = 120
 SCENARIO_5_NAME = "scenario-5-dependency-outage"
 
@@ -320,6 +327,118 @@ def poll_until(
         sleep(min(interval_seconds, deadline_seconds - elapsed))
 
 
+def observe_scale_down(
+    *,
+    read_pod: Callable[[], Any],
+    read_status: Callable[[], Any],
+    expected_uid: str,
+    expected_restart: int,
+    expected_run: str,
+    observations: list[dict[str, Any]],
+    stop: threading.Event,
+    started: threading.Event,
+    errors: list[str],
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+    poll_interval: float = TEARDOWN_POLL_INTERVAL_SECONDS,
+    status_interval: float = TEARDOWN_STATUS_INTERVAL_SECONDS,
+) -> None:
+    """Sample the pod from before the scale command until it disappears.
+
+    The tight loop reads only the pod object, records every sample with a
+    timestamp, and never performs an in-cluster exec: a slow exec against
+    the dying container cannot blind the sampler across the window where
+    the kubelet publishes the terminated status just before removing the
+    object. Heartbeat phases are probed on a separate cadence and recorded
+    only when they carry the observed run. A not-found pod gets one
+    immediate final read because the API can still serve the object
+    during its deletion grace. An exit that was never observed stays a
+    failure: this function only collects what the assertions judge.
+    """
+    begin = clock()
+
+    def stamp() -> float:
+        return round(clock() - begin, 3)
+
+    pod_entries: list[dict[str, Any]] = []
+    phase_entries: list[dict[str, Any]] = []
+    gone_seen = threading.Event()
+    status_stop = threading.Event()
+
+    def probe_status() -> None:
+        next_probe = begin
+        while not status_stop.is_set() and not gone_seen.is_set():
+            delay = next_probe - clock()
+            if delay > 0:
+                sleep(min(status_interval, delay))
+                continue
+            next_probe = clock() + status_interval
+            try:
+                live = read_status()
+            except Exception:
+                continue
+            if (
+                isinstance(live, dict)
+                and live.get("run_id") == expected_run
+                and live.get("phase") in ("stopping", "stopped")
+            ):
+                phase_entries.append({"t": stamp(), "phase": live["phase"]})
+
+    status_thread = threading.Thread(target=probe_status, daemon=True)
+    status_thread.start()
+
+    first_sample = True
+    while not stop.is_set():
+        try:
+            current = read_pod()
+        except (HarnessError, json.JSONDecodeError, subprocess.TimeoutExpired) as exc:
+            started.set()
+            errors.append(str(exc))
+            break
+        if first_sample:
+            started.set()
+            first_sample = False
+        recheck = False
+        if current is None:
+            try:
+                current = read_pod()
+            except (
+                HarnessError,
+                json.JSONDecodeError,
+                subprocess.TimeoutExpired,
+            ) as exc:
+                errors.append(str(exc))
+                break
+            if current is None:
+                pod_entries.append({"gone": True, "t": stamp()})
+                gone_seen.set()
+                break
+            recheck = True
+        if (
+            pod_uid(current) != expected_uid
+            or pod_restart_count(current) != expected_restart
+        ):
+            errors.append("pod or container changed before scale-down completed")
+            break
+        entry: dict[str, Any] = {"t": stamp()}
+        if recheck:
+            entry["recheck"] = True
+        exit_code = terminated_exit_code(current)
+        if exit_code is not None:
+            entry["exit_code"] = exit_code
+        if current.get("metadata", {}).get("deletionTimestamp"):
+            entry["terminating"] = True
+        pod_entries.append(entry)
+        sleep(poll_interval)
+
+    status_stop.set()
+    status_thread.join(timeout=TEARDOWN_STATUS_JOIN_SECONDS)
+    # Phase entries stage first so the gone marker stays the final
+    # observation, which is what the teardown assertions read back.
+    observations.extend(phase_entries)
+    observations.extend(pod_entries)
+
+
 # ---------------------------------------------------------------------------
 # Assertion recording
 # ---------------------------------------------------------------------------
@@ -393,11 +512,16 @@ class Kubectl:
             )
         return json.loads(proc.stdout)
 
-    def try_get_json(self, args: list[str], timeout: float = 30.0) -> Any | None:
-        proc = run_command(
-            self._base(["get", *args, "--ignore-not-found", "--output", "json"]),
-            timeout=timeout,
-        )
+    def try_get_json(
+        self,
+        args: list[str],
+        timeout: float = 30.0,
+        request_timeout: float | None = None,
+    ) -> Any | None:
+        command = self._base(["get", *args, "--ignore-not-found", "--output", "json"])
+        if request_timeout is not None:
+            command += ["--request-timeout", f"{request_timeout:.0f}s"]
+        proc = run_command(command, timeout=timeout)
         if proc.returncode != 0:
             raise HarnessError(
                 f"kubectl {' '.join(args)} failed: {proc.stderr.strip()[:300]}"
@@ -428,8 +552,8 @@ class Kubectl:
         )
         return proc.returncode, proc.stdout, proc.stderr
 
-    def exec_sh_json(self, pod: str, script: str) -> Any | None:
-        code, stdout, _ = self.exec_sh(pod, script)
+    def exec_sh_json(self, pod: str, script: str, timeout: float = 30.0) -> Any | None:
+        code, stdout, _ = self.exec_sh(pod, script, timeout=timeout)
         if code != 0:
             return None
         try:
@@ -437,8 +561,10 @@ class Kubectl:
         except json.JSONDecodeError:
             return None
 
-    def read_status_file(self, pod: str) -> dict[str, Any] | None:
-        document = self.exec_sh_json(pod, f"cat {STATUS_FILE_PATH}")
+    def read_status_file(
+        self, pod: str, timeout: float = 30.0
+    ) -> dict[str, Any] | None:
+        document = self.exec_sh_json(pod, f"cat {STATUS_FILE_PATH}", timeout=timeout)
         if not isinstance(document, dict):
             return None
         return document if document.get("schema") == STATUS_SCHEMA else None
@@ -1022,56 +1148,38 @@ def scenario_scale_zero_and_restore(
     expected_run = probe_json(kubectl, pod, "readiness")["run_id"]
     observations: list[dict[str, Any]] = []
     observer_stop = threading.Event()
+    observer_started = threading.Event()
     observer_errors: list[str] = []
 
-    def observe_teardown() -> None:
-        """Watch the pod from before the apply until it disappears.
+    def read_pod() -> dict[str, Any] | None:
+        return kubectl.try_get_json(
+            ["pod", pod],
+            timeout=TEARDOWN_READ_TIMEOUT_SECONDS,
+            request_timeout=TEARDOWN_REQUEST_TIMEOUT_SECONDS,
+        )
 
-        The scale-down applies without --wait precisely so this observer
-        sees the deletion timestamp, the stopping/stopped heartbeat, and
-        the terminated exit code while the pod object still exists.
-        """
-        while not observer_stop.is_set():
-            try:
-                current = kubectl.try_get_json(["pod", pod])
-            except (
-                HarnessError,
-                json.JSONDecodeError,
-                subprocess.TimeoutExpired,
-            ) as exc:
-                observer_errors.append(str(exc))
-                return
-            if current is None:
-                observations.append({"gone": True})
-                return
-            if (
-                pod_uid(current) != expected_uid
-                or pod_restart_count(current) != expected_restart
-            ):
-                observer_errors.append(
-                    "pod or container changed before scale-down completed"
-                )
-                return
-            entry: dict[str, Any] = {}
-            exit_code = terminated_exit_code(current)
-            if exit_code is not None:
-                entry["exit_code"] = exit_code
-            if current.get("metadata", {}).get("deletionTimestamp"):
-                entry["terminating"] = True
-            live = kubectl.read_status_file(pod)
-            if (
-                live
-                and live.get("run_id") == expected_run
-                and live.get("phase") in ("stopping", "stopped")
-            ):
-                entry["phase"] = live.get("phase")
-            if entry:
-                observations.append(entry)
-            time.sleep(0.5)
-
-    observer = threading.Thread(target=observe_teardown, daemon=True)
+    observer = threading.Thread(
+        target=observe_scale_down,
+        kwargs={
+            "read_pod": read_pod,
+            "read_status": lambda: kubectl.read_status_file(
+                pod, timeout=TEARDOWN_STATUS_EXEC_TIMEOUT_SECONDS
+            ),
+            "expected_uid": expected_uid,
+            "expected_restart": expected_restart,
+            "expected_run": expected_run,
+            "observations": observations,
+            "stop": observer_stop,
+            "started": observer_started,
+            "errors": observer_errors,
+        },
+        daemon=True,
+    )
     observer.start()
-    started = time.monotonic()
+    # The first sample lands before the scale command is issued, so the
+    # terminating window is sampled from its first moment.
+    observer_started.wait(timeout=TEARDOWN_OBSERVER_START_TIMEOUT_SECONDS)
+    scale_started = time.monotonic()
     try:
         proc = helm(
             build_helm_release_args(
@@ -1114,7 +1222,7 @@ def scenario_scale_zero_and_restore(
     if observer_errors:
         raise HarnessError(f"could not observe scale-down: {observer_errors[0]}")
     gone = bool(observations) and bool(observations[-1].get("gone"))
-    teardown_elapsed = time.monotonic() - started
+    teardown_elapsed = time.monotonic() - scale_started
     bundle.put(
         "scale-down-observations.json",
         json.dumps(observations, indent=2, sort_keys=True),
