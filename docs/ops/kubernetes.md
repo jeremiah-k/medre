@@ -279,8 +279,12 @@ scaled to zero, so only one process ever touches it:
      --namespace medre-alice --timeout=120s
    ```
 
-   Continue after the bridge pod has terminated. If the wait times out,
-   resolve ownership before attaching the claim to the maintenance pod.
+   Continue only after the bridge pod has terminated. If it was already
+   deleted before `kubectl wait` began, verify that `kubectl get pod
+   alice-medre-0 --namespace medre-alice --ignore-not-found` succeeds and
+   prints no pod. An API or authorization error is not evidence of deletion.
+   If the wait times out, resolve ownership before attaching the claim to
+   the maintenance pod. Never force-delete to bypass this check.
 
 2. Save the following as `alice-maintenance.yaml`. Use the same image,
    claim, config, and Secret as the bridge:
@@ -348,6 +352,12 @@ scaled to zero, so only one process ever touches it:
      --namespace medre-alice --timeout=120s
    kubectl exec -it alice-maintenance --namespace medre-alice -- /bin/sh
    ```
+
+   The manifest above matches the quick-start ConfigMap and default claim.
+   For an existing or Secret-backed configuration, use the actual claim,
+   config volume source, config key, image (including pull secrets), UID/GID,
+   and adapter Secret mounts from your bridge. Do not mount the heartbeat
+   volume or start `medre run` in this maintenance pod.
 
    Run the adapter's provisioning commands inside that pod, following the
    [transport setup](transport-setup/README.md) guides. The commands come
@@ -426,10 +436,12 @@ chart's 45-second grace period.
 ## Backup, snapshots, and restore
 
 Scale to zero, wait for MEDRE to terminate, then take an
-application-consistent backup. A stopped bridge has no in-flight writes, so
-a volume snapshot of the claim at that moment is application-consistent;
-whether point-in-time snapshots are available depends on the installed CSI
-driver. The state directory is the whole MEDRE home at `/data`, and the
+application-consistent backup. Confirm that every writer to the claim,
+including sidecars and maintenance pods, has stopped cleanly. Only then
+can a volume snapshot be treated as application-consistent; an abruptly
+terminated writer may require recovery first. Point-in-time snapshot
+availability depends on the installed CSI driver. The state directory is
+the whole MEDRE home at `/data`, and the
 snapshot is unencrypted profile and key material; store it with restricted
 access.
 
