@@ -705,6 +705,35 @@ def test_observe_scale_down_tolerates_status_probe_failures() -> None:
     assert phases and set(phases) == {"stopped"}
 
 
+def test_observe_scale_down_records_the_clock_baseline_for_measurement() -> None:
+    fake = _FakeClock()
+    timeline: dict[str, float] = {}
+    errors: list[str] = []
+    stop = threading.Event()
+    started = threading.Event()
+    observations: list[dict[str, Any]] = []
+    kind_smoke.observe_scale_down(
+        read_pod=_scripted_reads(_running_pod(), None),
+        read_status=lambda: None,
+        expected_uid="pod-uid-1",
+        expected_restart=0,
+        expected_run=TEARDOWN_RUN_ID,
+        observations=observations,
+        stop=stop,
+        started=started,
+        errors=errors,
+        clock=fake.monotonic,
+        sleep=fake.sleep,
+        timeline=timeline,
+    )
+    assert errors == []
+    assert observations[-1]["gone"] is True
+    # begin plus the gone entry's relative stamp reconstructs the
+    # deletion observation on the caller's clock, so the grace-period
+    # deadline is measured there instead of after thread cleanup.
+    assert timeline["begin"] + observations[-1]["t"] == fake.monotonic()
+
+
 def test_try_get_json_can_bound_the_request_timeout(monkeypatch) -> None:
     commands: list[list[str]] = []
 

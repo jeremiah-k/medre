@@ -84,9 +84,10 @@ def resource_names(release: str) -> dict[str, str]:
     """Name every cluster object the chart renders for one release.
 
     The helm fullname helper collapses to the release name when it
-    already contains the chart name; the smoke release name does.
+    already contains the chart name and appends the chart name
+    otherwise, so the harness derives both spellings the same way.
     """
-    fullname = release
+    fullname = release if "medre" in release else f"{release}-medre"
     return {
         "pod": f"{fullname}-0",
         "statefulset": fullname,
@@ -127,9 +128,13 @@ def build_helm_release_args(
     own polling and the SIGTERM evidence would never be seen.
     """
     repository, tag = split_image(image)
-    sets = [
+    # Image fields are strings: --set parses a numeric tag like 123 as an
+    # integer and the chart schema rejects the image before scheduling.
+    string_sets = [
         f"image.repository={repository}",
         f"image.tag={tag}",
+    ]
+    typed_sets = [
         "image.pullPolicy=Never",
         f"persistence.accessModes[0]={access_mode}",
         "config.create=true",
@@ -139,7 +144,9 @@ def build_helm_release_args(
     if install:
         args.append("--install")
     args += [release, chart, "--namespace", namespace]
-    for item in sets:
+    for item in string_sets:
+        args += ["--set-string", item]
+    for item in typed_sets:
         args += ["--set", item]
     args += ["--set-file", f"config.inline={config_file}"]
     if wait:
@@ -342,6 +349,7 @@ def observe_scale_down(
     sleep: Callable[[float], None] = time.sleep,
     poll_interval: float = TEARDOWN_POLL_INTERVAL_SECONDS,
     status_interval: float = TEARDOWN_STATUS_INTERVAL_SECONDS,
+    timeline: dict[str, float] | None = None,
 ) -> None:
     """Sample the pod from before the scale command until it disappears.
 
@@ -354,8 +362,12 @@ def observe_scale_down(
     immediate final read because the API can still serve the object
     during its deletion grace. An exit that was never observed stays a
     failure: this function only collects what the assertions judge.
+    When *timeline* is given, ``timeline["begin"]`` records the observer's
+    first clock sample so entry timestamps convert to caller-clock values.
     """
     begin = clock()
+    if timeline is not None:
+        timeline["begin"] = begin
 
     def stamp() -> float:
         return round(clock() - begin, 3)
@@ -946,7 +958,9 @@ def scenario_persistence_and_rollover(
         scenario,
         "checksum/config replaces the pod in ordered fashion",
         rolled_ok and pod_uid(current) != uid_before,
-        f"pod uid {uid_before} -> {pod_uid(current)} after {elapsed:.1f}s",
+        f"pod uid {uid_before} -> "
+        f"{pod_uid(current) if current is not None else 'unobserved'} "
+        f"after {elapsed:.1f}s",
     )
     if rollover_exit_codes:
         recorder.require(
@@ -1150,6 +1164,7 @@ def scenario_scale_zero_and_restore(
     observer_stop = threading.Event()
     observer_started = threading.Event()
     observer_errors: list[str] = []
+    observer_timeline: dict[str, float] = {}
 
     def read_pod() -> dict[str, Any] | None:
         return kubectl.try_get_json(
@@ -1172,6 +1187,7 @@ def scenario_scale_zero_and_restore(
             "stop": observer_stop,
             "started": observer_started,
             "errors": observer_errors,
+            "timeline": observer_timeline,
         },
         daemon=True,
     )
@@ -1222,7 +1238,15 @@ def scenario_scale_zero_and_restore(
     if observer_errors:
         raise HarnessError(f"could not observe scale-down: {observer_errors[0]}")
     gone = bool(observations) and bool(observations[-1].get("gone"))
-    teardown_elapsed = time.monotonic() - scale_started
+    if gone:
+        # The deadline is measured at the observed deletion on the
+        # observer's monotonic clock: artifact rendering and thread
+        # cleanup after the pod disappeared cannot inflate it.
+        teardown_elapsed = (
+            observer_timeline["begin"] + observations[-1]["t"] - scale_started
+        )
+    else:
+        teardown_elapsed = time.monotonic() - scale_started
     bundle.put(
         "scale-down-observations.json",
         json.dumps(observations, indent=2, sort_keys=True),
@@ -1352,8 +1376,8 @@ def scenario_scale_zero_and_restore(
     )
     recorder.note(
         scenario,
-        f"grace period {TERMINATION_GRACE_SECONDS}s; the helm rollover in "
-        "scenario-3 carried the same SIGTERM evidence for the replaced predecessor",
+        f"grace period {TERMINATION_GRACE_SECONDS}s; predecessor SIGTERM evidence "
+        "appears in the scenario-3 rollover only when its exit was observed",
     )
 
 
