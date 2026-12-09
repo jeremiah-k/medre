@@ -281,7 +281,7 @@ scaled to zero, so only one process ever touches it:
 
    Continue only after the bridge pod has terminated. If it was already
    deleted before `kubectl wait` began, verify that `kubectl get pod
-   alice-medre-0 --namespace medre-alice --ignore-not-found` succeeds and
+alice-medre-0 --namespace medre-alice --ignore-not-found` succeeds and
    prints no pod. An API or authorization error is not evidence of deletion.
    If the wait times out, resolve ownership before attaching the claim to
    the maintenance pod. Never force-delete to bypass this check.
