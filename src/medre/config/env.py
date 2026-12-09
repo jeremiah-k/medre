@@ -828,7 +828,9 @@ class MedreEnvConfig:
     # -- Core --
     home: str | None = None
     config_path: str | None = None
-    status_file: str | None = None
+    # Keyword-only so positional construction keeps the fourth positional
+    # argument mapped to db_path.
+    status_file: str | None = field(default=None, kw_only=True)
     db_path: str | None = None
     log_level: str | None = None
     adapter_start_timeout_seconds: str | None = None
