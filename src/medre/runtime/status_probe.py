@@ -314,6 +314,18 @@ def _read_status_bytes(path: Path) -> tuple[bytes | None, str, str]:
             return None, "status_file_symlink", "status file must not be a symlink"
         if exc.errno == errno.EISDIR:
             return None, "status_file_not_regular", "status file must be a regular file"
+        if exc.errno in (errno.EACCES, errno.EPERM):
+            try:
+                is_dir = path.is_dir()
+            except OSError:
+                is_dir = False
+            if is_dir:
+                # Windows refuses os.open on directories with EACCES.
+                return (
+                    None,
+                    "status_file_not_regular",
+                    "status file must be a regular file",
+                )
         return None, "status_file_unreadable", "status file could not be read"
 
     try:

@@ -931,10 +931,16 @@ def test_probe_freshness_clock_samples_after_the_heartbeat_read(
     assert result is dummy
     # No pre-sampled freshness clock: the evaluator samples after the read.
     assert recorded["now"] is None
-    # The lifetime fence keeps its own contemporaneous sampling.
-    fresh_epoch = status_probe_module.detect_pid1_start_epoch()
-    assert fresh_epoch is not None
-    assert recorded["container_start_epoch"] == pytest.approx(fresh_epoch, abs=1.0)
+    # The lifetime fence keeps its own contemporaneous sampling where the
+    # platform exposes process metadata; without /proc it is unavailable.
+    if Path("/proc/1/stat").is_file():
+        fresh_epoch = status_probe_module.detect_pid1_start_epoch()
+        assert fresh_epoch is not None
+        assert recorded["container_start_epoch"] == pytest.approx(
+            fresh_epoch, abs=1.0
+        )
+    else:
+        assert recorded["container_start_epoch"] is None
     assert recorded["process_inspector"] is status_probe_module.inspect_local_process
 
     status_probe_module.probe_status_file(
