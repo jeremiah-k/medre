@@ -216,15 +216,32 @@ medre sources show            # names the current state in one line
 ```
 
 `pypi` and `main` keep every installed extra (such as Matrix `[e2e]`), replay
-every other explicit request exactly, and tell you which moving requests uv
-will refresh. Repeating `medre sources main` checks the latest main
-commit for core and each installed first-party adapter. When an overlay is active, `pypi` and `main` undo it in the
+other explicit requests exactly, and tell you which moving requests uv
+will refresh. Repeating `medre sources main` checks the latest main commit
+for core and each installed first-party adapter. When an overlay is active, `pypi` and `main` undo it in the
 same request: what the overlay added is dropped, and the packages it moved
 return to the saved pre-overlay request before applying the named destination.
 `restore` alone replays the original sources; `pypi` and `main` then select
 index or main-branch requirements for core and the first-party adapters.
 `medre upgrade` keeps frozen overlay
 packages frozen until `restore`, `pypi`, or `main`.
+
+Before an actual switch, uv checks the complete request. If the check
+fails, the installation and source-state record are left as they were.
+Look for the retained explicit requests in the plan. An SDK pinned to a
+test fork can conflict with a newer adapter even if the current bridge
+runs successfully. To let the adapter select its SDK again, explicitly
+remove that distribution request in the same switch:
+
+```bash
+medre sources main --drop-requirement meshcore --dry-run
+medre sources main --drop-requirement meshcore
+```
+
+Here `meshcore` is the SDK distribution name. The MEDRE adapter stays in
+the request as `medre-adapter-meshcore`. The option works with `pypi` too,
+and can be repeated for other explicit dependencies. Keep a
+`medre sources capture` file if you may want to reinstall the fork later.
 
 ### Test an in-development change (the tester hand-off)
 

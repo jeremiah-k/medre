@@ -402,7 +402,11 @@ def test_uv_failure_keeps_environment_and_restore_point(
     )
     monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
     monkeypatch.setattr(
-        subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess([], 7)
+        subprocess,
+        "run",
+        lambda command, **kw: subprocess.CompletedProcess(
+            command, 0 if "--dry-run" in command else 7
+        ),
     )
     with pytest.raises(SystemExit) as exc:
         main(["sources", "overlay", str(path)])
@@ -671,6 +675,48 @@ def test_main_switch_refreshes_already_tracking_packages():
     assert "--reinstall-package" not in plan.command
 
 
+def test_named_switch_refusal_preserves_existing_record(
+    installation, home, monkeypatch, capsys
+):
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
+    installation.receipt["requirements"].append(FORK)
+    overlay.save_overlay_state(
+        {
+            "version": 1,
+            "install": "uv tool",
+            "request": installation.requirements(),
+            "restore": None,
+        }
+    )
+    record = overlay.overlay_state_path()
+    state_before = record.read_bytes()
+    invocations = []
+
+    def resolver(command, **kwargs):
+        invocations.append(command)
+        return subprocess.CompletedProcess(command, 1)
+
+    monkeypatch.setattr(subprocess, "run", resolver)
+    with pytest.raises(SystemExit) as failure:
+        main(["sources", "main"])
+    assert failure.value.code == 1
+    assert len(invocations) == 1
+    assert invocations[0][1:4] == ["pip", "install", "--dry-run"]
+    assert FORK in invocations[0]
+    assert record.read_bytes() == state_before
+    output = capsys.readouterr()
+    assert "--drop-requirement DIST" in output.err
+    assert "unfinished switch" not in output.err
+
+
+@pytest.mark.parametrize("name", ["medre", "medre-adapter-matrix", "missing", "bad>=1"])
+def test_named_switch_refuses_invalid_drop(installation, name):
+    with pytest.raises(tm.ToolManagementError):
+        overlay.plan_state_switch(
+            installation, target="main", drop_requirements=(name,)
+        )
+
+
 def test_state_switch_thaws_an_active_overlay_from_the_restore_point(
     installation, tmp_path, home
 ):
@@ -854,7 +900,11 @@ def test_restore_state_file_survives_failed_uv_and_stale_records_are_replayed(
     )
     monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
     monkeypatch.setattr(
-        subprocess, "run", lambda *a, **kw: subprocess.CompletedProcess([], 3)
+        subprocess,
+        "run",
+        lambda command, **kw: subprocess.CompletedProcess(
+            command, 0 if "--dry-run" in command else 3
+        ),
     )
     with pytest.raises(SystemExit) as exc:
         main(["sources", "restore"])

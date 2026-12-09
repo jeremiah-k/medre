@@ -34,6 +34,7 @@ from medre.config.paths import resolve
 from medre.runtime.installation_summary import describe_direct_source
 from medre.self_upgrade import _retain_extras
 from medre.tool_management import (
+    _NAME,
     _REQUIREMENT,
     DEFAULT_CORE_SOURCE,
     DEFAULT_SOURCES,
@@ -87,6 +88,7 @@ class PackageBackend(Protocol):
         *,
         editable: dict[str, bool] | None = None,
         reinstall: Collection[str] = (),
+        dry_run: bool = False,
     ) -> list[str]:
         """The complete install command replaying exactly this request."""
         ...
@@ -118,6 +120,26 @@ class OverlayPlan:
     state: dict[str, object] | None = None
     clear_state: bool = False
     pre_state: dict[str, object] | None = None
+    preflight: tuple[str, ...] = ()
+
+
+def _replay_commands(
+    installation: PackageBackend,
+    requirements: list[str],
+    *,
+    editable: dict[str, bool],
+    reinstall: Collection[str],
+    upgrade: Collection[str] = (),
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Build the installer and its resolver-only check from one request."""
+    upgrade_flags = [part for name in upgrade for part in ("--upgrade-package", name)]
+    command = installation.install_request(
+        requirements, editable=editable, reinstall=reinstall
+    )
+    preflight = installation.install_request(
+        requirements, editable=editable, reinstall=reinstall, dry_run=True
+    )
+    return (*command, *upgrade_flags), (*preflight, *upgrade_flags)
 
 
 # ---------------------------------------------------------------------------
@@ -1138,16 +1160,19 @@ def plan_overlay_apply(
     }
     _validate_record_sources(pre_state)
     _validate_record_sources(state)
+    command, preflight = _replay_commands(
+        installation,
+        targets,
+        editable=target_modes,
+        reinstall=list(dict.fromkeys(reinstall)),
+    )
     return OverlayPlan(
-        tuple(
-            installation.install_request(
-                targets, editable=target_modes, reinstall=list(dict.fromkeys(reinstall))
-            )
-        ),
+        command,
         tuple(changes),
         tuple(notes),
         state,
         pre_state=pre_state,
+        preflight=preflight,
     )
 
 
@@ -1265,18 +1290,19 @@ def plan_overlay_restore(installation: PackageBackend) -> OverlayPlan:
     changed.extend(
         name for name, mode in modes.items() if mode != current_modes.get(name, False)
     )
+    command, preflight = _replay_commands(
+        installation,
+        restore,
+        editable=modes,
+        reinstall=list(dict.fromkeys([*changed, *dropped])),
+    )
     return OverlayPlan(
-        tuple(
-            installation.install_request(
-                restore,
-                editable=modes,
-                reinstall=list(dict.fromkeys([*changed, *dropped])),
-            )
-        ),
+        command,
         tuple(changes),
         tuple(notes),
         record,
         pre_state=pre_state,
+        preflight=preflight,
     )
 
 
@@ -1285,7 +1311,12 @@ def plan_overlay_restore(installation: PackageBackend) -> OverlayPlan:
 # ---------------------------------------------------------------------------
 
 
-def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPlan:
+def plan_state_switch(
+    installation: PackageBackend,
+    *,
+    target: str,
+    drop_requirements: Collection[str] = (),
+) -> OverlayPlan:
     """Switch core and installed first-party adapters to pypi or main.
 
     The whole environment is one explicit request, so the scoped mutable-source
@@ -1314,18 +1345,30 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
                 "The installation changed since the overlay was applied; the "
                 "saved restore point is applied as recorded."
             )
-    base_names = {package_name(raw) for raw in base_requirements}
-    dropped = (
-        list(
-            {
-                package_name(raw): raw
-                for raw in (*requirements, *_active_added(state))
-                if package_name(raw) not in base_names
-            }.values()
-        )
-        if thawed
-        else []
-    )
+    explicit = {package_name(raw): raw for raw in requirements}
+    baseline = {package_name(raw): raw for raw in base_requirements}
+    drop_names = set()
+    for raw in drop_requirements:
+        if not re.fullmatch(_NAME, raw):
+            raise ToolManagementError("--drop-requirement expects a distribution name.")
+        name = package_name(raw)
+        if name == "medre" or name.startswith("medre-adapter-"):
+            raise ToolManagementError(
+                f"--drop-requirement cannot remove {name}; it is a MEDRE package."
+            )
+        if name not in explicit and name not in baseline:
+            raise ToolManagementError(
+                f"{name} is not an explicit installer requirement."
+            )
+        drop_names.add(name)
+    base_requirements = [
+        raw for name, raw in baseline.items() if name not in drop_names
+    ]
+    target_names = baseline.keys() - drop_names
+    candidates = {package_name(raw): raw for raw in _active_added(state) if thawed}
+    candidates.update(explicit)
+    candidates.update({name: baseline[name] for name in drop_names if name in baseline})
+    dropped = [raw for name, raw in candidates.items() if name not in target_names]
     current_by_name = {package_name(raw): raw for raw in requirements}
     drifted = _drifted_names(state) if thawed and state is not None else set()
     targets: list[str] = []
@@ -1410,10 +1453,10 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
         notes.append(
             "Core and first-party adapters are resolved against the latest main tips."
         )
-    if thawed and dropped:
+    if dropped:
         notes.append(
-            "Dropped packages are reinstalled from the remaining request's "
-            "resolution because another requested package may depend on them."
+            "Dropped requirements are omitted from the replay. If a remaining package "
+            "needs one of them, uv reinstalls it from the remaining requirements."
         )
     stamped = datetime.now(timezone.utc).isoformat(timespec="seconds")
     install_label = _record_install(state, _backend_kind(installation))
@@ -1465,22 +1508,23 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
     _validate_record_sources(completed)
     if pre_state is not None:
         _validate_record_sources(pre_state)
-    command = installation.install_request(
+    command, preflight = _replay_commands(
+        installation,
         targets,
         editable=target_modes,
         reinstall=list(
             dict.fromkeys([*moved, *(package_name(raw) for raw in dropped)])
         ),
+        upgrade=first_party,
     )
-    for name in first_party:
-        command.extend(["--upgrade-package", name])
     return OverlayPlan(
-        tuple(command),
+        command,
         tuple(changes),
         tuple(notes),
         completed,
-        thawed,
-        pre_state,
+        clear_state=thawed,
+        pre_state=pre_state,
+        preflight=preflight,
     )
 
 

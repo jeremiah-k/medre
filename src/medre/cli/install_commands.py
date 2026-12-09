@@ -76,6 +76,14 @@ def register_source_commands(
         action="store_true",
         help="Preview the per-package plan and uv request without changing anything",
     )
+    for parser in (pypi_sources, main_sources):
+        parser.add_argument(
+            "--drop-requirement",
+            action="append",
+            default=[],
+            metavar="DIST",
+            help="Drop an explicit non-MEDRE distribution request during the switch (repeatable)",
+        )
     overlay_sources = source_actions.add_parser(
         "overlay",
         help="Apply a source catalog file as a restorable test overlay",
@@ -347,7 +355,11 @@ def _run_source_state(
     elif args.source_action == "restore":
         plan = plan_overlay_restore(installation)
     else:
-        plan = plan_state_switch(installation, target=args.source_action)
+        plan = plan_state_switch(
+            installation,
+            target=args.source_action,
+            drop_requirements=args.drop_requirement,
+        )
     print(f"Tool environment: {installation.prefix}")
     for note in getattr(installation, "notes", ()):
         print(note)
@@ -385,7 +397,7 @@ def _run_source_state(
             flush=True,
         )
     print(_command_example(*preview), flush=True)
-    if getattr(installation, "validate_with_dry_run", False):
+    if kind != "uv tool":
         print(
             "In-place validation and installation run outside the current project, using uv's user and system configuration."
         )
@@ -401,51 +413,48 @@ def _run_source_state(
         "Stop running bridges before changing packages; restart them after this command completes.",
         flush=True,
     )
-    in_place = getattr(installation, "validate_with_dry_run", False)
-    # Use a private, project-free working directory while preserving user and
-    # system uv configuration. Both executions target the same interpreter.
-    with (
-        tempfile.TemporaryDirectory(prefix="medre-sources-")
-        if in_place
-        else nullcontext()
-    ) as workdir:
-        if workdir is not None:
-            directory = Path(workdir).resolve()
-            if any(
-                (parent / name).exists()
-                for parent in directory.parents
-                for name in ("uv.toml", "pyproject.toml")
-            ):
-                raise ToolManagementError(
-                    "Cannot isolate uv from project configuration; select a project-free temporary directory."
-                )
-            env = {
-                key: value
-                for key, value in os.environ.items()
-                if key not in {"UV_WORKING_DIR", "UV_PROJECT", "UV_PROJECT_ENVIRONMENT"}
-            }
-            probe = subprocess.run(
-                [*plan.command, "--dry-run"],
-                check=False,
-                cwd=directory,
-                env=env,
-                pass_fds=lock_fds,
+    # Resolve outside the current project while using the caller's uv index
+    # settings. Hold both source-state locks through validation and install.
+    with tempfile.TemporaryDirectory(prefix="medre-sources-") as workdir:
+        directory = Path(workdir).resolve()
+        if any(
+            (parent / name).exists()
+            for parent in directory.parents
+            for name in ("uv.toml", "pyproject.toml")
+        ):
+            raise ToolManagementError(
+                "Cannot isolate uv from project configuration; select a project-free temporary directory."
             )
-            if probe.returncode:
-                raise SystemExit(probe.returncode if probe.returncode > 0 else 1)
+        env = {
+            key: value
+            for key, value in os.environ.items()
+            if key not in {"UV_WORKING_DIR", "UV_PROJECT", "UV_PROJECT_ENVIRONMENT"}
+        }
+        probe = subprocess.run(
+            [*plan.preflight, "--quiet"],
+            check=False,
+            cwd=directory,
+            env=env,
+            pass_fds=lock_fds,
+        )
+        if probe.returncode:
+            print(
+                "Source switch preflight failed. No packages or source-state record changed.",
+                file=sys.stderr,
+            )
+            if args.source_action in {"main", "pypi"}:
+                print(
+                    "Check the retained explicit requests above. If a dependency pin is obsolete, "
+                    "repeat with --drop-requirement DIST to let the remaining requests resolve it.",
+                    file=sys.stderr,
+                )
+            raise SystemExit(probe.returncode if probe.returncode > 0 else 1)
         # The pending restore point and both locks survive the installer.
         if plan.pre_state is not None:
             save_overlay_state(plan.pre_state)
-        if workdir is None:
-            result = subprocess.run(list(plan.command), check=False, pass_fds=lock_fds)
-        else:
-            result = subprocess.run(
-                list(plan.command),
-                check=False,
-                cwd=directory,
-                env=env,
-                pass_fds=lock_fds,
-            )
+        result = subprocess.run(
+            list(plan.command), check=False, cwd=directory, env=env, pass_fds=lock_fds
+        )
     if result.returncode:
         if plan.pre_state is not None:
             if plan.pre_state.get("restore"):

@@ -587,6 +587,7 @@ class ToolInstallation:
         *,
         editable: dict[str, bool] | None = None,
         reinstall: Collection[str] = (),
+        dry_run: bool = False,
     ) -> list[str]:
         """Recreate a verified request without introducing temporary source pins."""
         previous_requirements = self.requirements()  # Refuse unreplayable settings.
@@ -628,6 +629,27 @@ class ToolInstallation:
                 editable_names.add(name)
             else:
                 editable_names.discard(name)
+        if dry_run:
+            # uv tool install has no resolver-only mode. Validate the same
+            # requirements using the interpreter of the verified tool.
+            executable = self.prefix / (
+                "Scripts/python.exe" if sys.platform == "win32" else "bin/python"
+            )
+            command = [
+                self.uv,
+                "pip",
+                "install",
+                "--dry-run",
+                "--python",
+                str(executable),
+            ]
+            for name in reinstall:
+                command.extend(("--reinstall-package", name))
+            for name, requirement in desired.items():
+                if name in editable_names:
+                    command.append("--editable")
+                command.append(requirement)
+            return command
         command = [self.uv, "tool", "install", "--python", python]
         for requirement in requirements[1:]:
             command.extend(
@@ -674,7 +696,6 @@ class VenvBackend:
     requirements_list: tuple[str, ...]
     notes: tuple[str, ...] = ()
     extras_known: bool = False
-    validate_with_dry_run: bool = True
 
     @property
     def prefix(self) -> Path:
@@ -689,6 +710,7 @@ class VenvBackend:
         *,
         editable: dict[str, bool] | None = None,
         reinstall: Collection[str] = (),
+        dry_run: bool = False,
     ) -> list[str]:
         # uv pip skips an already-satisfied request at an equal version, so
         # the flag rides only on entries whose artifact must change: a moved
@@ -698,6 +720,8 @@ class VenvBackend:
         # from moving to newer releases. The CLI executes this request in a
         # neutral directory, preserving uv's user and system index settings.
         command = [self.uv, "pip", "install", "--python", self.python]
+        if dry_run:
+            command.append("--dry-run")
         for name in reinstall:
             command.extend(["--reinstall-package", name])
         for requirement in requirements:

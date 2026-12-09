@@ -513,7 +513,7 @@ def test_state_transition_matrix_with_real_uv(tmp_path, start, monkeypatch):
         run_state("restore")
     assert installation(tmp_path, uv).receipt["requirements"] == before
 
-    # A second main follows the branch even when its version is unchanged.
+    # A second main follows the branch even when its package version is unchanged.
     run_state("main")
     receipt = installation(tmp_path, uv).receipt
     assert receipt_names(receipt) == baseline_names
@@ -723,51 +723,70 @@ def test_dropped_overlay_dependency_rebuilds_from_the_remaining_request(
     assert sdk_commit() == {"commit": None, "url": None, "version": "2.0"}
 
 
-def test_failed_real_tool_overlay_leaves_pending_restore_point(
+def test_main_switch_recovers_from_a_retained_sdk_pin(
     tmp_path, repos, monkeypatch, capsys
 ):
-    from medre.cli import install_commands
     from medre.cli.main import main
 
     uv = shutil.which("uv")
     if uv is None:
         pytest.skip("The installer contract requires uv")
+    if sys.platform == "win32":
+        pytest.skip("The running Windows tool supports source-switch previews only")
+    adapter = "medre-adapter-meshcore"
+    sdk_pin = f"{SDK} @ git+{(repos / SDK).as_uri()}@{commits(repos)[SDK]}"
+    wheelhouse = tmp_path / "wheels"
+    repository(repos, SDK, "2.0")
+    build_wheels(repos, [SDK], wheelhouse)
     env = scratch_env(tmp_path)
-    install(repos, env, uv)
-    sync_tool_metadata(monkeypatch, env, tmp_path)
-    before = installation(tmp_path, uv).requirements()
-    catalog = tmp_path / "broken.yaml"
-    catalog.write_text(
-        f"adapters:\n  sdk: {SDK} @ git+{(repos / SDK).as_uri()}@{'f' * 40}\n"
+    run(
+        [
+            uv,
+            "tool",
+            "install",
+            "--python",
+            sys.executable,
+            "--with",
+            git_requirement(repos, adapter),
+            "--with",
+            sdk_pin,
+            git_requirement(repos, "medre"),
+        ],
+        env=env,
     )
-    real_run = subprocess.run
+    repository(repos, adapter, "2.0", dependencies=(f"{SDK}==2.0",))
+    monkeypatch.setattr(overlay, "GIT_CORE_SOURCE", git_requirement(repos, "medre"))
+    monkeypatch.setattr(
+        overlay, "_GIT_BY_NAME", {adapter: git_requirement(repos, adapter)}
+    )
+    before = installation(tmp_path, uv).requirements()
     monkeypatch.setattr(ToolInstallation, "inspect", lambda: installation(tmp_path, uv))
-    # Execute the actual uv command against the scratch tool, not the test runner.
-    monkeypatch.setattr(install_commands, "_source_mutation_supported", lambda: True)
     monkeypatch.setattr(overlay, "source_state_lock", nullcontext)
-    first = True
+    real_run = subprocess.run
 
     def installer(command, **kwargs):
-        nonlocal first
-        if first:
-            pending = overlay.load_overlay_state()
-            assert pending["pending"] is True
-            assert pending["restore"] == before
-            first = False
-        return real_run(command, env=env, timeout=60, **kwargs)
+        if command[0] == uv:
+            kwargs["env"] = {
+                **env,
+                "UV_NO_INDEX": "1",
+                "UV_FIND_LINKS": str(wheelhouse),
+            }
+        kwargs.setdefault("timeout", 60)
+        return real_run(command, **kwargs)
 
     monkeypatch.setattr(subprocess, "run", installer)
-    with pytest.raises(SystemExit) as exc:
-        main(["sources", "overlay", str(catalog)])
-    assert exc.value.code != 0
-    pending = overlay.load_overlay_state()
-    assert pending["pending"] is True
-    assert pending["restore"] == before
-    assert pending["added"] == [f"{SDK} @ git+{(repos / SDK).as_uri()}@{'f' * 40}"]
-    assert "unfinished operation" in capsys.readouterr().err
-    main(["sources", "restore"])
-    assert overlay.load_overlay_state()["restore"] is None
+    with pytest.raises(SystemExit) as failure:
+        main(["sources", "main"])
+    assert failure.value.code != 0
+    assert "No packages or source-state record changed" in capsys.readouterr().err
+    assert not overlay.overlay_state_path().exists()
     assert installation(tmp_path, uv).requirements() == before
+    assert installed_sdk(tmp_path, env)["url"] is not None
+
+    main(["sources", "main", "--drop-requirement", SDK])
+    assert SDK not in receipt_names(installation(tmp_path, uv).receipt)
+    assert installed_sdk(tmp_path, env) == {"version": "2.0", "url": None}
+    assert not overlay.load_overlay_state().get("pending")
 
 
 def test_inactive_git_receipt_survives_capture_and_overlay(

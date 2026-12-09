@@ -219,15 +219,19 @@ the recorded overlay: overlay-added requirements are dropped, and moved or
 frozen requirements return to the recorded restore point; a drift between
 the installed request and the recorded overlay MUST be disclosed in the
 plan notes, and the overlay is cleared from the record only after the
-installer succeeds. Explicit requirements independently added after the
-overlay MUST be preserved. Every other explicit request MUST be replayed exactly
-as recorded, and each one the installer will re-resolve (a moving Git or
-local source) MUST be disclosed in the plan notes and the dry-run output.
-Freezing unnamed Git requirements applies to overlays, not these named
-state switches. Both commands MUST pass `--upgrade-package` for the
-first-party set on every execution. `main` resolves the latest branch
-tips, including when a request already tracks main. `pypi` re-resolves
-the index and MUST disclose that newer releases replace installed versions.
+installer succeeds. Explicit requirements independently added after the overlay MUST be
+preserved unless individually named by `--drop-requirement DIST`. The
+option accepts explicit non-MEDRE distribution names only. A named
+requirement MUST be removed from the replay, including when it would
+otherwise return from the saved restore point. If it remains installed as
+a dependency of the replay, it MUST be eligible for reinstall from the
+remaining requirements. Every other explicit request MUST be replayed
+exactly as recorded, and moving Git or local source refreshes MUST be
+disclosed. Every executable `main` and `pypi` request MUST pass
+`--upgrade-package` for the first-party set. `main` resolves the latest
+branch tips, including for requests already tracking main. `pypi`
+re-resolves the configured index and MUST disclose that newer releases
+replace installed versions.
 
 `sources restore` and a thawing `pypi` or `main` MUST pass the installer a
 forced reinstall for every dropped overlay-added distribution that remains
@@ -257,7 +261,14 @@ installed extras cannot be discovered, capture MUST say so rather than
 guess them, including subsequent captures of that metadata-derived record. Capture reads the request and installed metadata only; it MUST
 NOT require uv.
 
-The uv tool receipt remains authoritative for a uv tool install. For a pipx
+The uv tool receipt remains authoritative for a uv tool install. Before
+installing or writing a pending record, source-state replay MUST validate
+the whole request with uv's resolver-only install, including the same
+explicit requirements, editable modes, and package upgrade options. A
+failed check MUST preserve the existing receipt, installed packages and
+source-state record. The installer still requires the write-ahead record
+because branches, indexes or local sources may change after validation.
+For a pipx
 or plain virtual-environment install, where no installer record holds an
 explicit request, MEDRE's own state record is the source of truth: the first
 state-changing command builds it from installed metadata (medre and every
