@@ -275,6 +275,8 @@ def _assert_default_render(docs: list[dict[str, Any]]) -> list[str]:
         problems.append("automountServiceAccountToken is not false")
     if pod_spec.get("initContainers"):
         problems.append("initContainers present in the default render")
+    if pod_spec.get("imagePullSecrets"):
+        problems.append("imagePullSecrets present in the default render")
     pod_sc = pod_spec.get("securityContext", {})
     expected_pod = {
         "runAsNonRoot": True,
@@ -403,6 +405,16 @@ def _assert_probe_tightening(docs: list[dict[str, Any]], name: str) -> list[str]
         problems.append(f"{name}: --require-healthy missing")
     if "--max-health-age" not in command:
         problems.append(f"{name}: --max-health-age missing")
+    return problems
+
+
+def _assert_pull_secrets(docs: list[dict[str, Any]], name: str) -> list[str]:
+    problems: list[str] = []
+    pod_spec = _statefulset(docs)["spec"]["template"]["spec"]
+    rendered = pod_spec.get("imagePullSecrets")
+    expected = [{"name": "ghcr-pull"}, {"name": "quay-pull"}]
+    if rendered != expected:
+        problems.append(f"{name}: imagePullSecrets is {rendered!r}, want {expected!r}")
     return problems
 
 
@@ -578,6 +590,10 @@ def main() -> int:
                 "service-account",
                 {"serviceAccount": {"create": True, "name": ""}},
             ),
+            (
+                "pull-secrets",
+                {"image": {"pullSecrets": ["ghcr-pull", "quay-pull"]}},
+            ),
             ("init-chown", {"initChown": {"enabled": True, "image": {"tag": "1.37"}}}),
             (
                 "example-chat-bridge",
@@ -613,6 +629,7 @@ def main() -> int:
                 "init-chown",
                 "replica-zero",
                 "service-account",
+                "pull-secrets",
             }
             for suffix, inline in (("a", INLINE_CONFIG_A), ("b", INLINE_CONFIG_B)):
                 values = _prepare(
@@ -687,6 +704,9 @@ def main() -> int:
                     )
                 if sa_pod_spec.get("serviceAccountName") == "default":
                     problems.append("service-account: pod still uses default account")
+                problems += _assert_pull_secrets(
+                    renders["pull-secrets"], "pull-secrets"
+                )
                 failures.extend(problems)
                 if not problems:
                     print("  ok  structural assertions (all renders)")

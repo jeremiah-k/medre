@@ -181,6 +181,15 @@ def test_defaults_keep_restricted_pod_security_and_writable_once() -> None:
     assert defaults["replicaCount"] == 1
 
 
+def test_statefulset_template_renders_configured_pull_secrets() -> None:
+    """image.pullSecrets is schema-defined, so the pod template references it."""
+    template = (CHART_DIR / "templates" / "statefulset.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert "imagePullSecrets:" in template
+    assert ".Values.image.pullSecrets" in template
+
+
 def test_validator_pins_both_validation_images_by_digest() -> None:
     script = (REPO_ROOT / "scripts" / "k8s" / "validate_chart.py").read_text(
         encoding="utf-8"
