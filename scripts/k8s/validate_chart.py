@@ -417,6 +417,15 @@ def _assert_probe_tightening(docs: list[dict[str, Any]], name: str) -> list[str]
         problems.append(f"{name}: --require-healthy missing")
     if "--max-health-age" not in command:
         problems.append(f"{name}: --max-health-age missing")
+    else:
+        # The fixture requests 120 seconds: assert the rendered value, not
+        # just the flag, so a value-less flag cannot pass.
+        idx = command.index("--max-health-age")
+        if idx + 1 >= len(command) or str(command[idx + 1]) != "120":
+            problems.append(
+                f"{name}: --max-health-age renders "
+                f"{command[idx + 1 : idx + 2]!r}, want ['120']"
+            )
     return problems
 
 
@@ -500,6 +509,13 @@ def main() -> int:
     )
     options = parser.parse_args()
     versions = tuple(v.strip() for v in options.k8s_versions.split(",") if v.strip())
+    if not versions and not options.render_only:
+        print(
+            "error: --k8s-versions resolved to an empty list; pass at least one "
+            "version or use --render-only",
+            file=sys.stderr,
+        )
+        return 2
     chart_dir: Path = options.chart.resolve()
     if not (chart_dir / "Chart.yaml").is_file():
         print(f"error: chart not found at {chart_dir}", file=sys.stderr)
@@ -807,8 +823,17 @@ def main() -> int:
                     problems.append(
                         "service-account: ServiceAccount missing or automounts tokens"
                     )
-                if sa_pod_spec.get("serviceAccountName") == "default":
-                    problems.append("service-account: pod still uses default account")
+                # The pod must reference the ServiceAccount this render
+                # created: a missing serviceAccountName silently falls back
+                # to the namespace default account.
+                sa_name = (
+                    sa_docs[0].get("metadata", {}).get("name") if sa_docs else None
+                )
+                if sa_pod_spec.get("serviceAccountName") != sa_name:
+                    problems.append(
+                        "service-account: pod uses "
+                        f"{sa_pod_spec.get('serviceAccountName')!r}, want {sa_name!r}"
+                    )
                 problems += _assert_pull_secrets(
                     renders["pull-secrets"], "pull-secrets"
                 )

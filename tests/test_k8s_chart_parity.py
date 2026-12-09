@@ -10,6 +10,8 @@ scripts/k8s/validate_chart.py, which needs Docker.
 from __future__ import annotations
 
 import json
+import re
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -63,13 +65,10 @@ def test_chart_metadata_matches_the_package() -> None:
     assert chart["apiVersion"] == "v2"
     assert chart["name"] == "medre"
     assert chart["type"] == "application"
-    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
-    for line in pyproject.splitlines():
-        if line.startswith("version = "):
-            assert chart["appVersion"] == line.split('"')[1]
-            break
-    else:
-        raise AssertionError("pyproject.toml has no version field")
+    pyproject = (REPO_ROOT / "pyproject.toml").read_bytes()
+    assert (
+        chart["appVersion"] == tomllib.loads(pyproject.decode())["project"]["version"]
+    )
 
 
 def test_values_schema_is_valid_draft07() -> None:
@@ -275,7 +274,18 @@ def test_validator_pins_both_validation_images_by_digest() -> None:
     )
     assert "alpine/helm:" in script
     assert "ghcr.io/yannh/kubeconform:" in script
-    assert script.count("@sha256:") >= 2
+    # Each image constant carries its own complete sha256 digest, so one
+    # image losing its pin cannot hide behind another image's digest.
+    for image, repo in (
+        ("HELM_IMAGE", "alpine/helm:"),
+        ("KUBECONFORM_IMAGE", "ghcr.io/yannh/kubeconform:"),
+    ):
+        declaration = re.search(rf'{image} = "({re.escape(repo)}[^"]*)"', script)
+        assert declaration, image
+        assert re.fullmatch(
+            rf"{re.escape(repo)}(?:[Vv])?[0-9][^@\" ]*@sha256:[0-9a-f]{{64}}",
+            declaration.group(1),
+        ), declaration.group(1)
 
 
 @pytest.mark.parametrize(
