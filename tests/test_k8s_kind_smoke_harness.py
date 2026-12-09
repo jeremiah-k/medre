@@ -84,8 +84,9 @@ def test_build_helm_release_args_install_shape() -> None:
     assert args[0:4] == ["helm", "upgrade", "--install", "medre-smoke"]
     assert "deploy/helm/medre" in args
     assert "--namespace medre-smoke" in joined
-    assert "--set image.repository=medre" in joined
-    assert "--set image.tag=ci" in joined
+    # Image fields are strings: a numeric tag must not parse as an int.
+    assert "--set-string image.repository=medre" in joined
+    assert "--set-string image.tag=ci" in joined
     assert "--set image.pullPolicy=Never" in joined
     assert "--set persistence.accessModes[0]=ReadWriteOnce" in joined
     assert "--set config.create=true" in joined
