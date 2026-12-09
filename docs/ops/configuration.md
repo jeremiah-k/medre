@@ -290,25 +290,25 @@ adapters:
       room_allowlist:
         - "!room:example.com"
       sync_timeout_ms: 30000
-      encryption_mode: plaintext
+      encryption_mode: e2ee_required
 ```
 
-| Field                              | Type             | Default       | Description                                                                                                                                                                                |
-| ---------------------------------- | ---------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `enabled`                          | bool             | `true`        | Whether this adapter instance is active.                                                                                                                                                   |
-| `adapter_kind`                     | string           | `"real"`      | `"real"` builds the live adapter; `"fake"` builds a simulated adapter.                                                                                                                     |
-| `adapter_id`                       | string           | instance name | Unique identifier. Defaults to the mapping key.                                                                                                                                            |
-| `homeserver`                       | string           | _(required)_  | Matrix homeserver URL. Must start with `http://` or `https://`.                                                                                                                            |
-| `user_id`                          | string           | _(required)_  | Fully-qualified Matrix user ID.                                                                                                                                                            |
-| `access_token`                     | string           | `""`          | Access token. Treat as a secret.                                                                                                                                                           |
-| `room_allowlist`                   | list of string   | `None`        | Room IDs to accept. `None` means all rooms.                                                                                                                                                |
-| `metadata_embedding_mode`          | string           | `"safe"`      | How metadata is embedded in messages.                                                                                                                                                      |
-| `sync_timeout_ms`                  | int              | `30000`       | Long-polling sync timeout in milliseconds.                                                                                                                                                 |
-| `initial_sync_timeout_seconds`     | number           | `45.0`        | Wait after room joins for the first acknowledged sync. `0` disables waiting; the complete start remains bounded by `runtime.adapter_start_timeout_seconds`.                                |
-| `startup_backlog_suppress_seconds` | number           | `60.0`        | Tolerance before the adapter start baseline: inbound events with an older origin server timestamp are startup history and never forward on any ingress path. `0` disables the suppression. |
-| `encryption_mode`                  | string           | `"plaintext"` | `plaintext`, `e2ee_required`, or `e2ee_optional`.                                                                                                                                          |
-| `require_encrypted_rooms`          | bool             | `false`       | When `true`, only operate in encrypted rooms. Invalid with `encryption_mode="plaintext"`.                                                                                                  |
-| `relay_prefix`                     | `string or null` | `None`        | Null selects automatic attribution; `""` disables; otherwise a prefix template.                                                                                                            |
+| Field                              | Type             | Default           | Description                                                                                                                                                                                |
+| ---------------------------------- | ---------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `enabled`                          | bool             | `true`            | Whether this adapter instance is active.                                                                                                                                                   |
+| `adapter_kind`                     | string           | `"real"`          | `"real"` builds the live adapter; `"fake"` builds a simulated adapter.                                                                                                                     |
+| `adapter_id`                       | string           | instance name     | Unique identifier. Defaults to the mapping key.                                                                                                                                            |
+| `homeserver`                       | string           | _(required)_      | Matrix homeserver URL. Must start with `http://` or `https://`.                                                                                                                            |
+| `user_id`                          | string           | _(required)_      | Fully-qualified Matrix user ID.                                                                                                                                                            |
+| `access_token`                     | string           | `""`              | Access token. Treat as a secret.                                                                                                                                                           |
+| `room_allowlist`                   | list of string   | `None`            | Room IDs to accept. `None` means all rooms.                                                                                                                                                |
+| `metadata_embedding_mode`          | string           | `"safe"`          | How metadata is embedded in messages.                                                                                                                                                      |
+| `sync_timeout_ms`                  | int              | `30000`           | Long-polling sync timeout in milliseconds.                                                                                                                                                 |
+| `initial_sync_timeout_seconds`     | number           | `45.0`            | Wait after room joins for the first acknowledged sync. `0` disables waiting; the complete start remains bounded by `runtime.adapter_start_timeout_seconds`.                                |
+| `startup_backlog_suppress_seconds` | number           | `60.0`            | Tolerance before the adapter start baseline: inbound events with an older origin server timestamp are startup history and never forward on any ingress path. `0` disables the suppression. |
+| `encryption_mode`                  | string           | `"e2ee_required"` | `e2ee_required` (default), `plaintext`, or `e2ee_optional`. Unencrypted rooms keep working unless `require_encrypted_rooms` is `true`.                                                     |
+| `require_encrypted_rooms`          | bool             | `false`           | When `true`, only operate in encrypted rooms. Invalid with `encryption_mode="plaintext"`.                                                                                                  |
+| `relay_prefix`                     | `string or null` | `None`            | Null selects automatic attribution; `""` disables; otherwise a prefix template.                                                                                                            |
 
 `device_id` and `store_path` are not operator-facing — the runtime derives them automatically.
 
@@ -1782,7 +1782,7 @@ adapters:
       encryption_mode: e2ee_required
 ```
 
-E2EE mode requires the `mindroom-nio[e2e]` optional dependency. The crypto store is created automatically at `{state}/adapters/securebot/matrix/store/`. Device ID is discovered via the Matrix `whoami()` endpoint on first connect — do not configure it manually.
+`encryption_mode` defaults to `e2ee_required`, and the Matrix adapter distribution declares `mindroom-nio[e2e]` as a dependency. The crypto store is created automatically at `{state}/adapters/securebot/matrix/store/`. Device ID is discovered via the Matrix `whoami()` endpoint on first connect — do not configure it manually.
 
 ### Two Meshtastic Radios (LongFast + ShortTurbo)
 

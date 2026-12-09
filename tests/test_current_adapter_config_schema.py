@@ -59,6 +59,14 @@ def test_current_schema_contains_only_reviewed_changes():
         ),
     }
     matrix_arm = next(x for x in expected["anyOf"] if x["title"] == "MatrixConfig")
+    matrix_arm["properties"]["encryption_mode"]["default"] = "e2ee_required"
+    matrix_arm["properties"]["encryption_mode"]["description"] = (
+        "Encryption policy. Defaults to 'e2ee_required', which fails startup"
+        " closed when the crypto backend or its store is unavailable;"
+        " unencrypted rooms keep working unless require_encrypted_rooms is"
+        " true. Use 'plaintext' as an explicit opt-out for unencrypted-only"
+        " deployments, or 'e2ee_optional' to fall back with degraded health."
+    )
     matrix_arm["properties"]["trusted_relays"] = {
         "type": "array",
         "items": {
@@ -835,3 +843,26 @@ def test_current_schema_requires_irc_server():
         assert not validator.is_valid(base)
         assert not validator.is_valid({**base, "server": ""})
         assert validator.is_valid({**base, "server": "irc.example.org"})
+
+
+def test_current_schema_matrix_encryption_mode_default_matches_provider():
+    from medre.config.adapters.matrix import MatrixConfig
+
+    released_arm = next(x for x in schema()["anyOf"] if x["title"] == "MatrixConfig")
+    current_arm = next(x for x in schema(True)["anyOf"] if x["title"] == "MatrixConfig")
+    assert released_arm["properties"]["encryption_mode"]["default"] == "plaintext"
+    assert current_arm["properties"]["encryption_mode"]["default"] == "e2ee_required"
+
+    base = {
+        "adapter_id": "relay",
+        "homeserver": "https://matrix.example.org",
+        "user_id": "@bridge:example.org",
+        "access_token": "test-token",
+    }
+    assert Draft202012Validator(schema()).is_valid(base)
+    assert Draft202012Validator(schema(True)).is_valid(base)
+    config = MatrixConfig(**base).validate()
+    assert config.encryption_mode == "e2ee_required"
+    assert current_arm["properties"]["encryption_mode"]["default"] == (
+        config.encryption_mode
+    )

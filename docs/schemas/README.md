@@ -198,8 +198,9 @@ schema; baseline hash checks continue to protect every released artifact.
 
 The current adapter schema includes the optional Meshtastic
 `startup_packet_drain_seconds` field (default 15 seconds, zero disables), the
-optional Matrix `trusted_relays` field, and Telegram, Discord, Bitchat, and
-IRC configurations. Telegram requires a nonempty `chat_allowlist`, and Discord
+optional Matrix `trusted_relays` field, Matrix's `encryption_mode` default of
+`e2ee_required` (the frozen 0.1.0 baseline retains `plaintext`), and Telegram,
+Discord, Bitchat, and IRC configurations. Telegram requires a nonempty `chat_allowlist`, and Discord
 requires a nonempty `channel_allowlist`; both accept bot tokens supplied
 through the environment. Bitchat selects its headless backend explicitly and
 defaults to the bundled deterministic fake. IRC requires a server and a

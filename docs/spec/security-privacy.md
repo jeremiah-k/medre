@@ -225,12 +225,16 @@ future components, not an executed security boundary.
 
 ### 6.1 Matrix E2EE
 
-Matrix encryption is controlled by `encryption_mode: "plaintext" |
-"e2ee_required" | "e2ee_optional"` (default `"plaintext"`), optionally
+Matrix encryption is controlled by `encryption_mode: "e2ee_required" |
+"plaintext" | "e2ee_optional"` (default `"e2ee_required"`), optionally
 narrowed by `require_encrypted_rooms` (default `false`). The two settings are
 independent admission/delivery gates:
 
-- `encryption_mode` selects the crypto posture of the session.
+- `encryption_mode` selects the crypto posture of the session. When omitted,
+  the `"e2ee_required"` default starts on the encrypted path and fails startup
+  closed when the crypto backend or its store is unavailable. `"plaintext"` is
+  an explicit opt-out for deployments operating only in unencrypted rooms and
+  MUST NOT decrypt encrypted-room content.
 - `require_encrypted_rooms: true` additionally admits and delivers only in
   rooms established as encrypted. Outbound sends targeted at rooms that are
   unknown or known-plaintext are rejected before any SDK send call is made,
@@ -239,7 +243,8 @@ independent admission/delivery gates:
   silently weakening the policy. `require_encrypted_rooms: true` combined
   with `encryption_mode: "plaintext"` is rejected at config validation.
 - With `require_encrypted_rooms: false` (default), behavior follows
-  `encryption_mode` alone; no room-encryption gate is applied.
+  `encryption_mode` alone; unencrypted rooms remain operable in every mode and
+  no room-encryption gate is applied.
 
 When set to a non-plaintext mode, MEDRE uses `mindroom-nio`'s persisted
 cross-signing identity to authenticate MEDRE's own current device. Authenticated
