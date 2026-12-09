@@ -215,6 +215,32 @@ def test_statefulset_template_renders_configured_pull_secrets() -> None:
     assert ".Values.image.pullSecrets" in template
 
 
+def test_statefulset_name_reserves_room_for_the_ordinal() -> None:
+    """A 63-char fullnameOverride must still yield pod names within 63 chars."""
+    helper = (CHART_DIR / "templates" / "_helpers.tpl").read_text(encoding="utf-8")
+    assert 'define "medre.statefulsetName"' in helper
+    # The canonical name is bounded to 61 characters: 52 + 1 + 8 hash
+    # characters, leaving room for the appended ordinal under the
+    # 63-character DNS label limit on pod names.
+    assert "gt (len $name) 61" in helper
+    assert "trunc 52" in helper
+    sts = (CHART_DIR / "templates" / "statefulset.yaml").read_text(encoding="utf-8")
+    notes = (CHART_DIR / "templates" / "NOTES.txt").read_text(encoding="utf-8")
+    assert sts.count('include "medre.statefulsetName"') == 1
+    assert 'include "medre.fullname" . }} statefulset' not in notes
+    assert notes.count('include "medre.statefulsetName"') == 4
+
+
+def test_headless_service_name_is_dns1035_safe() -> None:
+    """Release names like 123 or bridge.prod must still yield valid labels."""
+    helper = (CHART_DIR / "templates" / "_helpers.tpl").read_text(encoding="utf-8")
+    assert 'define "medre.headlessServiceName"' in helper
+    # Dots and other characters outside DNS-1035 are replaced, and a name
+    # that would start with a digit gains an alphabetic prefix.
+    assert "regexReplaceAll" in helper
+    assert 'regexMatch "^[^a-z]"' in helper
+
+
 def test_validator_pins_both_validation_images_by_digest() -> None:
     script = (REPO_ROOT / "scripts" / "k8s" / "validate_chart.py").read_text(
         encoding="utf-8"

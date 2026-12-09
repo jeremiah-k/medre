@@ -17,14 +17,32 @@
 {{- end }}
 {{- end }}
 
-{{/* The headless Service name must fit one 63-character DNS label. */}}
+{{/* The headless Service name must fit one 63-character DNS-1035 label. */}}
 {{- define "medre.headlessServiceName" -}}
-{{- $name := include "medre.fullname" . -}}
+{{- $name := regexReplaceAll "[^a-z0-9-]" (include "medre.fullname" .) "-" | trimSuffix "-" -}}
+{{- if regexMatch "^[^a-z]" $name -}}
+{{- $name = printf "m%s" $name -}}
+{{- end -}}
 {{- if gt (len $name) 54 -}}
 {{- printf "%s-%s" ($name | trunc 45 | trimSuffix "-") ($name | sha256sum | trunc 8) -}}
 {{- else -}}
 {{- $name -}}
 {{- end -}}-headless
+{{- end -}}
+
+{{/*
+The StatefulSet name reserves room for the ordinal suffix: a Pod name
+must fit one 63-character DNS label, so the canonical name is bounded
+to 61 characters and hash-shortened past that. Short names pass through
+unchanged.
+*/}}
+{{- define "medre.statefulsetName" -}}
+{{- $name := include "medre.fullname" . -}}
+{{- if gt (len $name) 61 -}}
+{{- printf "%s-%s" ($name | trunc 52 | trimSuffix "-") ($name | sha256sum | trunc 8) -}}
+{{- else -}}
+{{- $name -}}
+{{- end -}}
 {{- end -}}
 
 {{/* Chart name and version for labels. */}}

@@ -15,7 +15,7 @@ in ordered fashion on the next helm upgrade.
 The medre config comes from the external {{ .Values.config.source }}
 "{{ include "medre.configName" . }}". MEDRE reads its config once at
 startup, so after editing that object run:
-  kubectl rollout restart statefulset/{{ include "medre.fullname" . }} --namespace {{ .Release.Namespace | quote }}
+  kubectl rollout restart statefulset/{{ include "medre.statefulsetName" . }} --namespace {{ .Release.Namespace | quote }}
 {{- end }}
 
 Image: {{ include "medre.image" . }}
@@ -34,9 +34,9 @@ Scale to zero for maintenance (helm upgrade --set replicaCount=0), wait
 for the pod to terminate, then take an application-consistent backup.
 
 Verify after rollout:
-  kubectl get statefulset {{ include "medre.fullname" . }} --namespace {{ .Release.Namespace | quote }}
-  kubectl exec statefulset/{{ include "medre.fullname" . }} --namespace {{ .Release.Namespace | quote }} -- medre probe readiness --json
-  kubectl exec statefulset/{{ include "medre.fullname" . }} --namespace {{ .Release.Namespace | quote }} -- medre paths
+  kubectl get statefulset {{ include "medre.statefulsetName" . }} --namespace {{ .Release.Namespace | quote }}
+  kubectl exec statefulset/{{ include "medre.statefulsetName" . }} --namespace {{ .Release.Namespace | quote }} -- medre probe readiness --json
+  kubectl exec statefulset/{{ include "medre.statefulsetName" . }} --namespace {{ .Release.Namespace | quote }} -- medre paths
 
 Chart validation proves rendering and schema conformance only; it does
 not prove live cluster behaviour. See docs/ops/kubernetes.md (planned)

@@ -2,7 +2,7 @@
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: {{ include "medre.fullname" . | quote }}
+  name: {{ include "medre.statefulsetName" . | quote }}
   labels:
     {{- include "medre.labels" . | nindent 4 }}
 spec:
@@ -51,7 +51,7 @@ spec:
         # this relaxes PSS `restricted` and is disabled by default.
         - name: init-chown-data
           image: {{ include "medre.initChownImage" . | quote }}
-          command: ["sh", "-c", "chown -R {{ .Values.podSecurityContext.runAsUser }}:{{ .Values.podSecurityContext.runAsGroup }} /data"]
+          command: ["sh", "-c", "chown -R {{ int .Values.podSecurityContext.runAsUser }}:{{ int .Values.podSecurityContext.runAsGroup }} /data"]
           securityContext:
             runAsNonRoot: false
             runAsUser: 0
