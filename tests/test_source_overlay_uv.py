@@ -513,14 +513,23 @@ def test_state_transition_matrix_with_real_uv(tmp_path, start, monkeypatch):
         run_state("restore")
     assert installation(tmp_path, uv).receipt["requirements"] == before
 
-    # main: first-party requests track main; an explicit second main is a no-op.
+    # A second main follows the branch even when its version is unchanged.
     run_state("main")
     receipt = installation(tmp_path, uv).receipt
     assert receipt_names(receipt) == baseline_names
     for name in FIRST_PARTY:
         assert requested_ref(receipt, name) == "main"
     assert overlay.load_overlay_state()["restore"] is None
-    assert run_state("main").command == ()
+    repository(
+        repos,
+        "medre-adapter-meshcore",
+        "2.0",
+        extra_files={"medre_adapter_meshcore.py": "def main(): return 'refreshed'\n"},
+    )
+    run_state("main")
+    assert installed_commits(env, tmp_path)[
+        "medre-adapter-meshcore"
+    ] == meshcore_tip_of(repos)
 
     # overlay once more, then pypi: a whole-state switch removes the overlay
     # in the same request. This run is last because a custom index lands in

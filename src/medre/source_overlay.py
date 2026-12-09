@@ -1385,7 +1385,7 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
             changes.append(
                 OverlayChange(
                     name,
-                    "kept",
+                    "kept" if index else "refreshed",
                     _current_display(current, name),
                     redact_source(resolved),
                 )
@@ -1406,11 +1406,9 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
             "it is new enough, and if it is not, the original installer "
             "command is the way back."
         )
-    elif moved:
+    else:
         notes.append(
-            "Moving packages to main re-resolves them, and this complete "
-            "replay also resolves already-tracking requests to their current "
-            "tips."
+            "Core and first-party adapters are resolved against the latest main tips."
         )
     if thawed and dropped:
         notes.append(
@@ -1448,20 +1446,6 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
             "time": stamped,
         }
     )
-    if (
-        not index
-        and not thawed
-        and not moved
-        and not dropped
-        and targets == requirements
-        and not (state is not None and state.get("pending"))
-    ):
-        notes.insert(
-            0,
-            "Every core and first-party request already tracks main; no "
-            "packages changed.",
-        )
-        return OverlayPlan((), tuple(changes), tuple(notes))
     if state is not None and state.get("pending"):
         moved.extend(package_name(raw) for raw in targets)
     modes = _editable_modes(installation, requirements)
@@ -1488,9 +1472,7 @@ def plan_state_switch(installation: PackageBackend, *, target: str) -> OverlayPl
             dict.fromkeys([*moved, *(package_name(raw) for raw in dropped)])
         ),
     )
-    for name in (
-        first_party if index else [name for name in first_party if name in moved]
-    ):
+    for name in first_party:
         command.extend(["--upgrade-package", name])
     return OverlayPlan(
         tuple(command),

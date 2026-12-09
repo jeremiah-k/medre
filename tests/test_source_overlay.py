@@ -649,7 +649,7 @@ def test_pypi_preview_says_the_installed_release_may_lack_the_commands(
     assert not any("medre sources capture" in note for note in main_plan.notes)
 
 
-def test_main_switch_on_main_is_a_meaningful_noop():
+def test_main_switch_refreshes_already_tracking_packages():
     installation = tm.ToolInstallation(
         "uv",
         Path("/nonexistent-prefix"),
@@ -663,8 +663,12 @@ def test_main_switch_on_main_is_a_meaningful_noop():
         },
     )
     plan = overlay.plan_state_switch(installation, target="main")
-    assert plan.command == ()
-    assert any("already tracks main" in note for note in plan.notes)
+    assert [plan.command[i + 1] for i in flags(plan.command, "--upgrade-package")] == [
+        "medre",
+        "medre-adapter-matrix",
+    ]
+    assert all(change.label == "refreshed" for change in plan.changes)
+    assert "--reinstall-package" not in plan.command
 
 
 def test_state_switch_thaws_an_active_overlay_from_the_restore_point(

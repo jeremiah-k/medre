@@ -217,7 +217,8 @@ medre sources show            # names the current state in one line
 
 `pypi` and `main` keep every installed extra (such as Matrix `[e2e]`), replay
 every other explicit request exactly, and tell you which moving requests uv
-will refresh. When an overlay is active, `pypi` and `main` undo it in the
+will refresh. Repeating `medre sources main` checks the latest main
+commit for core and each installed first-party adapter. When an overlay is active, `pypi` and `main` undo it in the
 same request: what the overlay added is dropped, and the packages it moved
 return to the saved pre-overlay request before applying the named destination.
 `restore` alone replays the original sources; `pypi` and `main` then select

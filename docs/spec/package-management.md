@@ -224,11 +224,10 @@ overlay MUST be preserved. Every other explicit request MUST be replayed exactly
 as recorded, and each one the installer will re-resolve (a moving Git or
 local source) MUST be disclosed in the plan notes and the dry-run output.
 Freezing unnamed Git requirements applies to overlays, not these named
-state switches. `main` twice MUST change nothing that already
-tracks main; `pypi` re-resolves the index on every run, and its plan MUST
-say that newer releases replace installed versions. `main` MUST pass
-`--upgrade-package` only for packages it moves; `pypi` MUST pass it for the
-first-party set on every run.
+state switches. Both commands MUST pass `--upgrade-package` for the
+first-party set on every execution. `main` resolves the latest branch
+tips, including when a request already tracks main. `pypi` re-resolves
+the index and MUST disclose that newer releases replace installed versions.
 
 `sources restore` and a thawing `pypi` or `main` MUST pass the installer a
 forced reinstall for every dropped overlay-added distribution that remains
