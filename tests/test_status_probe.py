@@ -1045,7 +1045,7 @@ def test_evaluator_samples_the_freshness_clock_after_the_status_read(
     assert result.ok
     assert result.age_seconds == pytest.approx(5.0)
     assert events[0] == "read"
-    assert events[1:] == ["clock"]
+    assert events[1:] and all(sample == "clock" for sample in events[1:])
 
     # The order holds on the rejection path too: the read still precedes
     # the clock sample that condemns the heartbeat.
@@ -1056,6 +1056,122 @@ def test_evaluator_samples_the_freshness_clock_after_the_status_read(
     assert stale.code == "status_stale"
     assert events[0] == "read"
     assert events[1:] == ["clock"]
+
+
+def _install_sampled_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> dict[str, float]:
+    """Replace the evaluator module's clock with a mutable test sample."""
+    import types
+
+    import medre.runtime.status_probe as status_probe_module
+
+    clock: dict[str, float] = {"now": 1000.0}
+    monkeypatch.setattr(
+        status_probe_module,
+        "time",
+        types.SimpleNamespace(time=lambda: clock["now"]),
+    )
+    return clock
+
+
+def test_evaluator_resamples_freshness_after_process_inspection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A heartbeat that crosses the age bound during inspection is caught."""
+    import medre.runtime.status_probe as status_probe_module
+
+    clock = _install_sampled_clock(monkeypatch)
+
+    def inspector(process_id: int) -> status_probe_module.ProcessObservation:
+        # Inspection takes time on the wall clock: by the time it returns,
+        # the heartbeat's freshness budget is exhausted.
+        clock["now"] = 1011.0
+        return status_probe_module.ProcessObservation(alive=True, start_epoch=None)
+
+    path = _write_status(tmp_path, updated_at=1000.0)
+    result = status_probe_module.evaluate_status_file(
+        path,
+        mode="liveness",
+        max_age_seconds=10.0,
+        process_inspector=inspector,
+    )
+    assert not result.ok
+    assert result.code == "status_stale"
+    assert result.age_seconds == pytest.approx(11.0)
+
+
+def test_evaluator_reports_the_post_inspection_freshness_sample(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A passing resample still reports the age measured at its sample."""
+    import medre.runtime.status_probe as status_probe_module
+
+    clock = _install_sampled_clock(monkeypatch)
+
+    def inspector(process_id: int) -> status_probe_module.ProcessObservation:
+        clock["now"] = 1007.5
+        return status_probe_module.ProcessObservation(alive=True, start_epoch=None)
+
+    path = _write_status(tmp_path, updated_at=1000.0)
+    result = status_probe_module.evaluate_status_file(
+        path,
+        mode="liveness",
+        max_age_seconds=10.0,
+        process_inspector=inspector,
+    )
+    assert result.ok
+    assert result.age_seconds == pytest.approx(7.5)
+
+
+def test_resampled_freshness_reuses_the_future_skew_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The resample enforces the same future-skew boundary and code."""
+    import medre.runtime.status_probe as status_probe_module
+
+    clock = _install_sampled_clock(monkeypatch)
+
+    def inspector(process_id: int) -> status_probe_module.ProcessObservation:
+        # A clock stepped backwards past the heartbeat: the resampled
+        # sample is the freshness evidence, and it condemns the file.
+        clock["now"] = 999.0
+        return status_probe_module.ProcessObservation(alive=True, start_epoch=None)
+
+    path = _write_status(tmp_path, updated_at=1000.0)
+    result = status_probe_module.evaluate_status_file(
+        path,
+        mode="liveness",
+        max_age_seconds=10.0,
+        max_future_skew_seconds=0.5,
+        process_inspector=inspector,
+    )
+    assert not result.ok
+    assert result.code == "status_timestamp_in_future"
+
+
+def test_explicit_now_pins_the_freshness_verdict_across_inspection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A caller-supplied clock is authoritative: no resample runs."""
+    import medre.runtime.status_probe as status_probe_module
+
+    clock = _install_sampled_clock(monkeypatch)
+
+    def inspector(process_id: int) -> status_probe_module.ProcessObservation:
+        clock["now"] = 1011.0
+        return status_probe_module.ProcessObservation(alive=True, start_epoch=None)
+
+    path = _write_status(tmp_path, updated_at=1000.0)
+    result = status_probe_module.evaluate_status_file(
+        path,
+        mode="liveness",
+        max_age_seconds=10.0,
+        now=1005.0,
+        process_inspector=inspector,
+    )
+    assert result.ok
+    assert result.age_seconds == pytest.approx(5.0)
 
 
 def test_evaluator_validates_caller_arguments(tmp_path: Path) -> None:
