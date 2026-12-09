@@ -30,6 +30,8 @@ Core:
 
 * ``MEDRE_DB_PATH``   → ``config.storage.path``
 * ``MEDRE_LOG_LEVEL`` → ``config.logging.level``
+* ``MEDRE_STATUS_FILE`` → status heartbeat file selected by ``medre run``
+  (when ``--status-file`` is omitted) and by ``medre probe``
 * ``MEDRE_RUNTIME_MAX_INFLIGHT_DELIVERIES``, etc.
 
 Adapter overrides (instance-scoped):
@@ -104,6 +106,7 @@ CORE_ENV_NAMES: frozenset[str] = frozenset(
     {
         "MEDRE_HOME",
         "MEDRE_CONFIG",
+        "MEDRE_STATUS_FILE",
         "MEDRE_DB_PATH",
         "MEDRE_LOG_LEVEL",
         "MEDRE_RUNTIME_ADAPTER_START_TIMEOUT_SECONDS",
@@ -370,6 +373,7 @@ class EnvProvenance:
 _ENV_FIELD_MAP: dict[str, str] = {
     "MEDRE_HOME": "home",
     "MEDRE_CONFIG": "config_path",
+    "MEDRE_STATUS_FILE": "status_file",
     "MEDRE_DB_PATH": "db_path",
     "MEDRE_LOG_LEVEL": "log_level",
     "MEDRE_RUNTIME_ADAPTER_START_TIMEOUT_SECONDS": "adapter_start_timeout_seconds",
@@ -824,6 +828,9 @@ class MedreEnvConfig:
     # -- Core --
     home: str | None = None
     config_path: str | None = None
+    # Keyword-only so positional construction keeps the fourth positional
+    # argument mapped to db_path.
+    status_file: str | None = field(default=None, kw_only=True)
     db_path: str | None = None
     log_level: str | None = None
     adapter_start_timeout_seconds: str | None = None

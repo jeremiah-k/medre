@@ -504,6 +504,11 @@ async def _run(
 ) -> None:
     """Run the bridge, optionally publishing a content-free status heartbeat."""
     if status_path is None:
+        # Local import keeps medre paths/version/help free of the probe module.
+        from medre.runtime.status_probe import resolve_status_file_path
+
+        status_path = resolve_status_file_path(status_path)
+    if status_path is None:
         await _run_runtime(config_path, snapshot_path)
         return
 
