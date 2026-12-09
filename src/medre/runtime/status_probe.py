@@ -65,9 +65,14 @@ _PHASE_REASONS: dict[str, str] = {
 
 @dataclass(frozen=True)
 class ProcessObservation:
-    """Local process liveness and kernel start-epoch observation."""
+    """Local process liveness and kernel start-epoch observation.
 
-    alive: bool
+    ``alive`` is ``None`` when the kernel cannot answer the liveness
+    question at all: on POSIX the evaluator answers that case with a
+    fail-closed verdict instead of silently skipping the fence.
+    """
+
+    alive: bool | None
     start_epoch: float | None = None
 
 
@@ -240,7 +245,9 @@ def _process_start_epoch(starttime_ticks: int, clk_tck: int) -> float | None:
 def inspect_local_process(pid: int) -> ProcessObservation | None:
     """Inspect a local PID's liveness and start time via ``/proc`` or POSIX signals.
 
-    Returns ``None`` on platforms where process inspection is unavailable.
+    Returns ``None`` on platforms where process inspection is unavailable,
+    and ``ProcessObservation(alive=None)`` when a POSIX host cannot answer
+    the liveness question through either ``/proc`` or signal 0.
     """
     if not _is_strict_int(pid) or pid < 1:
         return ProcessObservation(alive=False)
@@ -259,7 +266,7 @@ def inspect_local_process(pid: int) -> ProcessObservation | None:
                 return ProcessObservation(alive=False)
             if alive is True:
                 return ProcessObservation(alive=True, start_epoch=None)
-            return None
+            return ProcessObservation(alive=None)
         except ProcessLookupError:
             return ProcessObservation(alive=False)
         except PermissionError:
@@ -269,13 +276,15 @@ def inspect_local_process(pid: int) -> ProcessObservation | None:
                 return ProcessObservation(alive=False)
             if alive is True:
                 return ProcessObservation(alive=True, start_epoch=None)
-            return None
+            return ProcessObservation(alive=None)
         except OSError:
             # An overlong PID path (or another failed stat lookup) is not
             # proof that process inspection is unavailable. Signal 0 can
             # still reject a PID that cannot exist on this host.
             alive = _pid_alive_via_signal(pid)
-            return ProcessObservation(alive=alive) if alive is not None else None
+            if alive is not None:
+                return ProcessObservation(alive=alive)
+            return ProcessObservation(alive=None)
 
         if ")" not in raw:
             return ProcessObservation(alive=True, start_epoch=None)
@@ -300,7 +309,7 @@ def inspect_local_process(pid: int) -> ProcessObservation | None:
     if alive is not None:
         return ProcessObservation(alive=alive)
 
-    return None
+    return ProcessObservation(alive=None)
 
 
 def detect_pid1_start_epoch() -> float | None:
@@ -644,6 +653,15 @@ def evaluate_status_file(
     if process_inspector is not None:
         obs = process_inspector(process_id)
         if obs is not None:
+            if obs.alive is None:
+                # Neither /proc nor signal 0 could answer on a POSIX host:
+                # an exited predecessor must not qualify on an unanswered
+                # existence check.
+                return _result(
+                    False,
+                    "process_check_unavailable",
+                    "status heartbeat process existence could not be determined",
+                )
             if not obs.alive:
                 return _result(
                     False,

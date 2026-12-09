@@ -523,6 +523,34 @@ def test_rejects_dead_or_restarted_process_id(tmp_path: Path, mode: str) -> None
     assert alive_current.ok is True
 
 
+@pytest.mark.parametrize("mode", ["startup", "readiness", "liveness"])
+def test_rejects_inconclusive_posix_process_existence(
+    tmp_path: Path, mode: str
+) -> None:
+    doc = _write_status(tmp_path, updated_at=999.0, process_id=42)
+
+    inconclusive = evaluate_status_file(
+        doc,
+        mode=mode,  # type: ignore[arg-type]
+        now=1001.0,
+        process_inspector=lambda _pid: ProcessObservation(alive=None),
+    )
+    assert inconclusive.ok is False
+    assert inconclusive.code == "process_check_unavailable"
+
+
+def test_no_process_checks_still_skips_the_unavailable_verdict(tmp_path: Path) -> None:
+    doc = _write_status(tmp_path, updated_at=999.0, process_id=42)
+
+    unchecked = evaluate_status_file(
+        doc,
+        mode="liveness",
+        now=1001.0,
+        process_inspector=None,
+    )
+    assert unchecked.ok is True
+
+
 @pytest.mark.skipif(
     not Path("/proc/self/stat").is_file(),
     reason="Linux /proc process lifetime check",

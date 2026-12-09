@@ -1851,7 +1851,11 @@ The evaluator MUST reject, fail-closed, and treat as unavailable:
    exposes them, and heartbeat process IDs that no longer exist on POSIX
    hosts. When the kernel hides a process's metadata, a signal-0 existence
    check decides liveness with an unknown start time, and the corresponding
-   start-time comparison is skipped. On Linux containers with `/proc`, this
+   start-time comparison is skipped. When neither `/proc` nor the signal-0
+   check can answer the existence question on a POSIX host, the evaluator
+   MUST fail closed with an unavailable process check instead of treating
+   the heartbeat as if the fence passed; unsupported platforms have no
+   process fence and skip it. On Linux containers with `/proc`, this
    fence prevents a restarted container from qualifying on its predecessor's
    surviving status file even when the directory persists across container
    restarts.
