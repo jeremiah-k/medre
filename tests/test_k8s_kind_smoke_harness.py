@@ -731,10 +731,14 @@ def test_observe_scale_down_records_the_clock_baseline_for_measurement() -> None
     )
     assert errors == []
     assert observations[-1]["gone"] is True
-    # begin plus the gone entry's relative stamp reconstructs the
-    # deletion observation on the caller's clock, so the grace-period
-    # deadline is measured there instead of after thread cleanup.
-    assert timeline["begin"] + observations[-1]["t"] == fake.monotonic()
+    # The caller measures the grace-period deadline at the observed
+    # deletion, so thread cleanup after the pod disappeared cannot inflate
+    # it, and the artifact's relative stamp describes that same instant.
+    assert timeline["begin"] == 0.0
+    assert timeline["begin"] + observations[-1]["t"] == pytest.approx(
+        timeline["gone"], abs=0.001
+    )
+    assert timeline["gone"] <= fake.monotonic()
 
 
 def test_try_get_json_can_bound_the_request_timeout(monkeypatch) -> None:

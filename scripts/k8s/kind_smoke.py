@@ -363,7 +363,8 @@ def observe_scale_down(
     during its deletion grace. An exit that was never observed stays a
     failure: this function only collects what the assertions judge.
     When *timeline* is given, ``timeline["begin"]`` records the observer's
-    first clock sample so entry timestamps convert to caller-clock values.
+    first clock sample so entry timestamps convert to caller-clock values,
+    and ``timeline["gone"]`` records the observed deletion on that clock.
     """
     begin = clock()
     if timeline is not None:
@@ -422,7 +423,13 @@ def observe_scale_down(
                 errors.append(str(exc))
                 break
             if current is None:
-                pod_entries.append({"gone": True, "t": stamp()})
+                # One clock sample stamps the entry and the timeline, so the
+                # caller measures the deletion without reconstructing it from
+                # a rounded relative stamp.
+                gone_at = clock()
+                pod_entries.append({"gone": True, "t": round(gone_at - begin, 3)})
+                if timeline is not None:
+                    timeline["gone"] = gone_at
                 gone_seen.set()
                 break
             recheck = True
@@ -1242,9 +1249,7 @@ def scenario_scale_zero_and_restore(
         # The deadline is measured at the observed deletion on the
         # observer's monotonic clock: artifact rendering and thread
         # cleanup after the pod disappeared cannot inflate it.
-        teardown_elapsed = (
-            observer_timeline["begin"] + observations[-1]["t"] - scale_started
-        )
+        teardown_elapsed = observer_timeline["gone"] - scale_started
     else:
         teardown_elapsed = time.monotonic() - scale_started
     bundle.put(
