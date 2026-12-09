@@ -1,0 +1,77 @@
+# Example: Matrix to Meshtastic bridge over TCP (or WebSocket PhoneAPI).
+#
+# Meshtastic TCP and WebSocket nodes evict an existing client when a second
+# client connects, so the release runs exactly one pod against one node.
+# Replace every placeholder hostname and the image tag before installing.
+
+image:
+  # Pin a released tag or digest that contains `medre probe`.
+  tag: "replace-me"
+
+envFromSecrets:
+  - name: medre-meshtastic-secrets
+    # Expected keys (create the Secret yourself):
+    #   MEDRE_ADAPTER__HOME__ACCESS_TOKEN
+    optional: false
+
+# Custom private CA for wss:// WebSocket connections. The CA bundle
+# replaces the system trust store for the adapter connection only.
+secretFiles:
+  - name: meshtastic-ca
+    secretName: meshtastic-websocket-ca
+    mountPath: /etc/medre/secrets/meshtastic-ca
+    defaultMode: 256
+    items:
+      - key: ca.pem
+        path: ca.pem
+
+config:
+  source: configmap
+  create: true
+  key: config.yaml
+  inline: |
+    runtime:
+      name: meshtastic-tcp-bridge
+      shutdown_timeout_seconds: 30
+
+    logging:
+      level: INFO
+      format: json
+
+    storage:
+      backend: sqlite
+      path: "{state}/medre.sqlite"
+
+    adapters:
+      matrix:
+        home:
+          enabled: true
+          homeserver: "https://matrix.example.invalid"
+          user_id: "@mesh-bot:matrix.example.invalid"
+          # Wired from the Secret: MEDRE_ADAPTER__HOME__ACCESS_TOKEN
+          access_token: ""
+          room_allowlist:
+            - "!mesh:matrix.example.invalid"
+          encryption_mode: plaintext
+
+      meshtastic:
+        radio:
+          enabled: true
+          connection_type: tcp
+          host: "meshtastic.example.invalid"
+          port: 4403
+          origin_label: mesh-radio
+          # For wss:// instead of TCP, set connection_type: websocket and
+          # wire these through env overrides:
+          #   MEDRE_ADAPTER__RADIO__CONNECTION_TYPE=websocket
+          #   MEDRE_ADAPTER__RADIO__WEBSOCKET_URL=wss://meshtastic.example.invalid:8443
+          #   MEDRE_ADAPTER__RADIO__WEBSOCKET_CA=/etc/medre/secrets/meshtastic-ca/ca.pem
+
+    routes:
+      matrix_radio_bridge:
+        source_adapters:
+          - home
+        dest_adapters:
+          - radio
+        directionality: bidirectional
+        enabled: true

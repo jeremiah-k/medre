@@ -1,0 +1,342 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "medre chart values",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "replicaCount": {
+      "type": "integer",
+      "enum": [0, 1],
+      "title": "Replicas",
+      "description": "MEDRE state allows at most one writer; only 0 (maintenance) or 1 (bridge) are valid."
+    },
+    "image": {
+      "type": "object",
+      "title": "Image",
+      "additionalProperties": false,
+      "required": ["repository", "tag", "digest", "pullPolicy"],
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string" },
+        "digest": { "type": "string" },
+        "pullPolicy": {
+          "type": "string",
+          "enum": ["Always", "IfNotPresent", "Never"]
+        },
+        "pullSecrets": { "type": "array", "items": { "type": "string" } }
+      },
+      "anyOf": [
+        {
+          "properties": { "tag": { "minLength": 1 } },
+          "required": ["tag"]
+        },
+        {
+          "properties": {
+            "digest": { "pattern": "^sha256:[0-9a-f]{64}$" }
+          },
+          "required": ["digest"]
+        }
+      ]
+    },
+    "nameOverride": { "type": "string" },
+    "fullnameOverride": { "type": "string" },
+    "config": {
+      "type": "object",
+      "title": "Configuration source",
+      "additionalProperties": false,
+      "required": ["source", "create", "existingName", "key", "inline"],
+      "properties": {
+        "source": { "type": "string", "enum": ["configmap", "secret"] },
+        "create": { "type": "boolean" },
+        "existingName": { "type": "string" },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+          "minLength": 1
+        },
+        "inline": { "type": "string" }
+      }
+    },
+    "envFromSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "optional": { "type": "boolean" }
+        }
+      }
+    },
+    "env": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "secretFiles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "secretName", "mountPath"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "secretName": { "type": "string", "minLength": 1 },
+          "mountPath": {
+            "type": "string",
+            "pattern": "^/",
+            "minLength": 1
+          },
+          "defaultMode": { "type": "integer", "minimum": 0, "maximum": 511 },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "path"],
+              "properties": {
+                "key": { "type": "string", "minLength": 1 },
+                "path": { "type": "string", "minLength": 1 }
+              }
+            }
+          }
+        }
+      }
+    },
+    "persistence": {
+      "type": "object",
+      "title": "State directory",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "existingClaim",
+        "storageClass",
+        "size",
+        "accessModes",
+        "keepOnDelete",
+        "annotations"
+      ],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "existingClaim": { "type": "string" },
+        "storageClass": { "type": "string" },
+        "size": { "type": "string", "minLength": 1 },
+        "accessModes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "enum": ["ReadWriteOnce", "ReadWriteOncePod"]
+          }
+        },
+        "keepOnDelete": { "type": "boolean" },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        }
+      }
+    },
+    "statusFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "mountPath", "filename"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "mountPath": { "type": "string", "pattern": "^/", "minLength": 1 },
+        "filename": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+          "minLength": 1
+        }
+      }
+    },
+    "probes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "startup", "readiness", "liveness"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "startup": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "initialDelaySeconds",
+            "periodSeconds",
+            "timeoutSeconds",
+            "failureThreshold",
+            "maxAgeSeconds"
+          ],
+          "properties": {
+            "initialDelaySeconds": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "periodSeconds": { "type": "integer", "minimum": 1 },
+            "timeoutSeconds": { "type": "integer", "minimum": 1 },
+            "failureThreshold": { "type": "integer", "minimum": 1 },
+            "maxAgeSeconds": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "readiness": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "periodSeconds",
+            "timeoutSeconds",
+            "failureThreshold",
+            "maxAgeSeconds",
+            "requireHealthy",
+            "maxHealthAgeSeconds"
+          ],
+          "properties": {
+            "periodSeconds": { "type": "integer", "minimum": 1 },
+            "timeoutSeconds": { "type": "integer", "minimum": 1 },
+            "failureThreshold": { "type": "integer", "minimum": 1 },
+            "maxAgeSeconds": { "type": "integer", "minimum": 1 },
+            "requireHealthy": { "type": "boolean" },
+            "maxHealthAgeSeconds": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "liveness": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "periodSeconds",
+            "timeoutSeconds",
+            "failureThreshold",
+            "maxAgeSeconds"
+          ],
+          "properties": {
+            "periodSeconds": { "type": "integer", "minimum": 1 },
+            "timeoutSeconds": { "type": "integer", "minimum": 1 },
+            "failureThreshold": { "type": "integer", "minimum": 1 },
+            "maxAgeSeconds": { "type": "integer", "minimum": 1 }
+          }
+        }
+      }
+    },
+    "terminationGracePeriodSeconds": {
+      "type": "integer",
+      "minimum": 15,
+      "description": "Keep above the configured drain and shutdown budgets with headroom."
+    },
+    "podSecurityContext": { "type": "object" },
+    "containerSecurityContext": { "type": "object" },
+    "initChown": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "image"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "image": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["repository", "tag", "digest"],
+          "properties": {
+            "repository": { "type": "string", "minLength": 1 },
+            "tag": { "type": "string" },
+            "digest": { "type": "string" }
+          }
+        }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requests": { "type": "object" },
+        "limits": { "type": "object" }
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "ingress", "egress"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "ingress": { "type": "array" },
+        "egress": { "type": "array" }
+      }
+    },
+    "serviceAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "create",
+        "name",
+        "annotations",
+        "automountServiceAccountToken"
+      ],
+      "properties": {
+        "create": { "type": "boolean" },
+        "name": { "type": "string" },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": { "type": "string" }
+        },
+        "automountServiceAccountToken": { "type": "boolean" }
+      }
+    },
+    "extraContainers": { "type": "array" },
+    "extraInitContainers": { "type": "array" },
+    "extraVolumes": { "type": "array" },
+    "extraVolumeMounts": { "type": "array" },
+    "extraPorts": { "type": "array" },
+    "nodeSelector": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "tolerations": { "type": "array" },
+    "affinity": { "type": "object" },
+    "podAnnotations": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "podLabels": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "initChown": {
+            "required": ["enabled"],
+            "properties": { "enabled": { "const": true } }
+          }
+        },
+        "required": ["initChown"]
+      },
+      "then": {
+        "properties": {
+          "initChown": {
+            "properties": {
+              "image": {
+                "anyOf": [
+                  {
+                    "properties": { "tag": { "minLength": 1 } },
+                    "required": ["tag"]
+                  },
+                  {
+                    "properties": {
+                      "digest": { "pattern": "^sha256:[0-9a-f]{64}$" }
+                    },
+                    "required": ["digest"]
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

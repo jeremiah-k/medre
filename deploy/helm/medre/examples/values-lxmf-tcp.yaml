@@ -1,0 +1,80 @@
+# Example: Matrix to LXMF bridge over a Reticulum TCP interface.
+#
+# LXMF keeps its 64-byte identity, router state, and Reticulum stamp
+# cache under the state directory, so the PVC persists them across
+# restarts. The TCPClientInterface itself lives in the Reticulum profile
+# config, provided here as a read-only Secret file mount. Replace every
+# placeholder hostname and the image tag before installing.
+
+image:
+  # Pin a released tag or digest that contains `medre probe`.
+  tag: "replace-me"
+
+envFromSecrets:
+  - name: medre-lxmf-secrets
+    # Expected keys (create the Secret yourself):
+    #   MEDRE_ADAPTER__HOME__ACCESS_TOKEN
+    #   MEDRE_ADAPTER__LXMF_BRIDGE__STORAGE_PATH=/data/state/lxmf
+    #   MEDRE_ADAPTER__LXMF_BRIDGE__IDENTITY_PATH=/data/state/lxmf/bridge.identity
+    #   MEDRE_ADAPTER__LXMF_BRIDGE__DISPLAY_NAME=bridge
+    #   MEDRE_ADAPTER__LXMF_BRIDGE__RETICULUM_CONFIG_PATH=/etc/medre/secrets/reticulum/config
+    optional: false
+
+secretFiles:
+  - name: reticulum-profile
+    secretName: reticulum-profile
+    mountPath: /etc/medre/secrets/reticulum
+    defaultMode: 256
+    items:
+      - key: config
+        path: config
+
+config:
+  source: configmap
+  create: true
+  key: config.yaml
+  inline: |
+    runtime:
+      name: lxmf-tcp-bridge
+      shutdown_timeout_seconds: 30
+
+    logging:
+      level: INFO
+      format: json
+
+    storage:
+      backend: sqlite
+      path: "{state}/medre.sqlite"
+
+    adapters:
+      matrix:
+        home:
+          enabled: true
+          homeserver: "https://matrix.example.invalid"
+          user_id: "@lxmf-bot:matrix.example.invalid"
+          # Wired from the Secret: MEDRE_ADAPTER__HOME__ACCESS_TOKEN
+          access_token: ""
+          room_allowlist:
+            - "!lxmf:matrix.example.invalid"
+          encryption_mode: plaintext
+
+      lxmf:
+        bridge:
+          enabled: true
+          connection_type: reticulum
+          # Storage, identity, display name, and the Reticulum profile
+          # path are wired from the Secret via MEDRE_ADAPTER__ env keys;
+          # see the envFromSecrets comment above. The profile's
+          # [[TCP Client Interface]] section points at the remote node:
+          #   interface_enabled = Yes
+          #   target_host = reticulum.example.invalid
+          #   target_port = 4242
+
+    routes:
+      matrix_lxmf_bridge:
+        source_adapters:
+          - home
+        dest_adapters:
+          - bridge
+        directionality: bidirectional
+        enabled: true

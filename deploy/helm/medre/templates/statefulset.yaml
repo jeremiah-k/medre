@@ -1,0 +1,224 @@
+{{- include "medre.validateValues" . }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "medre.fullname" . }}
+  labels:
+    {{- include "medre.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  # OrderedReady enforces at-most-one semantics for ordinal 0: MEDRE keeps
+  # SQLite in WAL mode and adapter flock leases in one state directory.
+  podManagementPolicy: OrderedReady
+  serviceName: {{ include "medre.fullname" . }}-headless
+  updateStrategy:
+    type: RollingUpdate
+  selector:
+    matchLabels:
+      {{- include "medre.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "medre.selectorLabels" . | nindent 8 }}
+      annotations:
+        {{- if .Values.config.create }}
+        # MEDRE reads its config once at startup; a changed inline config
+        # changes this checksum and rolls the pod in ordered fashion.
+        checksum/config: {{ .Values.config.inline | sha256sum }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: {{ .Values.serviceAccount.automountServiceAccountToken }}
+      serviceAccountName: {{ include "medre.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if or .Values.initChown.enabled .Values.extraInitContainers }}
+      initContainers:
+        {{- if .Values.initChown.enabled }}
+        # Escape hatch for CSI drivers that ignore fsGroup. Runs as root:
+        # this relaxes PSS `restricted` and is disabled by default.
+        - name: init-chown-data
+          image: {{ include "medre.initChownImage" . }}
+          command: ["sh", "-c", "chown -R {{ .Values.podSecurityContext.runAsUser }}:{{ .Values.podSecurityContext.runAsGroup }} /data"]
+          securityContext:
+            runAsNonRoot: false
+            runAsUser: 0
+            runAsGroup: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - CHOWN
+                - FOWNER
+          volumeMounts:
+            - name: data
+              mountPath: /data
+        {{- end }}
+        {{- with .Values.extraInitContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: medre
+          image: {{ include "medre.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["run"]
+          env:
+            - name: MEDRE_HOME
+              value: /data
+            - name: MEDRE_CONFIG
+              value: /etc/medre/{{ .Values.config.key }}
+            {{- if .Values.statusFile.enabled }}
+            - name: MEDRE_STATUS_FILE
+              value: {{ .Values.statusFile.mountPath }}/{{ .Values.statusFile.filename }}
+            {{- end }}
+            - name: TZ
+              value: UTC
+            {{- with .Values.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.envFromSecrets }}
+          envFrom:
+            {{- range . }}
+            - secretRef:
+                name: {{ .name }}
+                {{- if hasKey . "optional" }}
+                optional: {{ .optional }}
+                {{- end }}
+            {{- end }}
+          {{- end }}
+          {{- if .Values.probes.enabled }}
+          # Probes run `medre probe` (PR #652 contract): exit 0 pass,
+          # exit 1 fail. No --no-process-check, so each probe fences a
+          # predecessor container's heartbeat against PID 1 start time.
+          startupProbe:
+            initialDelaySeconds: {{ .Values.probes.startup.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+            exec:
+              command:
+                - medre
+                - probe
+                - startup
+                - --max-age
+                - {{ .Values.probes.startup.maxAgeSeconds | quote }}
+          readinessProbe:
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+            exec:
+              command:
+                - medre
+                - probe
+                - readiness
+                - --max-age
+                - {{ .Values.probes.readiness.maxAgeSeconds | quote }}
+                {{- if .Values.probes.readiness.requireHealthy }}
+                - --require-healthy
+                {{- end }}
+                {{- if gt (int .Values.probes.readiness.maxHealthAgeSeconds) 0 }}
+                - --max-health-age
+                - {{ .Values.probes.readiness.maxHealthAgeSeconds | quote }}
+                {{- end }}
+          livenessProbe:
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+            exec:
+              command:
+                - medre
+                - probe
+                - liveness
+                - --max-age
+                - {{ .Values.probes.liveness.maxAgeSeconds | quote }}
+          {{- end }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /etc/medre
+              readOnly: true
+            - name: status-file
+              mountPath: {{ .Values.statusFile.mountPath }}
+            - name: tmp
+              mountPath: /tmp
+            {{- range .Values.secretFiles }}
+            - name: {{ .name }}
+              mountPath: {{ .mountPath }}
+              readOnly: true
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.extraPorts }}
+          ports:
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+        {{- with .Values.extraContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      volumes:
+        {{- if .Values.persistence.enabled }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ include "medre.pvcName" . }}
+        {{- else }}
+        - name: data
+          emptyDir: {}
+        {{- end }}
+        {{- if eq .Values.config.source "secret" }}
+        - name: config
+          secret:
+            secretName: {{ include "medre.configName" . }}
+        {{- else }}
+        - name: config
+          configMap:
+            name: {{ include "medre.configName" . }}
+        {{- end }}
+        # The status heartbeat lives on an emptyDir. That is safe across an
+        # in-pod container restart only because `medre probe` rejects a
+        # heartbeat that predates the current container (PID 1 start time),
+        # so a crashed container's stale `running` file cannot pass probes.
+        - name: status-file
+          emptyDir:
+            sizeLimit: 1Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 128Mi
+        {{- range .Values.secretFiles }}
+        - name: {{ .name }}
+          secret:
+            secretName: {{ .secretName }}
+            {{- with .defaultMode }}
+            defaultMode: {{ . }}
+            {{- end }}
+            {{- with .items }}
+            items:
+              {{- toYaml . | nindent 14 }}
+            {{- end }}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

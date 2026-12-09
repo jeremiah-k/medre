@@ -1,0 +1,67 @@
+# Example: chat-to-chat bridge (Matrix homeserver to Matrix homeserver).
+#
+# Chat-to-chat bridges need no radio hardware. Credentials never live in
+# this file: they arrive through envFrom Secret references using the
+# MEDRE_ADAPTER__<TOKEN>__<FIELD> convention. Replace every placeholder
+# hostname, room, and the image tag before installing.
+#
+# Provision one-time state (E2EE keys) with replicaCount=0 and a
+# maintenance pod before the first steady-state rollout.
+
+image:
+  # Pin a released tag or digest that contains `medre probe`.
+  tag: "replace-me"
+
+envFromSecrets:
+  - name: medre-chat-bridge-secrets
+    # Expected keys (create the Secret yourself):
+    #   MEDRE_ADAPTER__HOME__ACCESS_TOKEN
+    #   MEDRE_ADAPTER__REMOTE__ACCESS_TOKEN
+    optional: false
+
+config:
+  source: configmap
+  create: true
+  key: config.yaml
+  inline: |
+    runtime:
+      name: chat-bridge
+      shutdown_timeout_seconds: 30
+
+    logging:
+      level: INFO
+      format: json
+
+    storage:
+      backend: sqlite
+      path: "{state}/medre.sqlite"
+
+    adapters:
+      matrix:
+        home:
+          enabled: true
+          homeserver: "https://matrix-a.example.invalid"
+          user_id: "@bridge-a:matrix-a.example.invalid"
+          # Wired from the Secret: MEDRE_ADAPTER__HOME__ACCESS_TOKEN
+          access_token: ""
+          room_allowlist:
+            - "!team-a:matrix-a.example.invalid"
+          encryption_mode: plaintext
+        remote:
+          enabled: true
+          homeserver: "https://matrix-b.example.invalid"
+          user_id: "@bridge-b:matrix-b.example.invalid"
+          # Wired from the Secret: MEDRE_ADAPTER__REMOTE__ACCESS_TOKEN
+          access_token: ""
+          room_allowlist:
+            - "!team-b:matrix-b.example.invalid"
+          encryption_mode: plaintext
+
+    routes:
+      homeserver_bridge:
+        source_adapters:
+          - home
+        dest_adapters:
+          - remote
+        directionality: bidirectional
+        enabled: true

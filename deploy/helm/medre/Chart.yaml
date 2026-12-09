@@ -1,0 +1,21 @@
+apiVersion: v2
+name: medre
+description: One writable state directory per bridge. Modular event communications runtime.
+type: application
+version: 0.1.0
+appVersion: "0.3.3"
+home: https://github.com/jeremiah-k/medre
+sources:
+  - https://github.com/jeremiah-k/medre
+keywords:
+  - meshtastic
+  - matrix
+  - meshcore
+  - lxmf
+  - bridge
+annotations:
+  # MEDRE reads its configuration once at startup; chart-managed configs
+  # carry a checksum/config pod annotation, external ones need an explicit
+  # rollout restart after edits.
+  medre.io/config-reload: rollout
+kubeVersion: ">=1.29.0-0"

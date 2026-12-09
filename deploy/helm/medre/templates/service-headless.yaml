@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "medre.fullname" . }}-headless
+  labels:
+    {{- include "medre.labels" . | nindent 4 }}
+spec:
+  # Headless: MEDRE opens no inbound ports. The Service only anchors the
+  # stable pod DNS name required by the StatefulSet.
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    {{- include "medre.selectorLabels" . | nindent 4 }}
