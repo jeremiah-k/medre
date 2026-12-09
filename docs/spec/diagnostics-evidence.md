@@ -1828,8 +1828,10 @@ The blocked count requires a startup readiness result.
 `medre probe` is the reference read-only consumer of a runtime status file.
 It MUST remain stdlib-only: evaluating a status file MUST NOT import adapter
 providers, SDKs, configuration loading, secrets, or storage, and MUST NOT
-open, poll, or write anything other than the selected status file. Consumers
-MUST open, read, and close the file in one bounded step.
+open, poll, or write anything other than the selected status file and the
+read-only kernel process metadata the lifetime fence requires
+(`/proc/1/stat`, `/proc/<pid>/stat`, and the `/proc/uptime` clock fallback).
+Consumers MUST open, read, and close the status file in one bounded step.
 
 The evaluator MUST reject, fail-closed, and treat as unavailable:
 
@@ -1837,16 +1839,22 @@ The evaluator MUST reject, fail-closed, and treat as unavailable:
    (non-UTF-8, non-JSON, NaN/Infinity) documents.
 2. Documents whose `schema` is not exactly `medre.runtime-status.v1`, whose
    key set differs from the frozen schema, or whose values violate any frozen
-   schema invariant, including the `health_scope` conditional rules and
-   `startup_routes_blocked` exceeding `startup_routes_registered`.
-3. Heartbeats older than the consumer's freshness budget or dated more than a
+   schema invariant, including the `health_scope` conditional rules.
+3. Documents where `startup_routes_blocked` exceeds
+   `startup_routes_registered`. The frozen schema validates each count
+   independently and accepts such a document; this relationship is an
+   additional consumer check, not a schema invariant.
+4. Heartbeats older than the consumer's freshness budget or dated more than a
    small tolerated skew ahead of the local clock.
-4. Observations that predate the current container's PID 1 start time or the
+5. Observations that predate the current container's PID 1 start time or the
    heartbeat `process_id`'s current kernel process start time when `/proc`
    exposes them, and heartbeat process IDs that no longer exist on POSIX
-   hosts. On Linux containers with `/proc`, this fence prevents a restarted
-   container from qualifying on its predecessor's surviving status file even
-   when the directory persists across container restarts.
+   hosts. When the kernel hides a process's metadata, a signal-0 existence
+   check decides liveness with an unknown start time, and the corresponding
+   start-time comparison is skipped. On Linux containers with `/proc`, this
+   fence prevents a restarted container from qualifying on its predecessor's
+   surviving status file even when the directory persists across container
+   restarts.
 
 Probe modes MUST measure distinct operator signals and MUST NOT be merged:
 
@@ -1859,12 +1867,13 @@ Probe modes MUST measure distinct operator signals and MUST NOT be merged:
   the bounded startup interval, not success.
 - **Readiness** confirms a usable running bridge: the liveness-eligible
   `running` phase plus at least one started adapter, non-`failed` runtime
-  health, and startup routes that are registered with none blocked. Zero
-  registered routes, any blocked routes, or unavailable runtime health fail
-  readiness while liveness stays green. An operator opt-in MAY additionally
-  require `runtime_health == "healthy"` and/or retained adapter health
-  observed within its own freshness limit; retained-health freshness applies
-  only to the `retained` scope and its observations MUST also satisfy the
+  health, and startup route counts that are known and show routes registered
+  with none blocked. Unknown route counts, zero registered routes, any
+  blocked routes, or unavailable runtime health fail readiness while
+  liveness stays green. An operator opt-in MAY additionally require
+  `runtime_health == "healthy"` and/or retained adapter health observed
+  within its own freshness limit; retained-health freshness applies only to
+  the `retained` scope and its observations MUST also satisfy the
   process-lifetime fence.
 
 The startup route counts are startup-derived expanded-route counts. They

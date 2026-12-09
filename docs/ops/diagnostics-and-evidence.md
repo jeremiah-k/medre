@@ -1048,9 +1048,16 @@ answers one question per invocation. It never loads adapters, SDKs, config,
 or storage, and it opens, reads, and closes the file in one step, so it is
 safe to run as a frequent container health check.
 
-```bash
-medre run --config bridge.yaml --status-file /run/medre/runtime.json
+Run the bridge in one shell (it stays in the foreground until shutdown) and
+probe from another:
 
+```bash
+# Shell A: publishes the heartbeat until the bridge stops.
+medre run --config bridge.yaml --status-file /run/medre/runtime.json
+```
+
+```bash
+# Shell B: while Shell A is running.
 # Is the process making progress? (running or stopping phase, fresh file)
 medre probe liveness --status-file /run/medre/runtime.json
 
@@ -1058,27 +1065,27 @@ medre probe liveness --status-file /run/medre/runtime.json
 medre probe startup --status-file /run/medre/runtime.json
 
 # Is the bridge usable? (running, adapters started, health not failed,
-# startup routes registered and none blocked)
+# known startup route counts with none blocked)
 medre probe readiness --status-file /run/medre/runtime.json --json
 ```
 
 Modes and defaults:
 
-| Mode        | Passes when                                                                                 | Default max age |
-| ----------- | ------------------------------------------------------------------------------------------- | --------------- |
-| `liveness`  | Fresh heartbeat with phase `running` or `stopping`                                          | 45s             |
-| `startup`   | Fresh heartbeat with phase `running` and `adapters_started >= 1`                            | 30s             |
-| `readiness` | Startup conditions plus non-`failed` health and startup routes registered with none blocked | 30s             |
+| Mode        | Passes when                                                                                  | Default max age |
+| ----------- | -------------------------------------------------------------------------------------------- | --------------- |
+| `liveness`  | Fresh heartbeat with phase `running` or `stopping`                                           | 45s             |
+| `startup`   | Fresh heartbeat with phase `running` and `adapters_started >= 1`                             | 30s             |
+| `readiness` | Startup conditions plus non-`failed` health and known startup route counts with none blocked | 30s             |
 
 Readiness details:
 
 - Degraded health passes readiness (MEDRE's intentional partial operation
   stays ready); failed health fails it. Add `--require-healthy` to also
   reject degraded health.
-- Zero registered startup routes or any blocked startup routes fail
-  readiness while liveness stays green, so a dependency outage never causes
-  a restart loop. Route counts are startup-derived registration facts, not
-  current delivery health.
+- Zero registered startup routes, any blocked startup routes, or unknown
+  route counts fail readiness while liveness stays green, so a dependency
+  outage never causes a restart loop. Route counts are startup-derived
+  registration facts, not current delivery health.
 - `--max-health-age SECONDS` opts into requiring retained adapter health
   observed within that window; it fails when health scope is not `retained`
   or the observation is older than the window.
@@ -1089,8 +1096,12 @@ the future, and — unless `--no-process-check` is passed — observations that
 predate the current container's PID 1 or the heartbeat PID's current process
 start time, or heartbeat PIDs that no longer exist. This last fence is what
 lets a restarted container fail closed instead of qualifying on its
-predecessor's surviving status file. Use `--no-process-check` only for
-offline inspection where `/proc` lifetime verification is impossible.
+predecessor's surviving status file. The fence needs readable process
+metadata for PID 1 and the heartbeat PID in the same PID namespace: where
+the kernel hides it, the probe still verifies PID existence but cannot date
+the process and skips that start-time comparison. Use `--no-process-check`
+only for offline inspection where `/proc` lifetime verification is
+impossible.
 
 `--max-age SECONDS` and `--max-future-skew SECONDS` override the freshness
 budgets. `--json` prints the structured result (`ok`, `mode`, `code`,
@@ -1103,12 +1114,19 @@ failure.
 
 `medre run` and `medre probe` both read `MEDRE_STATUS_FILE` when
 `--status-file` is omitted; an explicit `--status-file` always wins. Empty
-or whitespace-only values select nothing:
+or whitespace-only values select nothing. Set it in every shell that runs
+one of the two commands:
 
 ```bash
+# Shell A: publishes the heartbeat there.
 export MEDRE_STATUS_FILE=/run/medre/runtime.json
-medre run --config bridge.yaml            # publishes the heartbeat there
-medre probe readiness                     # reads the same file
+medre run --config bridge.yaml
+```
+
+```bash
+# Shell B: reads the same file while Shell A runs.
+export MEDRE_STATUS_FILE=/run/medre/runtime.json
+medre probe readiness
 ```
 
 The variable selects a file path only. It does not override any parsed

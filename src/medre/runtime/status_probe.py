@@ -70,7 +70,7 @@ class ProcessObservation:
     start_epoch: float | None = None
 
 
-ProcessInspector = Callable[[int, float], ProcessObservation | None]
+ProcessInspector = Callable[[int], ProcessObservation | None]
 
 
 @dataclass(frozen=True)
@@ -128,12 +128,56 @@ def _is_strict_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _as_schema_integer(value: Any) -> int | None:
+    """Return *value* as an ``int`` when it is a JSON-Schema integer.
+
+    Draft 2020-12 treats ``42`` and ``42.0`` as the same integer value, so
+    integral floats are accepted and normalized. Booleans and fractional or
+    non-finite numbers are rejected with ``None``.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    return None
+
+
 def _is_finite_number(value: Any) -> bool:
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        # Integers beyond the double range cannot be finite timestamps.
+        return False
+
+
+def _pid_alive_via_signal(pid: int) -> bool | None:
+    """Check PID existence with signal 0.
+
+    Returns ``True`` when the process exists (``PermissionError`` still means
+    existence), ``False`` when it is absent or its value cannot be represented
+    as a native pid, and ``None`` when the OS cannot answer.
+    """
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OverflowError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
+def _read_proc_stat(pid: int) -> str:
+    """Read ``/proc/<pid>/stat``; raises ``OSError`` subclasses on failure."""
+    stat_path = Path("/proc") / str(pid) / "stat"
+    return stat_path.read_text(encoding="ascii", errors="replace")
 
 
 def _reject_json_constant(token: str) -> Any:
@@ -156,9 +200,28 @@ def _read_boottime_seconds() -> float | None:
         return None
 
 
-def inspect_local_process(
-    pid: int, now: float | None = None
-) -> ProcessObservation | None:
+def _process_start_epoch(starttime_ticks: int, clk_tck: int) -> float | None:
+    """Estimate a process's start wall epoch from paired clock samples.
+
+    The boot-time and wall-clock samples are taken adjacently — boot first,
+    wall immediately after — so any sampling interval shifts the estimate
+    *later* than the true start. The lifetime fence rejects heartbeats older
+    than this epoch, and a later estimate can only widen that rejection;
+    sampling in the other order would estimate earlier and could accept a
+    predecessor's heartbeat.
+    """
+    boottime = _read_boottime_seconds()
+    if boottime is None:
+        return None
+    wall = time.time()
+    process_age = boottime - (starttime_ticks / clk_tck)
+    if process_age < 0.0:
+        # The clock pair straddled the process start; treat the start as now.
+        return wall
+    return wall - process_age
+
+
+def inspect_local_process(pid: int) -> ProcessObservation | None:
     """Inspect a local PID's liveness and start time via ``/proc`` or POSIX signals.
 
     Returns ``None`` on platforms where process inspection is unavailable.
@@ -168,24 +231,26 @@ def inspect_local_process(
 
     proc_root = Path("/proc")
     if proc_root.is_dir():
-        stat_path = proc_root / str(pid) / "stat"
         try:
-            raw = stat_path.read_text(encoding="ascii", errors="replace")
+            raw = _read_proc_stat(pid)
         except FileNotFoundError:
-            return ProcessObservation(alive=False)
+            # hidepid can hide a live process's metadata; signal 0 settles it.
+            alive = _pid_alive_via_signal(pid)
+            if alive is False:
+                return ProcessObservation(alive=False)
+            if alive is True:
+                return ProcessObservation(alive=True, start_epoch=None)
+            return None
         except ProcessLookupError:
             return ProcessObservation(alive=False)
         except PermissionError:
             # Under hidepid or cross-UID probing, check existence via signal 0.
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
+            alive = _pid_alive_via_signal(pid)
+            if alive is False:
                 return ProcessObservation(alive=False)
-            except PermissionError:
+            if alive is True:
                 return ProcessObservation(alive=True, start_epoch=None)
-            except OSError:
-                return None
-            return ProcessObservation(alive=True, start_epoch=None)
+            return None
         except OSError:
             return None
 
@@ -202,34 +267,30 @@ def inspect_local_process(
             try:
                 starttime_ticks = int(fields[19])
                 clk_tck = os.sysconf("SC_CLK_TCK")
-                boottime = _read_boottime_seconds()
-                if clk_tck > 0 and boottime is not None and starttime_ticks >= 0:
-                    current_now = time.time() if now is None else now
-                    process_age = max(0.0, boottime - (starttime_ticks / clk_tck))
-                    start_epoch = current_now - process_age
+                if clk_tck > 0 and starttime_ticks >= 0:
+                    start_epoch = _process_start_epoch(starttime_ticks, clk_tck)
             except (OSError, ValueError):
                 start_epoch = None
         return ProcessObservation(alive=True, start_epoch=start_epoch)
 
     if os.name == "posix":
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
+        alive = _pid_alive_via_signal(pid)
+        if alive is False:
             return ProcessObservation(alive=False)
-        except PermissionError:
+        if alive is True:
             return ProcessObservation(alive=True, start_epoch=None)
-        except OSError:
-            return None
-        return ProcessObservation(alive=True, start_epoch=None)
+        return None
 
     return None
 
 
-def detect_pid1_start_epoch(now: float | None = None) -> float | None:
-    """Return PID 1's kernel start epoch on Linux when readable, else ``None``."""
-    if not Path("/proc/1/stat").is_file():
-        return None
-    obs = inspect_local_process(1, now=now)
+def detect_pid1_start_epoch() -> float | None:
+    """Return PID 1's kernel start epoch on Linux when readable, else ``None``.
+
+    Unreadable PID 1 metadata (for example under ``hidepid``) yields ``None``
+    rather than an error: the fence is disabled and evaluation continues.
+    """
+    obs = inspect_local_process(1)
     if obs is None or not obs.alive:
         return None
     return obs.start_epoch
@@ -237,8 +298,11 @@ def detect_pid1_start_epoch(now: float | None = None) -> float | None:
 
 def _read_status_bytes(path: Path) -> tuple[bytes | None, str, str]:
     """Open, read up to ``MAX_STATUS_BYTES + 1``, and close *path* immediately."""
-    if path.is_symlink():
-        return None, "status_file_symlink", "status file must not be a symlink"
+    try:
+        if path.is_symlink():
+            return None, "status_file_symlink", "status file must not be a symlink"
+    except OSError:
+        return None, "status_file_unreadable", "status file could not be read"
 
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
@@ -306,13 +370,14 @@ def _validate_document(raw: Any) -> tuple[dict[str, Any] | None, str, str]:
             "status file does not match medre.runtime-status.v1 schema",
         )
 
-    process_id = raw["process_id"]
-    if not _is_strict_int(process_id) or process_id < 1:
+    process_id = _as_schema_integer(raw["process_id"])
+    if process_id is None or process_id < 1:
         return (
             None,
             "invalid_document",
             "status file does not match medre.runtime-status.v1 schema",
         )
+    raw["process_id"] = process_id
 
     updated_at = raw["updated_at"]
     if not _is_finite_number(updated_at):
@@ -362,13 +427,14 @@ def _validate_document(raw: Any) -> tuple[dict[str, Any] | None, str, str]:
         "startup_routes_registered",
         "startup_routes_blocked",
     ):
-        val = raw[count_key]
-        if val is not None and (not _is_strict_int(val) or val < 0):
+        count = _as_schema_integer(raw[count_key])
+        if raw[count_key] is not None and (count is None or count < 0):
             return (
                 None,
                 "invalid_document",
                 "status file does not match medre.runtime-status.v1 schema",
             )
+        raw[count_key] = count
 
     # Cross-field schema invariants (allOf).
     if health_scope == "retained":
@@ -524,7 +590,7 @@ def evaluate_status_file(
 
     process_start_epoch: float | None = None
     if process_inspector is not None:
-        obs = process_inspector(process_id, current_now)
+        obs = process_inspector(process_id)
         if obs is not None:
             if not obs.alive:
                 return _result(
@@ -573,14 +639,20 @@ def evaluate_status_file(
     if runtime_health == "failed":
         return _result(False, "runtime_health_failed", "runtime health is failed")
 
-    if routes_registered is not None and routes_registered == 0:
+    if routes_registered is None or routes_blocked is None:
+        return _result(
+            False,
+            "startup_routes_unavailable",
+            "startup route counts are unavailable",
+        )
+    if routes_registered == 0:
         return _result(
             False,
             "no_startup_routes_registered",
             "no startup routes are registered",
         )
-    if routes_blocked is not None and routes_blocked > 0:
-        if routes_registered is not None and routes_blocked >= routes_registered:
+    if routes_blocked > 0:
+        if routes_blocked >= routes_registered:
             return _result(
                 False,
                 "all_startup_routes_blocked",
@@ -634,9 +706,7 @@ def evaluate_status_file(
                 "retained health observation predates current process start",
             )
 
-    if routes_registered is None:
-        reason = "runtime is running"
-    elif runtime_health == "degraded":
+    if runtime_health == "degraded":
         reason = "runtime is running (degraded health, startup routes unblocked)"
     else:
         reason = "runtime is running with usable startup routes"
@@ -654,10 +724,15 @@ def probe_status_file(
     check_process_lifetime: bool = True,
     now: float | None = None,
 ) -> ProbeResult:
-    """Evaluate *path* using local container and process lifetime checks by default."""
-    current_now = time.time() if now is None else now
+    """Evaluate *path* using local container and process lifetime checks by default.
+
+    When *now* is not explicitly supplied, freshness is measured from a clock
+    sample taken after the heartbeat is read, so a heartbeat published during
+    a slow read is never mistaken for a future timestamp. The lifetime fence
+    samples its clocks independently at inspection time.
+    """
     container_start_epoch = (
-        detect_pid1_start_epoch(now=current_now) if check_process_lifetime else None
+        detect_pid1_start_epoch() if check_process_lifetime else None
     )
     inspector: ProcessInspector | None = (
         inspect_local_process if check_process_lifetime else None
@@ -669,7 +744,7 @@ def probe_status_file(
         max_future_skew_seconds=max_future_skew_seconds,
         require_healthy=require_healthy,
         max_health_age_seconds=max_health_age_seconds,
-        now=current_now,
+        now=now,
         container_start_epoch=container_start_epoch,
         process_inspector=inspector,
     )

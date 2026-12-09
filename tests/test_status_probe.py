@@ -388,19 +388,58 @@ def test_readiness_opt_in_retained_health_freshness_limit(tmp_path: Path) -> Non
     assert res_pre.code == "health_predates_process_start"
 
 
-def test_readiness_handles_unavailable_startup_route_counts(tmp_path: Path) -> None:
-    p = _write_status(
+def test_readiness_requires_known_startup_route_counts(tmp_path: Path) -> None:
+    # Readiness asserts registered routes with none blocked; unknown counts
+    # cannot establish either, so both null shapes fail readiness while
+    # liveness stays green.
+    all_unknown = _write_status(
         tmp_path,
+        name="routes_null.json",
         phase="running",
         runtime_health="healthy",
         adapters_started=1,
         startup_routes_registered=None,
         startup_routes_blocked=None,
     )
-    res = evaluate_status_file(p, mode="readiness", now=1005.0)
-    assert res.ok is True
-    assert res.code == "ok"
-    payload = res.to_dict()
+    res = evaluate_status_file(all_unknown, mode="readiness", now=1005.0)
+    assert res.ok is False
+    assert res.code == "startup_routes_unavailable"
+    assert evaluate_status_file(all_unknown, mode="liveness", now=1005.0).ok is True
+
+    blocked_unknown = _write_status(
+        tmp_path,
+        name="blocked_null.json",
+        phase="running",
+        runtime_health="healthy",
+        adapters_started=1,
+        startup_routes_registered=2,
+        startup_routes_blocked=None,
+    )
+    res_blocked_unknown = evaluate_status_file(
+        blocked_unknown, mode="readiness", now=1005.0
+    )
+    assert res_blocked_unknown.ok is False
+    assert res_blocked_unknown.code == "startup_routes_unavailable"
+
+    # Zero registered routes still fail with their specific code.
+    zero = _write_status(
+        tmp_path,
+        name="zero_routes.json",
+        phase="running",
+        runtime_health="healthy",
+        adapters_started=1,
+        startup_routes_registered=0,
+        startup_routes_blocked=0,
+    )
+    res_zero = evaluate_status_file(zero, mode="readiness", now=1005.0)
+    assert res_zero.ok is False
+    assert res_zero.code == "no_startup_routes_registered"
+
+    # Startup mode still passes with unknown counts: it measures process
+    # progress, not route usability. Serialization keeps the null fields.
+    res_startup = evaluate_status_file(all_unknown, mode="startup", now=1005.0)
+    assert res_startup.ok is True
+    payload = res_startup.to_dict()
     assert payload["ok"] is True
     assert payload["startup_routes_registered"] is None
     assert payload["startup_routes_blocked"] is None
@@ -457,7 +496,7 @@ def test_rejects_dead_or_restarted_process_id(tmp_path: Path, mode: str) -> None
         doc,
         mode=mode,  # type: ignore[arg-type]
         now=1001.0,
-        process_inspector=lambda _pid, _now: ProcessObservation(alive=False),
+        process_inspector=lambda _pid: ProcessObservation(alive=False),
     )
     assert dead.ok is False
     assert dead.code == "process_not_running"
@@ -466,7 +505,7 @@ def test_rejects_dead_or_restarted_process_id(tmp_path: Path, mode: str) -> None
         doc,
         mode=mode,  # type: ignore[arg-type]
         now=1001.0,
-        process_inspector=lambda _pid, _now: ProcessObservation(
+        process_inspector=lambda _pid: ProcessObservation(
             alive=True, start_epoch=1000.0
         ),
     )
@@ -478,7 +517,7 @@ def test_rejects_dead_or_restarted_process_id(tmp_path: Path, mode: str) -> None
         mode=mode,  # type: ignore[arg-type]
         now=1001.0,
         container_start_epoch=900.0,
-        process_inspector=lambda _pid, _now: ProcessObservation(
+        process_inspector=lambda _pid: ProcessObservation(
             alive=True, start_epoch=950.0
         ),
     )
@@ -518,13 +557,21 @@ def test_linux_proc_lifetime_rejects_predecessor_and_exited_subprocess(
                 process_id=proc.pid,
                 updated_at=obs.start_epoch - 0.5,
             )
-            res_pred = probe_status_file(
-                stale_pred, mode="liveness", check_process_lifetime=True
+            # Isolate the child-process fence from the PID 1 fence: on a
+            # recently booted host the fixture (child start - 500ms) also
+            # predates PID 1, and the container fence would fire first with
+            # the wrong code. Keep real child inspection enabled.
+            res_pred = evaluate_status_file(
+                stale_pred,
+                mode="liveness",
+                now=obs.start_epoch + 0.1,
+                process_inspector=inspect_local_process,
             )
             assert res_pred.ok is False
             assert res_pred.code == "predates_process_start"
 
-            # Current observation dated after the child started passes.
+            # Current observation dated after the child started passes the
+            # full probe (container fence included).
             current = _write_status(
                 tmp_path,
                 name="current.json",
@@ -541,8 +588,10 @@ def test_linux_proc_lifetime_rejects_predecessor_and_exited_subprocess(
             proc.wait(timeout=5)
 
     # After the process exits, the same fresh file fails immediately.
-    res_dead = probe_status_file(
-        tmp_path / "current.json", mode="liveness", check_process_lifetime=True
+    res_dead = evaluate_status_file(
+        tmp_path / "current.json",
+        mode="liveness",
+        process_inspector=inspect_local_process,
     )
     assert res_dead.ok is False
     assert res_dead.code == "process_not_running"
@@ -602,6 +651,29 @@ def test_rejects_malformed_json_nan_unsupported_and_schema_violations(
         evaluate_status_file(nan_doc, mode="liveness", now=1005.0).code
         == "status_file_malformed"
     )
+
+    overflow = tmp_path / "overflow.json"
+    overflow.write_text(
+        json.dumps(
+            {
+                "schema": "medre.runtime-status.v1",
+                "run_id": "a" * 32,
+                "process_id": 1,
+                "updated_at": 10**400,
+                "phase": "running",
+                "health_scope": "unavailable",
+                "runtime_health": None,
+                "health_observed_at": None,
+                "adapters_started": None,
+                "startup_routes_registered": None,
+                "startup_routes_blocked": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+    res_overflow = evaluate_status_file(overflow, mode="liveness", now=1005.0)
+    assert res_overflow.ok is False
+    assert res_overflow.code == "invalid_document"
 
     wrong_schema = _write_status(
         tmp_path, name="v99.json", schema="medre.runtime-status.v99"
@@ -665,6 +737,217 @@ def test_rejects_malformed_json_nan_unsupported_and_schema_violations(
         evaluate_status_file(bad_routes, mode="readiness", now=1005.0).code
         == "invalid_document"
     )
+
+
+def test_accepts_integral_json_numbers_for_schema_integer_fields(
+    tmp_path: Path,
+) -> None:
+    # JSON Schema Draft 2020-12 treats 42.0 and 42 as the same integer value.
+    integral = _write_status(
+        tmp_path,
+        name="integral.json",
+        process_id=os.getpid(),
+        adapters_started=2.0,
+        startup_routes_registered=2.0,
+        startup_routes_blocked=0.0,
+        updated_at=1000.0,
+    )
+    res = evaluate_status_file(integral, mode="startup", now=1005.0)
+    assert res.ok is True
+    assert res.process_id == os.getpid()
+    assert res.adapters_started == 2
+    assert res.startup_routes_registered == 2
+    payload = res.to_dict()
+    assert payload["adapters_started"] == 2
+    assert isinstance(payload["adapters_started"], int)
+
+    fractional_pid = _write_status(
+        tmp_path, name="frac_pid.json", process_id=42.5, updated_at=1000.0
+    )
+    assert (
+        evaluate_status_file(fractional_pid, mode="liveness", now=1005.0).code
+        == "invalid_document"
+    )
+
+    fractional_count = _write_status(
+        tmp_path, name="frac_count.json", adapters_started=1.5, updated_at=1000.0
+    )
+    assert (
+        evaluate_status_file(fractional_count, mode="liveness", now=1005.0).code
+        == "invalid_document"
+    )
+
+
+def test_signal_fallback_rejects_unrepresentable_pids() -> None:
+    if os.name != "posix":
+        pytest.skip("signal-0 fallback is POSIX-only")
+    # 10**30 parses as a positive integer but cannot convert to a native pid.
+    res = inspect_local_process(10**30)
+    assert res is not None
+    assert res.alive is False
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0,
+    reason="permission-based unreadable-directory fixture requires a non-root user",
+)
+def test_untraversable_parent_reports_unreadable_not_traceback(
+    tmp_path: Path,
+) -> None:
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    target = locked / "runtime.json"
+    target.write_text("{}", encoding="utf-8")
+    locked.chmod(0o000)
+    try:
+        res = evaluate_status_file(target, mode="liveness", now=1005.0)
+        assert res.ok is False
+        assert res.code == "status_file_unreadable"
+    finally:
+        locked.chmod(0o755)
+
+
+def test_hidden_proc_metadata_falls_back_to_signal_existence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if not Path("/proc/self/stat").is_file():
+        pytest.skip("Linux /proc process inspection")
+    # Spawn a real child process waiting on stdin (no sleeps).
+    with subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import sys; sys.stdout.write('ready\\n'); sys.stdout.flush(); sys.stdin.read()",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as proc:
+        try:
+            assert proc.stdout is not None
+            assert proc.stdout.readline().strip() == "ready"
+
+            import medre.runtime.status_probe as status_probe_module
+
+            original_read = status_probe_module._read_proc_stat
+
+            def hide_proc_metadata(pid: int) -> str:
+                # Simulate hidepid: the stat read fails for a live process.
+                if pid == proc.pid:
+                    raise FileNotFoundError(2, "No such file or directory")
+                return original_read(pid)
+
+            monkeypatch.setattr(
+                status_probe_module, "_read_proc_stat", hide_proc_metadata
+            )
+            hidden = status_probe_module.inspect_local_process(proc.pid)
+            assert hidden is not None
+            # Alive with an unknown start epoch: existence confirmed, metadata hidden.
+            assert hidden.alive is True
+            assert hidden.start_epoch is None
+
+            def always_missing(_pid: int) -> str:
+                raise FileNotFoundError(2, "No such file or directory")
+
+            monkeypatch.setattr(status_probe_module, "_read_proc_stat", always_missing)
+        finally:
+            if proc.stdin is not None:
+                proc.stdin.close()
+            proc.wait(timeout=5)
+
+    # After the process exits, hidden metadata plus a failed existence check
+    # keep the observation dead through the same fallback.
+    import medre.runtime.status_probe as status_probe_module
+
+    def always_missing(_pid: int) -> str:
+        raise FileNotFoundError(2, "No such file or directory")
+
+    monkeypatch.setattr(status_probe_module, "_read_proc_stat", always_missing)
+    dead_obs = status_probe_module.inspect_local_process(proc.pid)
+    assert dead_obs is not None
+    assert dead_obs.alive is False
+
+
+def test_pid1_epoch_tolerates_unreadable_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    if not Path("/proc/1/stat").is_file():
+        pytest.skip("Linux /proc process inspection")
+
+    import medre.runtime.status_probe as status_probe_module
+
+    def permission_denied(_pid: int) -> str:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(status_probe_module, "_read_proc_stat", permission_denied)
+    # A hidden PID 1 disables the fence (unknown epoch) without raising.
+    assert status_probe_module.detect_pid1_start_epoch() is None
+
+
+def test_process_start_epoch_uses_paired_clock_samples(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import types
+
+    import medre.runtime.status_probe as status_probe_module
+
+    # Boot-time sampled at wall 1_000_100.0; wall sampled 50ms later.
+    boot_sample = 100.0
+    wall_sample = 1_000_100.05
+    monkeypatch.setattr(
+        status_probe_module, "_read_boottime_seconds", lambda: boot_sample
+    )
+    monkeypatch.setattr(
+        status_probe_module, "time", types.SimpleNamespace(time=lambda: wall_sample)
+    )
+
+    # Process started 50 boot-seconds in: true start wall epoch 1_000_050.0.
+    epoch = status_probe_module._process_start_epoch(5_000, 100)
+    assert epoch is not None
+    # The residual sampling interval shifts the estimate LATER, never earlier:
+    # a later estimate can only widen the predecessor rejection.
+    assert epoch == pytest.approx(1_000_050.05)
+
+
+def test_probe_freshness_clock_samples_after_the_heartbeat_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import medre.runtime.status_probe as status_probe_module
+
+    recorded: dict[str, Any] = {}
+    dummy = status_probe_module.ProbeResult(
+        ok=True, mode="liveness", code="ok", reason="x"
+    )
+
+    def record_evaluation(path: Path, **kwargs: Any) -> Any:
+        recorded["path"] = path
+        recorded.update(kwargs)
+        return dummy
+
+    monkeypatch.setattr(status_probe_module, "evaluate_status_file", record_evaluation)
+    result = status_probe_module.probe_status_file(
+        Path("/unused/runtime.json"), mode="liveness"
+    )
+    assert result is dummy
+    # No pre-sampled freshness clock: the evaluator samples after the read.
+    assert recorded["now"] is None
+    # The lifetime fence keeps its own contemporaneous sampling.
+    fresh_epoch = status_probe_module.detect_pid1_start_epoch()
+    assert fresh_epoch is not None
+    assert recorded["container_start_epoch"] == pytest.approx(fresh_epoch, abs=1.0)
+    assert recorded["process_inspector"] is status_probe_module.inspect_local_process
+
+    status_probe_module.probe_status_file(
+        Path("/unused/runtime.json"), mode="liveness", check_process_lifetime=False
+    )
+    assert recorded["now"] is None
+    assert recorded["container_start_epoch"] is None
+    assert recorded["process_inspector"] is None
+
+    status_probe_module.probe_status_file(
+        Path("/unused/runtime.json"), mode="readiness", now=1234.5
+    )
+    assert recorded["now"] == 1234.5
 
 
 def test_evaluator_validates_caller_arguments(tmp_path: Path) -> None:
@@ -875,7 +1158,7 @@ def test_cli_probe_no_process_check_and_readiness_strict_flags(
 def test_cli_probe_help_and_zero_heavy_imports_in_subprocess(tmp_path: Path) -> None:
     from tests.helpers.cli import _run_cli_raw
 
-    for help_args in (("probe", "--help"), ("help", "probe")):
+    for help_args in (("probe", "--help"), ("help", "probe"), ("--help", "probe")):
         out, err, code = _run_cli_raw(*help_args)
         assert code == 0, err
         assert "MEDRE_STATUS_FILE" in out
@@ -888,28 +1171,50 @@ def test_cli_probe_help_and_zero_heavy_imports_in_subprocess(tmp_path: Path) -> 
         process_id=os.getpid(),
         updated_at=time.time(),
     )
-    check_script = (
-        "import json, sys\n"
-        "from medre.cli import main\n"
-        "try:\n"
-        "    main(['probe', 'readiness', '--status-file', sys.argv[1], '--no-process-check', '--json'])\n"
-        "    rc = 0\n"
-        "except SystemExit as exc:\n"
-        "    rc = exc.code if isinstance(exc.code, int) else 1\n"
-        "forbidden = ['msgspec', 'yaml', 'sqlite3', 'medre.core', 'medre.config', 'medre.adapter_registry']\n"
-        "loaded = [name for name in forbidden if any(m == name or m.startswith(name + '.') for m in sys.modules)]\n"
-        "sys.stderr.write(json.dumps({'rc': rc, 'loaded': loaded}))\n"
-        "sys.exit(0 if rc == 0 and not loaded else 1)\n"
+    for scenario_args in (
+        ["probe", "readiness", "--status-file", None, "--no-process-check", "--json"],
+        ["help", "probe"],
+    ):
+        argv = [str(p) if a is None else a for a in scenario_args]
+        check_script = (
+            "import json, sys\n"
+            "from medre.cli import main\n"
+            "try:\n"
+            f"    main({argv!r})\n"
+            "    rc = 0\n"
+            "except SystemExit as exc:\n"
+            "    rc = exc.code if isinstance(exc.code, int) else 1\n"
+            "forbidden = ['msgspec', 'yaml', 'sqlite3', 'medre.core', 'medre.config', 'medre.adapter_registry']\n"
+            "loaded = [name for name in forbidden if any(m == name or m.startswith(name + '.') for m in sys.modules)]\n"
+            "sys.stderr.write(json.dumps({'rc': rc, 'loaded': loaded}))\n"
+            "sys.exit(0 if rc == 0 and not loaded else 1)\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, "-c", check_script],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc.returncode == 0, f"stdout={proc.stdout!r} stderr={proc.stderr!r}"
+        meta = json.loads(proc.stderr)
+        assert meta == {"rc": 0, "loaded": []}
+
+
+def test_cli_probe_unresolvable_home_path_is_usage_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.helpers.cli import _run_cli_raw
+
+    monkeypatch.delenv("MEDRE_STATUS_FILE", raising=False)
+    if os.name != "posix":
+        pytest.skip("unresolvable ~user home expansion is POSIX behavior")
+    out, err, code = _run_cli_raw(
+        "probe", "liveness", "--status-file", "~no-such-user-xyz/runtime.json", "--json"
     )
-    proc = subprocess.run(
-        [sys.executable, "-c", check_script, str(p)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert proc.returncode == 0, f"stdout={proc.stdout!r} stderr={proc.stderr!r}"
-    meta = json.loads(proc.stderr)
-    assert meta == {"rc": 0, "loaded": []}
+    assert code == 2
+    assert out == ""
+    assert "Traceback" not in err
+    assert "status" in err.lower() or "probe" in err.lower()
 
 
 async def test_run_uses_medre_status_file_env_and_cli_override(
@@ -941,8 +1246,10 @@ async def test_run_uses_medre_status_file_env_and_cli_override(
             started_adapter_ids=("fake-a", "fake-b"),
             live_health=None,
             boot_summary=SimpleNamespace(runtime_health="healthy"),
-            route_eligibility=None,
-            startup_readiness=None,
+            route_eligibility=SimpleNamespace(
+                registered=("fake-route-a", "fake-route-b")
+            ),
+            startup_readiness=SimpleNamespace(skipped=()),
         )
         await status.publish("running")
         for mode in ("startup", "readiness", "liveness"):
@@ -959,6 +1266,8 @@ async def test_run_uses_medre_status_file_env_and_cli_override(
         assert observed_probe[f"{mode}_doc"]["ok"] is True
         assert observed_probe[f"{mode}_doc"]["phase"] == "running"
     assert observed_probe["startup_doc"]["adapters_started"] == 2
+    assert observed_probe["readiness_doc"]["startup_routes_registered"] == 2
+    assert observed_probe["readiness_doc"]["startup_routes_blocked"] == 0
     assert json.loads(env_status.read_text(encoding="utf-8"))["phase"] == "stopped"
 
     # After clean shutdown, all three probe modes fail with phase_stopped.

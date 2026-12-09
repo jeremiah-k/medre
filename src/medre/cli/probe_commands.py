@@ -221,6 +221,28 @@ def _resolve_mode(
     return mode
 
 
+def show_probe_help() -> None:
+    """Print the standalone probe parser's help without building the root parser.
+
+    Help-only forms (`medre help probe`, `medre --help probe`) stay on the
+    lightweight path: the root parser imports the storage backend before it
+    can render the same help.
+    """
+    build_probe_parser().print_help()
+
+
+def _resolve_probe_path(explicit: str) -> Path:
+    """Normalize *explicit*, reporting unresolvable home paths as usage errors."""
+    try:
+        return Path(explicit).expanduser().absolute()
+    except (RuntimeError, OSError):
+        print(
+            "Probe configuration error: cannot resolve the requested status file path",
+            file=sys.stderr,
+        )
+        raise SystemExit(EXIT_CONFIG) from None
+
+
 def _probe(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
     mode = _resolve_mode(args, parser)
     resolved = resolve_status_file_path(args.status_file)
@@ -232,7 +254,7 @@ def _probe(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
         raise SystemExit(EXIT_CONFIG)
 
     result = probe_status_file(
-        Path(resolved).expanduser().absolute(),
+        _resolve_probe_path(resolved),
         mode=mode,
         max_age_seconds=args.max_age,
         max_future_skew_seconds=args.max_future_skew,

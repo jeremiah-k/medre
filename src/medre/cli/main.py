@@ -1265,10 +1265,16 @@ def main(argv: list[str] | None = None) -> None:
     arguments, help_only = help_request(
         list(argv) if argv is not None else sys.argv[1:]
     )
-    if arguments and arguments[0] == "probe" and not help_only:
+    if arguments and arguments[0] == "probe":
         # medre probe is the container health-check fast path: parse and run
         # directly so adapter CLI registration and heavyweight imports never
-        # execute for the probe invocation.
+        # execute for the probe invocation. Help-only forms print the
+        # standalone parser's help without building the root parser either.
+        if help_only:
+            from .probe_commands import show_probe_help
+
+            show_probe_help()
+            return
         from .probe_commands import run_probe_cli
 
         run_probe_cli(arguments[1:])
