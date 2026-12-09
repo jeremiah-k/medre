@@ -245,6 +245,12 @@
       "pinDigests": false
     },
     {
+      "description": "Track the MEDRE quickstart channel through its tag-only Compose default",
+      "matchFileNames": ["compose.yaml"],
+      "matchPackageNames": ["ghcr.io/jeremiah-k/medre"],
+      "pinDigests": false
+    },
+    {
       "description": "requires-python is a deliberate support floor, not a pinnable version: pinning it to one CPython release breaks install on every other supported Python",
       "matchDepTypes": ["requires-python"],
       "enabled": false

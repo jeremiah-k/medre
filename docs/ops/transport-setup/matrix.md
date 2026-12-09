@@ -146,8 +146,9 @@ IDs plus permalinks (IDs are not credentials).
    room version 12 uses a domainless `!opaque_id`. Both forms work. Room aliases
    (the `#name:server` form) will not work in the allowlist.
 6. Check the room's encryption setting. Many Matrix clients enable encryption
-   for private rooms. The example uses `encryption_mode: e2ee_required` so the
-   bot can read encrypted messages when it has the room keys.
+   for private rooms. `encryption_mode` defaults to `e2ee_required`, so the bot
+   can read encrypted messages when it has the room keys, while unencrypted
+   rooms keep working unless `require_encrypted_rooms` is enabled.
 
 ### Allowlist Configuration
 
@@ -177,11 +178,13 @@ adapters:
 routes: {}
 ```
 
-New private rooms and direct messages in Element are encrypted by default, so
-the example requires encryption: `plaintext` is the option for an unencrypted
-room, and in an encrypted room it cannot decrypt any message, so nothing is
-processed. `e2ee_optional` falls back to plaintext when the crypto library does
-not load; `e2ee_required` fails startup instead of downgrading.
+`e2ee_required` is the default encryption mode, matching the encrypted-by-default
+private rooms and direct messages most clients create. Rooms without encryption
+keep working unless `require_encrypted_rooms` is enabled. Set
+`encryption_mode: plaintext` only for a bridge restricted to unencrypted rooms;
+in an encrypted room it cannot decrypt any message, so nothing is processed.
+`e2ee_optional` falls back to plaintext with degraded health when the crypto
+library does not load; `e2ee_required` fails startup instead of downgrading.
 
 Supply account settings through MEDRE's environment overrides or the adapter's
 credential sidecar. The instance token matches `adapters.matrix.bridge`:
@@ -261,23 +264,23 @@ for startup versus current health observations.
 
 Keys not needed for the common case, with the adapter's defaults:
 
-| Key                                        | Default      | What it changes                                                                                               | When to touch it                                              |
-| ------------------------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `room_allowlist`                           | unset        | Rooms whose messages are accepted inbound                                                                     | Always set it to exactly the rooms you monitor                |
-| `trusted_relays`                           | empty        | Exact peer Matrix user IDs allowed to carry coherent MEDRE envelopes                                          | When sharing rooms with other relays                          |
-| `encryption_mode`                          | `plaintext`  | `e2ee_required` / `e2ee_optional` operate in encrypted rooms (the crypto backend ships with the distribution) | When the target rooms are encrypted                           |
-| `verification_policy`                      | `permissive` | Encrypted-send peer-device trust policy                                                                       | Only for strict refusal of unverified recipient devices       |
-| `require_encrypted_rooms`                  | `false`      | Drops events from rooms not established as encrypted                                                          | When every routed room must be encrypted                      |
-| `auto_join_rooms`                          | empty        | Room IDs joined at startup                                                                                    | When startup should join rooms without a client joining first |
-| `initial_sync_timeout_seconds`             | `45.0`       | Startup wait for the first acknowledged sync; `0` disables                                                    | Slow homeservers or large accounts                            |
-| `sync_timeout_ms`                          | `30000`      | Long-poll window per sync request                                                                             | Rarely; sync latency tuning                                   |
-| `sync_stale_timeout_seconds`               | `300.0`      | Recycles the sync loop without durable progress; `0` disables                                                 | Only after confirming normal long-poll timing                 |
-| `startup_backlog_suppress_seconds`         | `60.0`       | Suppresses events older than the start baseline; `0` disables                                                 | Homeservers with heavy federation lag                         |
-| `megolm_key_request_rate_limit_per_minute` | `30`         | Missing-room-key request budget per minute                                                                    | Only when key recovery is rate-limited                        |
-| `megolm_key_request_max_inflight`          | `4`          | Concurrent missing-room-key recovery tasks                                                                    | Only when key recovery needs more parallelism                 |
-| `metadata_embedding_mode`                  | `safe`       | How MEDRE metadata is embedded in outbound messages                                                           | Presentation changes                                          |
-| `origin_label`                             | empty        | Prefix identifying this origin on the other side                                                              | Labeling in mixed bridges                                     |
-| `relay_prefix`                             | unset        | Custom rendering template for relayed text                                                                    | Custom presentation                                           |
+| Key                                        | Default         | What it changes                                                                                                                                 | When to touch it                                                    |
+| ------------------------------------------ | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `room_allowlist`                           | unset           | Rooms whose messages are accepted inbound                                                                                                       | Always set it to exactly the rooms you monitor                      |
+| `trusted_relays`                           | empty           | Exact peer Matrix user IDs allowed to carry coherent MEDRE envelopes                                                                            | When sharing rooms with other relays                                |
+| `encryption_mode`                          | `e2ee_required` | Fails startup closed if crypto is unavailable; `plaintext` opts out for unencrypted-only rooms; `e2ee_optional` falls back with degraded health | When opting out to `plaintext` or allowing `e2ee_optional` fallback |
+| `verification_policy`                      | `permissive`    | Encrypted-send peer-device trust policy                                                                                                         | Only for strict refusal of unverified recipient devices             |
+| `require_encrypted_rooms`                  | `false`         | Drops events from rooms not established as encrypted                                                                                            | When every routed room must be encrypted                            |
+| `auto_join_rooms`                          | empty           | Room IDs joined at startup                                                                                                                      | When startup should join rooms without a client joining first       |
+| `initial_sync_timeout_seconds`             | `45.0`          | Startup wait for the first acknowledged sync; `0` disables                                                                                      | Slow homeservers or large accounts                                  |
+| `sync_timeout_ms`                          | `30000`         | Long-poll window per sync request                                                                                                               | Rarely; sync latency tuning                                         |
+| `sync_stale_timeout_seconds`               | `300.0`         | Recycles the sync loop without durable progress; `0` disables                                                                                   | Only after confirming normal long-poll timing                       |
+| `startup_backlog_suppress_seconds`         | `60.0`          | Suppresses events older than the start baseline; `0` disables                                                                                   | Homeservers with heavy federation lag                               |
+| `megolm_key_request_rate_limit_per_minute` | `30`            | Missing-room-key request budget per minute                                                                                                      | Only when key recovery is rate-limited                              |
+| `megolm_key_request_max_inflight`          | `4`             | Concurrent missing-room-key recovery tasks                                                                                                      | Only when key recovery needs more parallelism                       |
+| `metadata_embedding_mode`                  | `safe`          | How MEDRE metadata is embedded in outbound messages                                                                                             | Presentation changes                                                |
+| `origin_label`                             | empty           | Prefix identifying this origin on the other side                                                                                                | Labeling in mixed bridges                                           |
+| `relay_prefix`                             | unset           | Custom rendering template for relayed text                                                                                                      | Custom presentation                                                 |
 
 `device_id` and `store_path` are internal: the adapter discovers the device ID
 and derives the store path; see the
@@ -285,7 +288,7 @@ and derives the store path; see the
 
 ### E2EE text validation
 
-The Matrix adapter distribution declares `mindroom-nio[e2e]`, with Olm/Megolm crypto libraries, as a dependency. When `encryption_mode` is set to `e2ee_required` or `e2ee_optional`, the adapter operates in encrypted rooms.
+The Matrix adapter distribution declares `mindroom-nio[e2e]`, with Olm/Megolm crypto libraries, as a dependency. Under the default `encryption_mode: e2ee_required` (or `e2ee_optional`), the adapter operates in encrypted rooms; rooms without encryption keep working unless `require_encrypted_rooms` is enabled.
 
 The adapter discovers its device ID via `whoami()` and derives an internal store path automatically — no operator configuration of `device_id` or `store_path` is required. The store persists Olm/Megolm session keys and device keys across restarts.
 

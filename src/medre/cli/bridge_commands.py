@@ -23,7 +23,7 @@ from medre.core.observability.sanitization import (
     REDACTED_TOKEN,
     sanitize_error,
 )
-from medre.runtime.bridge_setup import BridgeAuthoring, BridgeRequest
+from medre.runtime.bridge_setup import BridgeAuthoring, BridgeRequest, bridge_route_ids
 from medre.runtime.errors import RuntimeConfigError
 
 from .command_display import _command_example as _command_example
@@ -305,6 +305,8 @@ def _config_bridge(args: argparse.Namespace) -> None:
             },
         )
         contexts: list[tuple[str, str]] | None = args.contexts
+        one_way_contexts = tuple(args.one_way_contexts or ())
+        reverse_only_contexts = tuple(args.reverse_only_contexts or ())
         if contexts is None:
             if not interactive:
                 raise ConfigValidationError(
@@ -322,6 +324,9 @@ def _config_bridge(args: argparse.Namespace) -> None:
                     RouteDirectionality(direction),
                     args.route_id,
                     replace_route=args.replace_route,
+                    replace_derived_routes=args.replace_derived_routes,
+                    one_way_contexts=one_way_contexts,
+                    reverse_only_contexts=reverse_only_contexts,
                 ),
                 require_contexts=False,
             )
@@ -329,7 +334,9 @@ def _config_bridge(args: argparse.Namespace) -> None:
                 "A context is a platform's conversation address (room, channel, or topic). "
                 "Use exact provider identifiers in source/destination order; "
                 "the selected direction controls message flow. "
-                "Leave the source blank when finished.",
+                "Leave the source blank when finished. "
+                "Pass --map-one-way or --map-reverse-only flags for channels "
+                "that must relay one way only.",
                 file=sys.stderr,
             )
 
@@ -379,6 +386,9 @@ def _config_bridge(args: argparse.Namespace) -> None:
                     RouteDirectionality(direction),
                     args.route_id,
                     replace_route=args.replace_route,
+                    replace_derived_routes=args.replace_derived_routes,
+                    one_way_contexts=one_way_contexts,
+                    reverse_only_contexts=reverse_only_contexts,
                 )
                 try:
                     authoring.draft(attempt)
@@ -412,18 +422,20 @@ def _config_bridge(args: argparse.Namespace) -> None:
                     )
                     or None
                 )
-        draft = authoring.draft(
-            BridgeRequest(
-                source,
-                dest,
-                tuple(contexts),
-                RouteDirectionality(direction),
-                args.route_id,
-                source_label,
-                dest_label,
-                replace_route=args.replace_route,
-            ),
+        final_request = BridgeRequest(
+            source,
+            dest,
+            tuple(contexts),
+            RouteDirectionality(direction),
+            args.route_id,
+            source_label,
+            dest_label,
+            replace_route=args.replace_route,
+            replace_derived_routes=args.replace_derived_routes,
+            one_way_contexts=one_way_contexts,
+            reverse_only_contexts=reverse_only_contexts,
         )
+        draft = authoring.draft(final_request)
         checked_transports: set[str] = set()
         for aid, (transport, rtc) in adapters.items():
             if args.config is None and aid not in (source, dest):
@@ -484,11 +496,15 @@ def _config_bridge(args: argparse.Namespace) -> None:
             for _, _, rtc in authoring.config.adapters.all_configs()
             if rtc.enabled
         ):
-            authored = next(
-                route for route in draft.plan.routes if route.route_id == args.route_id
-            )
+            authored_ids = set(bridge_route_ids(final_request))
+            authored_legs = [
+                leg
+                for route in draft.plan.routes
+                if route.route_id in authored_ids
+                for leg in route.legs
+            ]
             seen_sources: set[str] = set()
-            for leg in authored.legs:
+            for leg in authored_legs:
                 if leg.source_adapter_id in seen_sources:
                     continue
                 seen_sources.add(leg.source_adapter_id)

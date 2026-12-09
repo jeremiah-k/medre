@@ -103,7 +103,7 @@ class TestConfigSampleWorkflow:
     def test_sample_includes_encryption_modes(self) -> None:
         """Sample documents encryption mode options."""
         output = _run_cli("config", "sample")
-        assert "plaintext" in output
+        assert "e2ee_required" in output
         assert "encryption_mode" in output
 
     def test_sample_includes_env_var_guidance(self) -> None:

@@ -2,7 +2,7 @@
   {
     "transport": "matrix",
     "repository": "jeremiah-k/medre-adapter-matrix",
-    "ref": "5101421dde6dfe2cda876166eb94a5e3438352db",
+    "ref": "42697444c6cda37c180a86b7bf8a6566236a0cb3",
     "extras": "e2e",
     "local_integration": false,
     "distribution": "medre-adapter-matrix",
@@ -19,7 +19,7 @@
   {
     "transport": "meshcore",
     "repository": "jeremiah-k/medre-adapter-meshcore",
-    "ref": "dcb1e41b132396710a9160c0bd3c751fd5c5da7c",
+    "ref": "3e75c56d0959f63d2663a2df1a310df12b7ce636",
     "extras": "",
     "local_integration": true,
     "distribution": "medre-adapter-meshcore"
@@ -76,7 +76,7 @@
   {
     "transport": "bitchat",
     "repository": "jeremiah-k/medre-adapter-bitchat",
-    "ref": "f886f35268dddbec454d43815a3fb8d447aafaf5",
+    "ref": "91a519395bba027ea4b4ce7c1cc28952284b302c",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-bitchat"
