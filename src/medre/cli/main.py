@@ -1317,19 +1317,14 @@ def main(argv: list[str] | None = None) -> None:
         arguments[0] in {"init", "upgrade", "update", "sources"}
         or (arguments[0] == "adapters" and adapter_action in package_actions)
     )
-    # Updating/removing a broken provider, read-only readiness, and probe
-    # MUST NOT import optional provider CLI modules (which may load native SDKs).
+    # Updating/removing a broken provider and read-only readiness MUST NOT
+    # import optional provider CLI modules (which may load native SDKs).
     offline_readiness = bool(arguments) and arguments[0] == "readiness"
-    offline_probe = bool(arguments) and arguments[0] == "probe"
     offline_preview = arguments[:2] == ["config", "preview-message"]
     offline_native = arguments[:2] == ["config", "native"]
     parser = _build_parser(
         include_adapter_cli=not (
-            managing_packages
-            or offline_readiness
-            or offline_probe
-            or offline_preview
-            or offline_native
+            managing_packages or offline_readiness or offline_preview or offline_native
         )
     )
     if help_only:
