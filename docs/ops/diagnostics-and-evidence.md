@@ -1049,7 +1049,9 @@ or storage, and it opens, reads, and closes the file in one step, so it is
 safe to run as a frequent container health check.
 
 Run the bridge in one shell (it stays in the foreground until shutdown) and
-probe from another:
+probe from another. On a plain host, create the status directory first
+(`install -d -m 700 /run/medre`) or substitute a user-owned path in both
+shells; `medre run` fails before starting when the directory is missing:
 
 ```bash
 # Shell A: publishes the heartbeat until the bridge stops.
