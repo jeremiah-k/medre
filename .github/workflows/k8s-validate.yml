@@ -1,13 +1,20 @@
 name: Kubernetes Chart Validation
 
 on:
-  # No branch filter: stacked chart PRs validate the same way as main.
+  # No branch filter: stacked chart PRs validate the same way as main. The
+  # path filter is the union of the two jobs' concerns; both jobs run
+  # whenever any of those paths change.
   pull_request:
     paths:
       - "deploy/helm/**"
       - "scripts/k8s/**"
       - "tests/test_k8s_chart_parity.py"
       - ".github/workflows/k8s-validate.yml"
+      - "Dockerfile"
+      - "docker/**"
+      - "src/medre/runtime/status_file.py"
+      - "src/medre/runtime/status_probe.py"
+      - "src/medre/cli/probe_commands.py"
   push:
     branches: [main]
     paths:
@@ -15,10 +22,16 @@ on:
       - "scripts/k8s/**"
       - "tests/test_k8s_chart_parity.py"
       - ".github/workflows/k8s-validate.yml"
+      - "Dockerfile"
+      - "docker/**"
+      - "src/medre/runtime/status_file.py"
+      - "src/medre/runtime/status_probe.py"
+      - "src/medre/cli/probe_commands.py"
   workflow_dispatch:
 
-# Chart validation proves rendering and schema conformance only; live
-# cluster qualification is a later, separate harness.
+# chart-validate proves rendering and schema conformance. kind-smoke
+# qualifies the same chart on an ephemeral real cluster under the
+# restricted Pod Security Standard with the repository's fake adapters.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -29,6 +42,15 @@ permissions:
 # Source and documentation files are UTF-8; do not inherit Windows CP1252.
 env:
   PYTHONUTF8: "1"
+  # Pinned kind smoke toolchain; renovate.json tracks every version and
+  # checksum pair below.
+  KIND_VERSION: "v0.33.0"
+  KIND_LINUX_AMD64_SHA256: "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d"
+  KIND_NODE_IMAGE: "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
+  KUBECTL_VERSION: "v1.37.0"
+  KUBECTL_LINUX_AMD64_SHA256: "6129359f4e1f3848a5572ccb0b26cf28b8ca08cef38c95a765b2f64a2c961a2f"
+  HELM_VERSION: "v3.22.2"
+  HELM_LINUX_AMD64_SHA256: "ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd"
 
 jobs:
   chart-validate:
@@ -49,3 +71,59 @@ jobs:
           uv run --no-sync python scripts/k8s/validate_chart.py
       - name: Run the offline chart parity tests
         run: uv run --no-sync python -m pytest tests/test_k8s_chart_parity.py -q
+
+  kind-smoke:
+    name: Ephemeral kind cluster smoke under restricted Pod Security
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned kind, kubectl, and helm with checksum verification
+        run: |
+          set -euo pipefail
+          download() {
+            curl --fail --silent --show-error --location --retry 3 --output "$2" "$1"
+          }
+          download "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/kind-linux-amd64" "$RUNNER_TEMP/kind"
+          echo "${KIND_LINUX_AMD64_SHA256}  ${RUNNER_TEMP}/kind" | sha256sum --check --strict -
+          chmod +x "$RUNNER_TEMP/kind"
+          sudo mv "$RUNNER_TEMP/kind" /usr/local/bin/kind
+          download "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" "$RUNNER_TEMP/kubectl"
+          echo "${KUBECTL_LINUX_AMD64_SHA256}  ${RUNNER_TEMP}/kubectl" | sha256sum --check --strict -
+          chmod +x "$RUNNER_TEMP/kubectl"
+          sudo mv "$RUNNER_TEMP/kubectl" /usr/local/bin/kubectl
+          download "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" "$RUNNER_TEMP/helm.tar.gz"
+          echo "${HELM_LINUX_AMD64_SHA256}  ${RUNNER_TEMP}/helm.tar.gz" | sha256sum --check --strict -
+          tar --extract --gzip --file "$RUNNER_TEMP/helm.tar.gz" --directory "$RUNNER_TEMP" linux-amd64/helm
+          sudo mv "$RUNNER_TEMP/linux-amd64/helm" /usr/local/bin/helm
+          kind --version
+          kubectl version --client
+          helm version --short
+      - name: Build the image through the shared CI build path
+        run: python3 scripts/docker/build.py --tag medre:ci --platform linux/amd64
+      - name: Create the ephemeral kind cluster
+        run: kind create cluster --name medre-smoke --image "$KIND_NODE_IMAGE" --wait 120s
+      - name: Load the image into the cluster
+        run: kind load docker-image medre:ci --name medre-smoke
+      - name: Generate the fake-adapter sample config from the image
+        run: docker run --rm medre:ci config sample > "$RUNNER_TEMP/medre-sample-config.yaml"
+      - name: Run the kind smoke harness
+        run: |
+          python3 scripts/k8s/kind_smoke.py \
+            --image medre:ci \
+            --chart deploy/helm/medre \
+            --config-file "$RUNNER_TEMP/medre-sample-config.yaml" \
+            --artifact-dir "$RUNNER_TEMP/kind-smoke-artifacts"
+      - name: Upload the failure evidence bundle
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: kind-smoke-failure-evidence
+          path: ${{ runner.temp }}/kind-smoke-artifacts
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Delete the ephemeral cluster
+        if: always()
+        run: kind delete cluster --name medre-smoke
