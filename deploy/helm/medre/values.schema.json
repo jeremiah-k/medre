@@ -78,7 +78,9 @@
           "name": {
             "type": "string",
             "minLength": 1,
-            "not": { "enum": ["MEDRE_HOME", "MEDRE_CONFIG", "MEDRE_STATUS_FILE"] }
+            "not": {
+              "enum": ["MEDRE_HOME", "MEDRE_CONFIG", "MEDRE_STATUS_FILE"]
+            }
           }
         }
       }
