@@ -472,7 +472,9 @@ def test_get_json_distinguishes_not_found_from_cluster_error(monkeypatch) -> Non
 def test_probe_json_rejects_verdict_inconsistent_with_exit_status() -> None:
     class KubectlStub:
         def exec_sh(self, pod, script):
-            return 1, '{"ok": true}', ""
+            # Everything agrees with exit 1 except `ok`, so the exit/ok
+            # comparison is the only reason the verdict can be rejected.
+            return 1, '{"ok": true, "mode": "readiness", "code": "status_stale"}', ""
 
     with pytest.raises(HarnessError, match="disagrees with exit status"):
         kind_smoke.probe_json(KubectlStub(), "bridge-0", "readiness")
@@ -777,11 +779,14 @@ class _ScenarioKubectl:
         self._events.append(name)
 
     def get_json(self, args, timeout=30.0):
-        self._event("read")
+        # The setup lookup happens before the observer exists; naming it
+        # distinctly keeps the scale-ordering assertion from being
+        # satisfied by this call alone.
+        self._event("setup-read")
         return _running_pod()
 
     def try_get_json(self, args, timeout=30.0, request_timeout=None):
-        self._event("read")
+        self._event("observer-read")
         if args[0] == "pvc":
             return {"metadata": {"name": args[1]}}
         if self._pod_reads:
@@ -853,15 +858,10 @@ def test_scenario_scale_zero_collects_the_terminating_exit(
         _pod_document(metadata__uid="pod-uid-2"),
         None,
     ]
-    statuses = [
-        {
-            "schema": kind_smoke.STATUS_SCHEMA,
-            "run_id": TEARDOWN_RUN_ID,
-            "phase": "stopped",
-        }
-    ]
+    # No status observations: the observed exit 0 alone proves the clean
+    # shutdown, so this test pins exactly that path.
     recorder, bundle, events, scenario = _teardown_scenario(
-        monkeypatch, tmp_path, pod_reads, statuses
+        monkeypatch, tmp_path, pod_reads, []
     )
     scenario()
     assert recorder.failures == []
@@ -874,10 +874,12 @@ def test_scenario_scale_zero_collects_the_terminating_exit(
     )
     assert (
         "scenario-6-rollover-scale | PASS | SIGTERM ends the runtime cleanly "
-        "(exit 0 or stopped heartbeat observed) | exit codes=[0] phases=['stopped']"
+        "(exit 0 or stopped heartbeat observed) | exit codes=[0] phases=[]"
     ) in recorder.lines
-    # The observer's first sample precedes the scale command itself.
-    assert events.index("read") < events.index("helm")
+    # The observer's baseline sample, not the setup lookup, precedes the
+    # scale command itself.
+    assert events.index("observer-read") < events.index("helm")
+    assert events.index("setup-read") < events.index("observer-read")
     staged = json.loads(bundle.files["scale-down-observations.json"])
     assert staged[-1]["gone"] is True
     assert any(entry.get("exit_code") == 0 for entry in staged)
