@@ -1015,6 +1015,49 @@ def test_probe_freshness_clock_samples_after_the_heartbeat_read(
     assert recorded["now"] == 1234.5
 
 
+def test_evaluator_samples_the_freshness_clock_after_the_status_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The real evaluator reads the file before it samples freshness."""
+    import types
+
+    import medre.runtime.status_probe as status_probe_module
+
+    events: list[str] = []
+    real_read = status_probe_module._read_status_bytes
+
+    def traced_read(path: Path):
+        events.append("read")
+        return real_read(path)
+
+    def traced_time() -> float:
+        events.append("clock")
+        return traced_time.now
+
+    traced_time.now = 1000.0
+    monkeypatch.setattr(status_probe_module, "_read_status_bytes", traced_read)
+    monkeypatch.setattr(
+        status_probe_module, "time", types.SimpleNamespace(time=traced_time)
+    )
+
+    current = _write_status(tmp_path, updated_at=995.0)
+    result = status_probe_module.evaluate_status_file(current, mode="liveness")
+    assert result.ok
+    assert result.age_seconds == pytest.approx(5.0)
+    assert events[0] == "read"
+    assert events[1:] == ["clock"]
+
+    # The order holds on the rejection path too: the read still precedes
+    # the clock sample that condemns the heartbeat.
+    events.clear()
+    traced_time.now = 1_000_000.0
+    stale = status_probe_module.evaluate_status_file(current, mode="liveness")
+    assert not stale.ok
+    assert stale.code == "status_stale"
+    assert events[0] == "read"
+    assert events[1:] == ["clock"]
+
+
 def test_evaluator_validates_caller_arguments(tmp_path: Path) -> None:
     p = _write_status(tmp_path)
     with pytest.raises(ValueError, match="max_age_seconds"):
