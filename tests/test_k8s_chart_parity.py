@@ -241,6 +241,34 @@ def test_headless_service_name_is_dns1035_safe() -> None:
     assert 'regexMatch "^[^a-z]"' in helper
 
 
+def test_schema_accepts_helm_injected_globals() -> None:
+    """A parent chart injecting globals must validate against this schema."""
+    schema = _load_json(CHART_DIR / "values.schema.json")
+    values = _with_operator_minimum(_load_yaml(CHART_DIR / "values.yaml"))
+    values["global"] = {"imageRegistry": "ghcr.io", "nested": {"key": "value"}}
+    _validate(schema, values)
+
+
+def test_schema_requires_integer_pod_identity_for_ownership_repair() -> None:
+    """The init container interpolates these ids, so they must be present."""
+    schema = _load_json(CHART_DIR / "values.schema.json")
+
+    missing_group = _with_operator_minimum(_load_yaml(CHART_DIR / "values.yaml"))
+    del missing_group["podSecurityContext"]["runAsGroup"]
+    with pytest.raises(jsonschema.ValidationError) as exc:
+        _validate(schema, missing_group)
+    assert "runAsGroup" in str(exc.value)
+
+    string_id = _with_operator_minimum(_load_yaml(CHART_DIR / "values.yaml"))
+    string_id["podSecurityContext"]["runAsUser"] = "1000"
+    with pytest.raises(jsonschema.ValidationError):
+        _validate(schema, string_id)
+
+    extra_fields = _with_operator_minimum(_load_yaml(CHART_DIR / "values.yaml"))
+    extra_fields["podSecurityContext"]["supplementalGroups"] = [40000]
+    _validate(schema, extra_fields)
+
+
 def test_validator_pins_both_validation_images_by_digest() -> None:
     script = (REPO_ROOT / "scripts" / "k8s" / "validate_chart.py").read_text(
         encoding="utf-8"

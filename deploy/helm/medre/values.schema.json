@@ -43,6 +43,11 @@
     },
     "nameOverride": { "type": "string" },
     "fullnameOverride": { "type": "string" },
+    "global": {
+      "type": "object",
+      "title": "Umbrella globals",
+      "description": "Reserved by Helm: a parent chart injecting globals must validate, so arbitrary nested keys are accepted."
+    },
     "config": {
       "type": "object",
       "title": "Configuration source",
@@ -237,7 +242,15 @@
       "minimum": 15,
       "description": "Keep above the configured drain and shutdown budgets with headroom."
     },
-    "podSecurityContext": { "type": "object" },
+    "podSecurityContext": {
+      "type": "object",
+      "required": ["runAsUser", "runAsGroup"],
+      "properties": {
+        "runAsUser": { "type": "integer" },
+        "runAsGroup": { "type": "integer" }
+      },
+      "description": "The ownership-repair init container and the pod security context interpolate these integer ids."
+    },
     "containerSecurityContext": { "type": "object" },
     "initChown": {
       "type": "object",
