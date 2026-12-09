@@ -9,10 +9,12 @@ not syntax.
 from __future__ import annotations
 
 import json
+import subprocess
 from typing import Any
 
 import pytest
 
+from scripts.k8s import kind_smoke
 from scripts.k8s.kind_smoke import (
     HarnessError,
     Recorder,
@@ -440,3 +442,34 @@ def test_write_artifacts_writes_named_files(tmp_path: Any) -> None:
 
 def test_cluster_state_args_cover_namespaced_resources() -> None:
     assert cluster_state_args() == ["get", "all,pvc,events", "-A", "-o", "wide"]
+
+
+def test_get_json_distinguishes_not_found_from_cluster_error(monkeypatch) -> None:
+    calls = []
+
+    def run(command, *, timeout):
+        calls.append(command)
+        return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(kind_smoke, "run_command", run)
+    kubectl = kind_smoke.Kubectl("example")
+    assert kubectl.try_get_json(["pod", "bridge-0"]) is None
+    assert "--ignore-not-found" in calls[0]
+
+    def unavailable(command, *, timeout):
+        return subprocess.CompletedProcess(
+            command, 1, stdout="", stderr="API unavailable"
+        )
+
+    monkeypatch.setattr(kind_smoke, "run_command", unavailable)
+    with pytest.raises(HarnessError, match="API unavailable"):
+        kubectl.try_get_json(["pod", "bridge-0"])
+
+
+def test_probe_json_rejects_verdict_inconsistent_with_exit_status() -> None:
+    class KubectlStub:
+        def exec_sh(self, pod, script):
+            return 1, '{"ok": true}', ""
+
+    with pytest.raises(HarnessError, match="disagrees with exit status"):
+        kind_smoke.probe_json(KubectlStub(), "bridge-0", "readiness")

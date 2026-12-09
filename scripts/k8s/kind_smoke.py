@@ -14,9 +14,8 @@ repository's SDK-free fake adapters and proves, in order:
 3. Data persistence: a marker written under /data survives a
    config-triggered pod replacement, and the replacement rolls the pod
    in ordered fashion back to Ready.
-4. Stale heartbeat fence: a predecessor container's `running` status
-   file on the surviving emptyDir cannot make the restarted container
-   pass its probes before its own run is live.
+4. Stale heartbeat fence: the replacement container rejects a replay of
+   its predecessor's fresh `running` status with the process checks enabled.
 5. Dependency outage without a liveness restart: not covered. The fake
    adapters report deterministic health and offer no honest failure
    injection for a steady-state `medre run`; the harness refuses to
@@ -39,6 +38,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shlex
 import subprocess
 import sys
 import threading
@@ -61,7 +61,6 @@ TERMINATION_DEADLINE_SECONDS = 90
 TERMINATION_GRACE_SECONDS = 45
 TERMINATION_SLACK_SECONDS = 15
 UNINSTALL_TIMEOUT_SECONDS = 120
-RESTART_OBSERVATION_SECONDS = 25
 SCENARIO_5_NAME = "scenario-5-dependency-outage"
 
 
@@ -399,14 +398,14 @@ class Kubectl:
 
     def try_get_json(self, args: list[str], timeout: float = 30.0) -> Any | None:
         proc = run_command(
-            self._base(["get", *args, "--output", "json"]), timeout=timeout
+            self._base(["get", *args, "--ignore-not-found", "--output", "json"]),
+            timeout=timeout,
         )
         if proc.returncode != 0:
-            return None
-        try:
-            return json.loads(proc.stdout)
-        except json.JSONDecodeError:
-            return None
+            raise HarnessError(
+                f"kubectl {' '.join(args)} failed: {proc.stderr.strip()[:300]}"
+            )
+        return json.loads(proc.stdout) if proc.stdout.strip() else None
 
     def exec_sh(
         self, pod: str, script: str, timeout: float = 30.0
@@ -459,7 +458,13 @@ def helm(args: list[str]) -> subprocess.CompletedProcess[str]:
     return run_command(args, timeout=HELM_TIMEOUT_SECONDS + 60.0)
 
 
-def probe_json(kubectl: Kubectl, pod: str, mode: str) -> dict[str, Any] | None:
+def probe_json(
+    kubectl: Kubectl,
+    pod: str,
+    mode: str,
+    *,
+    options: str = "",
+) -> dict[str, Any]:
     """Run the in-cluster probe with the default PID 1 fence.
 
     Exit 0 and exit 1 are both probe verdicts (pass and fail) and the
@@ -467,7 +472,7 @@ def probe_json(kubectl: Kubectl, pod: str, mode: str) -> dict[str, Any] | None:
     non-JSON stream, is an execution failure that carries the probe's
     stderr for diagnosis.
     """
-    code, stdout, stderr = kubectl.exec_sh(pod, f"medre probe {mode} --json")
+    code, stdout, stderr = kubectl.exec_sh(pod, f"medre probe {mode} --json {options}")
     if code not in (0, 1):
         raise HarnessError(
             f"medre probe {mode} exec failed (exit {code}): {stderr.strip()[:220]!r}"
@@ -479,9 +484,9 @@ def probe_json(kubectl: Kubectl, pod: str, mode: str) -> dict[str, Any] | None:
             f"medre probe {mode} produced no JSON verdict (exit {code}): "
             f"stdout={stdout[:120]!r} stderr={stderr.strip()[:180]!r}"
         ) from None
-    if not isinstance(document, dict) or "ok" not in document:
+    if not isinstance(document, dict) or document.get("ok") is not (code == 0):
         raise HarnessError(
-            f"medre probe {mode} verdict lacks probe fields: {stdout[:160]!r}"
+            f"medre probe {mode} verdict disagrees with exit status: {stdout[:160]!r}"
         )
     return document
 
@@ -736,7 +741,7 @@ def scenario_persistence_and_rollover(
     config_text: str,
     image: str,
     access_mode: str,
-) -> Path:
+) -> tuple[Path, str]:
     scenario = "scenario-3-persistence"
     marker = f"medre-smoke-{uuid.uuid4().hex}"
     code, stdout, stderr = kubectl.exec_sh(
@@ -860,7 +865,7 @@ def scenario_persistence_and_rollover(
         code == 0 and "present" in stdout,
         f"exit {code} out={stdout.strip()!r}",
     )
-    return upgrade_file
+    return upgrade_file, marker
 
 
 def scenario_stale_heartbeat_fence(
@@ -882,8 +887,14 @@ def scenario_stale_heartbeat_fence(
         raise HarnessError(
             "status file unreadable before the restart; cannot test the fence"
         )
-    predecessor_run_id = str(predecessor.get("run_id"))
-    predecessor_updated_at = float(predecessor.get("updated_at", 0.0))
+    predecessor_run_id = predecessor["run_id"]
+    if document.get("run_id") != predecessor_run_id:
+        raise HarnessError(
+            "readiness and the predecessor heartbeat identify different runs"
+        )
+    previous_pod = kubectl.get_json(["pod", pod])
+    previous_uid = pod_uid(previous_pod)
+    previous_restart_count = pod_restart_count(previous_pod)
 
     code, _, stderr = kubectl.exec_sh(pod, "kill -TERM 1")
     recorder.note(
@@ -899,7 +910,9 @@ def scenario_stale_heartbeat_fence(
         lambda: (
             lambda current: (
                 current
-                if pod_restart_count(current) >= 1 and container_started_epoch(current)
+                if pod_uid(current) == previous_uid
+                and pod_restart_count(current) > previous_restart_count
+                and container_started_epoch(current)
                 else None
             )
         )(kubectl.try_get_json(["pod", pod]) or {}),
@@ -913,57 +926,35 @@ def scenario_stale_heartbeat_fence(
         f"restartCount={pod_restart_count(pod_after_restart or {})} "
         f"startedAt={container_started_epoch(pod_after_restart or {})}",
     )
-    restarted_container_epoch = container_started_epoch(pod_after_restart or {}) or 0.0
-    recorder.require(
-        scenario,
-        "predecessor heartbeat predates the restarted container start",
-        predecessor_updated_at < restarted_container_epoch,
-        f"heartbeat updated_at={predecessor_updated_at:.1f} < container start="
-        f"{restarted_container_epoch:.1f}: the PID 1 fence rejects it, whatever "
-        "phase it carries",
+    # Replay the exact running observation inside the replacement container.
+    # This avoids sampling a race between two reads of the live status file.
+    replay_path = "/tmp/medre-smoke-predecessor.json"
+    payload = shlex.quote(json.dumps(predecessor))
+    code, _, _ = kubectl.exec_sh(pod, f"printf '%s' {payload} > {replay_path}")
+    if code != 0:
+        raise HarnessError("could not stage the predecessor heartbeat")
+    options = f"--status-file {replay_path} --max-age 120"
+    control = probe_json(
+        kubectl, pod, "readiness", options=options + " --no-process-check"
     )
-
-    attempts: list[dict[str, Any]] = []
-    ok_with_predecessor = False
-    not_ok_observations = 0
-    deadline = time.monotonic() + RESTART_OBSERVATION_SECONDS
-    while time.monotonic() < deadline and len(attempts) < 24:
-        live_document = kubectl.read_status_file(pod)
-        probe = probe_json(kubectl, pod, "readiness")
-        attempt: dict[str, Any] = {
-            "file_run_id": (live_document or {}).get("run_id"),
-            "file_phase": (live_document or {}).get("phase"),
-            "probe_ok": (probe or {}).get("ok"),
-        }
-        attempts.append(attempt)
-        if probe is not None and not probe.get("ok"):
-            not_ok_observations += 1
-        if (
-            probe is not None
-            and probe.get("ok")
-            and attempt["file_run_id"] == predecessor_run_id
-        ):
-            ok_with_predecessor = True
-        if attempt["probe_ok"] and attempt["file_run_id"] != predecessor_run_id:
-            break
-        time.sleep(0.5)
-    bundle.put("restart-attempts.json", json.dumps(attempts, indent=2, sort_keys=True))
-    recorder.note(
-        scenario,
-        f"observed {len(attempts)} probe attempts across the restart window; "
-        f"{not_ok_observations} failed while the container had not yet published its own heartbeat",
+    fenced = probe_json(kubectl, pod, "readiness", options=options)
+    bundle.put(
+        "restart-probe-verdicts.json",
+        json.dumps({"control": control, "fenced": fenced}, indent=2, sort_keys=True),
     )
     recorder.require(
         scenario,
-        "no probe passes on the predecessor heartbeat",
-        not ok_with_predecessor,
-        f"predecessor run_id={predecessor_run_id}; attempts={json.dumps(attempts)[:260]}",
+        "the predecessor heartbeat passes freshness and readiness without the process check",
+        control.get("ok") is True and control.get("run_id") == predecessor_run_id,
+        json.dumps(control, sort_keys=True)[:250],
     )
     recorder.require(
         scenario,
-        "restarted container does not pass probes before its own run is live",
-        not_ok_observations >= 1,
-        f"{not_ok_observations} failing probe observations during the restart window",
+        "the replacement rejects the same heartbeat at the container lifetime fence",
+        fenced.get("ok") is False
+        and fenced.get("run_id") == predecessor_run_id
+        and fenced.get("code") == "predates_container_start",
+        json.dumps(fenced, sort_keys=True)[:250],
     )
 
     ready, _, ready_elapsed = poll_until(
@@ -978,14 +969,13 @@ def scenario_stale_heartbeat_fence(
         f"Ready=True after {ready_elapsed:.1f}s",
     )
     final = probe_json(kubectl, pod, "readiness")
-    successor_run_id = ""
-    live = kubectl.read_status_file(pod)
-    if live:
-        successor_run_id = str(live.get("run_id"))
+    successor_run_id = final.get("run_id")
     recorder.require(
         scenario,
         "post-restart probe reports running on a new run",
-        bool(final and final.get("ok")) and successor_run_id != predecessor_run_id,
+        final.get("ok") is True
+        and isinstance(successor_run_id, str)
+        and successor_run_id != predecessor_run_id,
         f"run_id {predecessor_run_id} -> {successor_run_id}",
     )
 
@@ -1012,11 +1002,13 @@ def scenario_scale_zero_and_restore(
     config_file: str,
     image: str,
     access_mode: str,
+    marker: str,
 ) -> None:
     scenario = "scenario-6-rollover-scale"
 
     observations: list[dict[str, Any]] = []
     observer_stop = threading.Event()
+    observer_errors: list[str] = []
 
     def observe_teardown() -> None:
         """Watch the pod from before the apply until it disappears.
@@ -1026,7 +1018,15 @@ def scenario_scale_zero_and_restore(
         the terminated exit code while the pod object still exists.
         """
         while not observer_stop.is_set():
-            current = kubectl.try_get_json(["pod", pod])
+            try:
+                current = kubectl.try_get_json(["pod", pod])
+            except (
+                HarnessError,
+                json.JSONDecodeError,
+                subprocess.TimeoutExpired,
+            ) as exc:
+                observer_errors.append(str(exc))
+                return
             if current is None:
                 observations.append({"gone": True})
                 return
@@ -1080,6 +1080,8 @@ def scenario_scale_zero_and_restore(
         raise HarnessError(f"scale-to-zero upgrade failed: {proc.stderr.strip()[:400]}")
     observer.join(timeout=TERMINATION_DEADLINE_SECONDS + 30.0)
     observer_stop.set()
+    if observer_errors:
+        raise HarnessError(f"could not observe scale-down: {observer_errors[0]}")
     gone = bool(observations) and bool(observations[-1].get("gone"))
     teardown_elapsed = time.monotonic() - started
     bundle.put(
@@ -1107,8 +1109,9 @@ def scenario_scale_zero_and_restore(
     )
     recorder.require(
         scenario,
-        "SIGTERM ends the runtime cleanly (exit 0 or stopping heartbeat observed)",
-        all(exit_code == 0 for exit_code in exit_codes) and bool(exit_codes or phases),
+        "SIGTERM ends the runtime cleanly (exit 0 or stopped heartbeat observed)",
+        all(exit_code == 0 for exit_code in exit_codes)
+        and (bool(exit_codes) or "stopped" in phases),
         f"exit codes={sorted(set(exit_codes))} phases={sorted(set(phases))}",
     )
     if phases:
@@ -1169,7 +1172,7 @@ def scenario_scale_zero_and_restore(
     recorder.require(
         scenario,
         "data survives the scale-to-zero round trip",
-        code == 0 and stdout.strip().startswith("medre-smoke-"),
+        code == 0 and stdout.strip() == marker,
         f"exit {code} content={stdout.strip()[:60]!r}",
     )
 
@@ -1282,7 +1285,7 @@ def main(argv: list[str] | None = None) -> int:
             image=args.image,
             access_mode=args.access_mode,
         )
-        upgrade_file = scenario_persistence_and_rollover(
+        upgrade_file, marker = scenario_persistence_and_rollover(
             kubectl,
             recorder,
             names,
@@ -1306,6 +1309,7 @@ def main(argv: list[str] | None = None) -> int:
             chart=args.chart,
             config_file=str(upgrade_file),
             image=args.image,
+            marker=marker,
             access_mode=args.access_mode,
         )
     except HarnessError as error:
