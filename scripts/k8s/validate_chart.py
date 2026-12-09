@@ -29,6 +29,10 @@ import yaml
 HELM_IMAGE = "alpine/helm:4.3.3@sha256:7a67b35df96f2ebc295072d4748a82853224c8ea70eed5aaddc107482d0589ba"
 KUBECONFORM_IMAGE = "ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e"
 KUBECONFORM_VERSIONS = ("1.29.0", "1.32.0")
+# Vendored kubeconform schemas (see schemas/README.md): the same
+# standalone-strict objects the default upstream location serves, read
+# from a read-only mount so validation runs without network access.
+KUBECONFORM_SCHEMA_DIR = Path(__file__).resolve().parent / "schemas"
 RELEASE_NAME = "medre-val"
 # Schema-valid syntactic placeholder for digest-only variants; never used
 # to pull anything (helm template runs offline in a no-network container).
@@ -122,11 +126,13 @@ def _helm(
 def _kubeconform(
     out_dir: Path, target: str, version: str
 ) -> subprocess.CompletedProcess[str]:
-    mounts = [f"{out_dir}:/out"]
+    mounts = [f"{out_dir}:/out", f"{KUBECONFORM_SCHEMA_DIR}:/schemas:ro"]
     env = {"HOME": "/out"}
     args = [
         "-strict",
         "-summary",
+        "-schema-location",
+        "/schemas",
         "-kubernetes-version",
         version,
         target,

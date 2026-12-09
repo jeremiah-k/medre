@@ -289,6 +289,41 @@ def test_validator_pins_both_validation_images_by_digest() -> None:
         ), declaration.group(1)
 
 
+def test_vendored_kubeconform_schemas_cover_the_chart_kinds() -> None:
+    """Offline kubeconform needs a vendored schema for every chart kind."""
+    from scripts.k8s.validate_chart import (
+        KUBECONFORM_SCHEMA_DIR,
+        KUBECONFORM_VERSIONS,
+    )
+
+    # Mirror kubeconform's schema file naming: lowercase kind, then the
+    # group's first dot-separated segment and the apiVersion when the
+    # resource carries a group, e.g. StatefulSet in apps/v1 resolves to
+    # statefulset-apps-v1.json.
+    schema_names = set()
+    for template in (CHART_DIR / "templates").glob("*.yaml"):
+        for api_version, kind in re.findall(
+            r"^apiVersion:\s*(\S+)\nkind:\s*(\S+)",
+            template.read_text(encoding="utf-8"),
+            re.MULTILINE,
+        ):
+            group_parts = api_version.split("/")
+            suffix = "-" + group_parts[0].split(".")[0].lower()
+            if len(group_parts) > 1:
+                suffix += "-" + group_parts[1].lower()
+            schema_names.add(f"{kind.lower()}{suffix}.json")
+    assert schema_names, "chart templates must declare kinds"
+
+    for version in KUBECONFORM_VERSIONS:
+        version_dir = KUBECONFORM_SCHEMA_DIR / f"v{version}-standalone-strict"
+        assert version_dir.is_dir(), f"no vendored schemas for {version}"
+        for name in sorted(schema_names):
+            schema = version_dir / name
+            assert schema.is_file(), f"{name} has no vendored schema for {version}"
+            loaded = json.loads(schema.read_text(encoding="utf-8"))
+            assert loaded.get("type") == "object", schema
+
+
 @pytest.mark.parametrize(
     "delta",
     [
