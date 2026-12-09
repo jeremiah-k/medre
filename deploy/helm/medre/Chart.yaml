@@ -3,7 +3,7 @@ name: medre
 description: One writable state directory per bridge. Modular event communications runtime.
 type: application
 version: 0.1.0
-appVersion: "0.3.3"
+appVersion: "0.3.5"
 home: https://github.com/jeremiah-k/medre
 sources:
   - https://github.com/jeremiah-k/medre
