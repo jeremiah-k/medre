@@ -71,5 +71,8 @@ config:
           - home
         dest_adapters:
           - companion
+        # source_room names the room the reverse leg delivers into; the
+        # Matrix adapter refuses delivery without a target room.
+        source_room: "!meshcore:matrix.example.invalid"
         directionality: bidirectional
         enabled: true

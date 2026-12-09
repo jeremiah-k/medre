@@ -76,5 +76,8 @@ config:
           - home
         dest_adapters:
           - bridge
+        # source_room names the room the reverse leg delivers into; the
+        # Matrix adapter refuses delivery without a target room.
+        source_room: "!lxmf:matrix.example.invalid"
         directionality: bidirectional
         enabled: true

@@ -63,5 +63,10 @@ config:
           - home
         dest_adapters:
           - remote
+        # The Matrix adapter refuses delivery without a target room, so
+        # both legs need one named: dest_room carries the forward leg,
+        # source_room the reverse leg.
+        source_room: "!team-a:matrix-a.example.invalid"
+        dest_room: "!team-b:matrix-b.example.invalid"
         directionality: bidirectional
         enabled: true
