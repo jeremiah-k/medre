@@ -15,6 +15,7 @@ import stat
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal
 
@@ -132,20 +133,24 @@ def _as_schema_integer(value: Any) -> int | None:
     """Return *value* as an ``int`` when it is a JSON-Schema integer.
 
     Draft 2020-12 treats ``42`` and ``42.0`` as the same integer value, so
-    integral floats are accepted and normalized. Booleans and fractional or
+    integral decimal values are accepted and normalized. Booleans and fractional or
     non-finite numbers are rejected with ``None``.
     """
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
         return value
-    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+    if (
+        isinstance(value, Decimal)
+        and _is_finite_number(value)
+        and value == value.to_integral_value()
+    ):
         return int(value)
     return None
 
 
 def _is_finite_number(value: Any) -> bool:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
         return False
     try:
         return math.isfinite(value)
@@ -201,24 +206,26 @@ def _read_boottime_seconds() -> float | None:
 
 
 def _process_start_epoch(starttime_ticks: int, clk_tck: int) -> float | None:
-    """Estimate a process's start wall epoch from paired clock samples.
-
-    The boot-time and wall-clock samples are taken adjacently — boot first,
-    wall immediately after — so any sampling interval shifts the estimate
-    *later* than the true start. The lifetime fence rejects heartbeats older
-    than this epoch, and a later estimate can only widen that rejection;
-    sampling in the other order would estimate earlier and could accept a
-    predecessor's heartbeat.
-    """
-    boottime = _read_boottime_seconds()
-    if boottime is None:
-        return None
-    wall = time.time()
-    process_age = boottime - (starttime_ticks / clk_tck)
-    if process_age < 0.0:
-        # The clock pair straddled the process start; treat the start as now.
-        return wall
-    return wall - process_age
+    """Estimate a lower bound on process start from nearby clock samples."""
+    process_start = starttime_ticks / clk_tck
+    best_span = math.inf
+    epoch = None
+    for _ in range(3):
+        before = _read_boottime_seconds()
+        wall = time.time()
+        after = _read_boottime_seconds()
+        if before is None or after is None:
+            break
+        span = after - before
+        if after < process_start or not 0.0 <= span < best_span:
+            continue
+        # Boot time can only advance during the wall sample. Using the
+        # later boot reading avoids rejecting a valid heartbeat on delay.
+        epoch = wall - (after - process_start)
+        best_span = span
+        if span <= 1 / clk_tck:
+            break
+    return epoch
 
 
 def inspect_local_process(pid: int) -> ProcessObservation | None:
@@ -228,6 +235,9 @@ def inspect_local_process(pid: int) -> ProcessObservation | None:
     """
     if not _is_strict_int(pid) or pid < 1:
         return ProcessObservation(alive=False)
+
+    if os.name != "posix":
+        return None
 
     proc_root = Path("/proc")
     if proc_root.is_dir():
@@ -273,13 +283,9 @@ def inspect_local_process(pid: int) -> ProcessObservation | None:
                 start_epoch = None
         return ProcessObservation(alive=True, start_epoch=start_epoch)
 
-    if os.name == "posix":
-        alive = _pid_alive_via_signal(pid)
-        if alive is False:
-            return ProcessObservation(alive=False)
-        if alive is True:
-            return ProcessObservation(alive=True, start_epoch=None)
-        return None
+    alive = _pid_alive_via_signal(pid)
+    if alive is not None:
+        return ProcessObservation(alive=alive)
 
     return None
 
@@ -530,9 +536,11 @@ def evaluate_status_file(
 
     try:
         parsed = json.loads(
-            raw_bytes.decode("utf-8"), parse_constant=_reject_json_constant
+            raw_bytes.decode("utf-8"),
+            parse_float=Decimal,
+            parse_constant=_reject_json_constant,
         )
-    except (UnicodeError, ValueError, RecursionError):
+    except (UnicodeError, ValueError, RecursionError, InvalidOperation):
         return ProbeResult(
             ok=False,
             mode=mode,

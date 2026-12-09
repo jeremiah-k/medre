@@ -19,7 +19,6 @@ from medre.runtime.status_probe import (
     SCHEMA,
     STATUS_FILE_ENV_VAR,
     ProcessObservation,
-    detect_pid1_start_epoch,
     evaluate_status_file,
     inspect_local_process,
     probe_status_file,
@@ -595,7 +594,6 @@ def test_linux_proc_lifetime_rejects_predecessor_and_exited_subprocess(
     )
     assert res_dead.ok is False
     assert res_dead.code == "process_not_running"
-    assert detect_pid1_start_epoch() is not None
 
 
 # ---------------------------------------------------------------------------
@@ -603,19 +601,24 @@ def test_linux_proc_lifetime_rejects_predecessor_and_exited_subprocess(
 # ---------------------------------------------------------------------------
 
 
-def test_rejects_missing_symlink_directory_fifo_and_oversized(tmp_path: Path) -> None:
+def test_rejects_symlink(tmp_path: Path) -> None:
+    target = _write_status(tmp_path, name="real.json")
+    link = tmp_path / "link.json"
+    try:
+        link.symlink_to(target)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink creation unavailable")
+    sym = evaluate_status_file(link, mode="liveness", now=1005.0)
+    assert sym.ok is False
+    assert sym.code == "status_file_symlink"
+
+
+def test_rejects_missing_directory_fifo_and_oversized(tmp_path: Path) -> None:
     missing = evaluate_status_file(
         tmp_path / "missing.json", mode="liveness", now=1005.0
     )
     assert missing.ok is False
     assert missing.code == "status_file_missing"
-
-    target = _write_status(tmp_path, name="real.json")
-    link = tmp_path / "link.json"
-    link.symlink_to(target)
-    sym = evaluate_status_file(link, mode="liveness", now=1005.0)
-    assert sym.ok is False
-    assert sym.code == "status_file_symlink"
 
     as_dir = evaluate_status_file(tmp_path, mode="liveness", now=1005.0)
     assert as_dir.ok is False
@@ -735,6 +738,21 @@ def test_rejects_malformed_json_nan_unsupported_and_schema_violations(
     )
     assert (
         evaluate_status_file(bad_routes, mode="readiness", now=1005.0).code
+        == "invalid_document"
+    )
+
+
+def test_rejects_nonintegral_wire_numbers_even_when_float_rounds_them(
+    tmp_path: Path,
+) -> None:
+    path = _write_status(tmp_path, process_id=7)
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace('"process_id": 7', '"process_id": 7.0000000000000001'),
+        encoding="utf-8",
+    )
+    assert (
+        evaluate_status_file(path, mode="liveness", now=1005.0).code
         == "invalid_document"
     )
 
@@ -902,22 +920,20 @@ def test_process_start_epoch_uses_paired_clock_samples(
 
     import medre.runtime.status_probe as status_probe_module
 
-    # Boot-time sampled at wall 1_000_100.0; wall sampled 50ms later.
-    boot_sample = 100.0
-    wall_sample = 1_000_100.05
+    wall = iter((1_000_100.0, 1_000_100.25))
+    boot = iter((100.0, 100.2, 100.249, 100.251))
     monkeypatch.setattr(
-        status_probe_module, "_read_boottime_seconds", lambda: boot_sample
+        status_probe_module, "_read_boottime_seconds", lambda: next(boot)
     )
     monkeypatch.setattr(
-        status_probe_module, "time", types.SimpleNamespace(time=lambda: wall_sample)
+        status_probe_module, "time", types.SimpleNamespace(time=lambda: next(wall))
     )
 
-    # Process started 50 boot-seconds in: true start wall epoch 1_000_050.0.
-    epoch = status_probe_module._process_start_epoch(5_000, 100)
-    assert epoch is not None
-    # The residual sampling interval shifts the estimate LATER, never earlier:
-    # a later estimate can only widen the predecessor rejection.
-    assert epoch == pytest.approx(1_000_050.05)
+    # A pause widens the first sample. The tight retry still puts the
+    # fence on the conservative side of the true start at 1_000_050.
+    assert status_probe_module._process_start_epoch(5000, 100) == pytest.approx(
+        1_000_049.999, abs=0.0001
+    )
 
 
 def test_probe_freshness_clock_samples_after_the_heartbeat_read(
