@@ -390,6 +390,7 @@ monitoring.
 ## Docker Deployment
 
 Container deployment has one authoritative guide: [Docker](docker.md).
+Kubernetes deployment has one authoritative guide: [Kubernetes](kubernetes.md).
 
 ## Explicit Non-Guarantees
 
