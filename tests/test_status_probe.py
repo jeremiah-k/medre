@@ -643,7 +643,12 @@ def test_linux_proc_lifetime_rejects_predecessor_and_exited_subprocess(
         finally:
             if proc.stdin is not None:
                 proc.stdin.close()
-            proc.wait(timeout=5)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise
 
     # After the process exits, the same fresh file fails immediately.
     res_dead = evaluate_status_file(
@@ -941,7 +946,12 @@ def test_hidden_proc_metadata_falls_back_to_signal_existence(
         finally:
             if proc.stdin is not None:
                 proc.stdin.close()
-            proc.wait(timeout=5)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+                raise
 
     # After the process exits, hidden metadata plus a failed existence check
     # keep the observation dead through the same fallback.
