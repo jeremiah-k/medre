@@ -209,6 +209,28 @@
         "(?:@|version:\\s+|ref:\\s+v?)(?<currentValue>[0-9][^\\s]*)\\s+# renovate: datasource=(?<datasource>[a-z.-]+) depName=(?<depName>[^\\s]+)"
       ],
       "extractVersionTemplate": "^v?(?<version>.*)$"
+    },
+    {
+      "customType": "regex",
+      "description": "Digest-pinned alpine/helm chart validation image in the Docker-only chart validator",
+      "managerFilePatterns": ["/(^|/)scripts[/]k8s[/]validate_chart\\.py$/"],
+      "matchStrings": [
+        "alpine/helm:(?<currentValue>[0-9][^@\\s\"]+)@(?<currentDigest>sha256:[0-9a-f]+)"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "alpine/helm",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Digest-pinned kubeconform schema validation image in the Docker-only chart validator",
+      "managerFilePatterns": ["/(^|/)scripts[/]k8s[/]validate_chart\\.py$/"],
+      "matchStrings": [
+        "ghcr\\.io/yannh/kubeconform:(?<currentValue>v[0-9][^@\\s\"]+)@(?<currentDigest>sha256:[0-9a-f]+)"
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "ghcr.io/yannh/kubeconform",
+      "versioningTemplate": "docker"
     }
   ],
   "packageRules": [

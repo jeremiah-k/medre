@@ -73,6 +73,13 @@ lint:
       paths:
         - docs/schemas/**
         - .trunk/trunk
+    # Helm template files embed Go template control flow, so YAML parsers
+    # and formatters misread them. Checkov stays active on chart templates.
+    - linters:
+        - prettier
+        - yamllint
+      paths:
+        - deploy/helm/medre/templates/*.yaml
 actions:
   disabled:
     - trunk-announce

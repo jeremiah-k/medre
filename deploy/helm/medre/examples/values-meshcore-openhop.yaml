@@ -1,0 +1,78 @@
+# Example: Matrix to MeshCore over an openHop virtual companion sidecar.
+#
+# openHop owns the radio link and speaks TCP on localhost; MEDRE connects
+# to the co-located sidecar. openHop evicts a prior client when a second
+# client connects, so keep this release at one pod. Replace the image tags
+# and Matrix placeholders before installing.
+
+image:
+  # Pin a released tag or digest that contains `medre probe`.
+  tag: "replace-me"
+
+envFromSecrets:
+  - name: medre-meshcore-secrets
+    # Expected keys (create the Secret yourself):
+    #   MEDRE_ADAPTER__HOME__ACCESS_TOKEN
+    optional: false
+
+extraContainers:
+  # Replace with the openHop image your platform provides. The sidecar
+  # shares the pod network namespace, so MEDRE reaches it on loopback.
+  - name: openhop
+    image: "openhop-sidecar:replace-me"
+    securityContext:
+      runAsNonRoot: true
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop:
+          - ALL
+
+config:
+  source: configmap
+  create: true
+  key: config.yaml
+  inline: |
+    runtime:
+      name: meshcore-openhop-bridge
+      shutdown_timeout_seconds: 30
+
+    logging:
+      level: INFO
+      format: json
+
+    storage:
+      backend: sqlite
+      path: "{state}/medre.sqlite"
+
+    adapters:
+      matrix:
+        home:
+          enabled: true
+          homeserver: "https://matrix.example.invalid"
+          user_id: "@mesh-bot:matrix.example.invalid"
+          # Wired from the Secret: MEDRE_ADAPTER__HOME__ACCESS_TOKEN
+          access_token: ""
+          room_allowlist:
+            - "!meshcore:matrix.example.invalid"
+          encryption_mode: plaintext
+
+      meshcore:
+        companion:
+          enabled: true
+          connection_type: tcp
+          host: "127.0.0.1"
+          port: 5001
+          origin_label: openhop
+
+    routes:
+      matrix_meshcore_bridge:
+        source_adapters:
+          - home
+        dest_adapters:
+          - companion
+        # source_room names the room the reverse leg delivers into; the
+        # Matrix adapter refuses delivery without a target room.
+        source_room: "!meshcore:matrix.example.invalid"
+        directionality: bidirectional
+        enabled: true

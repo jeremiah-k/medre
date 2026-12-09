@@ -1,0 +1,22 @@
+{{- if .Values.networkPolicy.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "medre.fullname" . }}
+  labels:
+    {{- include "medre.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "medre.selectorLabels" . | nindent 6 }}
+  # MEDRE opens no inbound ports: deny all ingress by default.
+  ingress:
+    {{- toYaml .Values.networkPolicy.ingress | nindent 4 }}
+  # Default egress allows all IPv4 and IPv6 destinations; adapters need
+  # outbound connections to homeservers, radios, and relays.
+  policyTypes:
+    - Ingress
+    - Egress
+  egress:
+    {{- toYaml .Values.networkPolicy.egress | nindent 4 }}
+{{- end }}

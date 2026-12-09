@@ -1,0 +1,51 @@
+name: Kubernetes Chart Validation
+
+on:
+  # No branch filter: stacked chart PRs validate the same way as main.
+  pull_request:
+    paths:
+      - "deploy/helm/**"
+      - "scripts/k8s/**"
+      - "tests/test_k8s_chart_parity.py"
+      - ".github/workflows/k8s-validate.yml"
+  push:
+    branches: [main]
+    paths:
+      - "deploy/helm/**"
+      - "scripts/k8s/**"
+      - "tests/test_k8s_chart_parity.py"
+      - ".github/workflows/k8s-validate.yml"
+  workflow_dispatch:
+
+# Chart validation proves rendering and schema conformance only; live
+# cluster qualification is a later, separate harness.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+# Source and documentation files are UTF-8; do not inherit Windows CP1252.
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  chart-validate:
+    name: Helm lint, render, and kubeconform in pinned containers
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version-file: .tool-versions
+          python-version: "3.13"
+      - name: Validate the chart without installing Kubernetes tooling
+        run: |
+          uv sync --locked --extra dev
+          uv run --no-sync python scripts/k8s/validate_chart.py
+      - name: Run the offline chart parity tests
+        run: uv run --no-sync python -m pytest tests/test_k8s_chart_parity.py -q

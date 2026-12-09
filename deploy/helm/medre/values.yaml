@@ -1,0 +1,174 @@
+# Chart defaults for the canonical MEDRE Helm chart. One Helm release runs
+# one bridge with at most one writer on its state directory. Bare defaults
+# are intentionally not renderable: an operator must pin an image reference
+# that contains `medre probe` and provide a configuration source.
+
+replicaCount: 1
+
+image:
+  # Required: at least one of tag or digest. The chart never falls back to
+  # the appVersion tag. The first image containing `medre probe` has not
+  # been published yet, so no default tag exists here.
+  repository: ghcr.io/jeremiah-k/medre
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+  pullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+# Configuration source for /etc/medre. Either let the chart create a
+# ConfigMap or Secret from `inline`, or point `existingName` at an existing
+# one. The pod mounts the whole directory read-only at /etc/medre (no
+# subPath), so mounting a Secret or ConfigMap with extra keys works too.
+config:
+  source: configmap # configmap | secret
+  create: false
+  existingName: ""
+  key: config.yaml
+  inline: ""
+
+# MEDRE_ADAPTER__<TOKEN>__<FIELD> secrets arrive through envFrom only.
+envFromSecrets: []
+#  - name: medre-bridge-secrets
+#    optional: false
+
+# Non-secret environment overrides (MEDRE_LOG_LEVEL, TZ, ...).
+env: []
+#  - name: MEDRE_LOG_LEVEL
+#    value: INFO
+
+# Read-only secret file mounts (IRC CertFP, Meshtastic custom CA,
+# Reticulum config). Each entry becomes a Secret-backed volume mounted
+# read-only at mountPath.
+secretFiles: []
+#  - name: irc-certfp
+#    secretName: irc-certfp
+#    mountPath: /etc/medre/secrets/irc
+#    defaultMode: 256
+#    items: []
+#      # - key: tls_client_key
+#      #   path: tls_client_key
+
+# MEDRE keeps SQLite (WAL mode) and adapter flock leases in one writable
+# state directory, so at most one pod may mount it. Network filesystems
+# (ReadWriteMany) corrupt WAL shared-memory locks; they are rejected.
+persistence:
+  enabled: true
+  existingClaim: ""
+  storageClass: ""
+  size: 2Gi
+  # ReadWriteOncePod is the default where the CSI driver supports it.
+  # ReadWriteOnce is the documented fallback for single-owner setups such
+  # as kind; it permits several pods on one node.
+  accessModes:
+    - ReadWriteOncePod
+  keepOnDelete: true
+  # Use keepOnDelete, not helm.sh/resource-policy, to control claim retention.
+  annotations: {}
+
+# Status heartbeat for `medre probe`. The emptyDir is safe across
+# container restarts only because the probe fences a predecessor
+# container's file by comparing it to PID 1's start time.
+statusFile:
+  enabled: true
+  mountPath: /run/medre
+  filename: runtime.json
+
+probes:
+  enabled: true
+  # Startup budget = initialDelaySeconds + periodSeconds * failureThreshold.
+  # Keep it above the largest configured adapter start timeout with
+  # headroom; the default provides at least 180 seconds.
+  startup:
+    initialDelaySeconds: 2
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 36
+    maxAgeSeconds: 30
+  readiness:
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+    maxAgeSeconds: 30
+    # Opt in to stricter readiness: require runtime_health == healthy.
+    requireHealthy: false
+    # Require retained adapter health no older than N seconds; 0 disables.
+    maxHealthAgeSeconds: 0
+  liveness:
+    periodSeconds: 15
+    timeoutSeconds: 3
+    failureThreshold: 3
+    maxAgeSeconds: 45
+
+# MEDRE drains in-flight deliveries and stops adapters on SIGTERM; keep
+# this above the configured drain and shutdown budgets with headroom.
+terminationGracePeriodSeconds: 45
+
+# Pod Security Standards `restricted` posture. Changing these away from
+# the defaults breaks admission on restricted namespaces.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# Legacy CSI escape hatch for storage drivers that ignore fsGroup.
+# Enabling it relaxes PSS `restricted` (root initContainer); it is off by
+# default and requires an explicit image pin of its own.
+initChown:
+  enabled: false
+  image:
+    repository: busybox
+    tag: ""
+    digest: ""
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+# Default-deny ingress; MEDRE opens no inbound ports. Egress allows all
+# IPv4 and IPv6 destinations unless operator rules replace them.
+networkPolicy:
+  enabled: false
+  ingress: []
+  egress:
+    - {}
+
+serviceAccount:
+  create: false
+  name: ""
+  annotations: {}
+  automountServiceAccountToken: false
+
+# Sidecars such as openHop or rnsd, extra volumes and ports.
+extraContainers: []
+extraInitContainers: []
+extraVolumes: []
+extraVolumeMounts: []
+extraPorts: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+# checksum/config and the two selector labels are chart-owned.
+podAnnotations: {}
+podLabels: {}

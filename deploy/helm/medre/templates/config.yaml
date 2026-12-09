@@ -1,0 +1,29 @@
+{{- if .Values.config.create }}
+{{- if eq (trim .Values.config.inline) "" }}
+{{- fail "config.create is true but config.inline is empty: provide the medre config content" }}
+{{- end }}
+{{- if eq .Values.config.source "secret" }}
+# Secrets carry MEDRE credentials only when referenced through envFrom or
+# secretFiles; this Secret holds the non-public medre config itself.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ include "medre.configName" . | quote }}
+  labels:
+    {{- include "medre.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  {{ .Values.config.key | quote }}: |
+{{ .Values.config.inline | indent 4 }}
+{{- else }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "medre.configName" . | quote }}
+  labels:
+    {{- include "medre.labels" . | nindent 4 }}
+data:
+  {{ .Values.config.key | quote }}: |
+{{ .Values.config.inline | indent 4 }}
+{{- end }}
+{{- end }}
