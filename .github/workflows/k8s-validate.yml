@@ -9,6 +9,7 @@ on:
       - "deploy/helm/**"
       - "scripts/k8s/**"
       - "tests/test_k8s_chart_parity.py"
+      - "tests/test_k8s_kind_smoke_harness.py"
       - ".github/workflows/k8s-validate.yml"
       - "Dockerfile"
       - "docker/**"
@@ -21,6 +22,7 @@ on:
       - "deploy/helm/**"
       - "scripts/k8s/**"
       - "tests/test_k8s_chart_parity.py"
+      - "tests/test_k8s_kind_smoke_harness.py"
       - ".github/workflows/k8s-validate.yml"
       - "Dockerfile"
       - "docker/**"
@@ -69,8 +71,10 @@ jobs:
         run: |
           uv sync --locked --extra dev
           uv run --no-sync python scripts/k8s/validate_chart.py
-      - name: Run the offline chart parity tests
-        run: uv run --no-sync python -m pytest tests/test_k8s_chart_parity.py -q
+      - name: Run the offline chart and smoke harness tests
+        run: >-
+          uv run --no-sync python -m pytest -q
+          tests/test_k8s_chart_parity.py tests/test_k8s_kind_smoke_harness.py
 
   kind-smoke:
     name: Ephemeral kind cluster smoke under restricted Pod Security
