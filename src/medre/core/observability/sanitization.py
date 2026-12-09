@@ -71,6 +71,8 @@ _SECRET_KEY_REGEXES: tuple[str, ...] = (
     r"^auth_?token",
     r"^api_?key",
     r"^credentials?$",
+    r"^mnemonic$",
+    r"^proxy(?:_?url)?$",
     r"^session_?secret",
     r"^encryption_?key",
     r"^device_?key",
@@ -116,6 +118,8 @@ SECRET_FIELD_TOKENS: frozenset[str] = frozenset(
         "credential",
         "ble",
         "identity",
+        "mnemonic",
+        "proxy",
         # Plural forms:
         "keys",
         "credentials",
