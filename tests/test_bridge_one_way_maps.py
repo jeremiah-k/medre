@@ -152,6 +152,52 @@ def test_fixed_group_duplicate_source_is_rejected_before_prompting():
         )
 
 
+def test_replacement_inherits_main_route_labels_for_a_derived_group_it_creates():
+    first = draft_bridge(
+        CONFIG,
+        request(source_origin_label="Chat A name", dest_origin_label="Chat B name"),
+        paths=resolve(),
+    )
+    after = draft_bridge(
+        first.yaml,
+        request(
+            contexts=(("room α", "topic=0"),),
+            one_way_contexts=(("other room", "topic=1"),),
+            replace_route=True,
+        ),
+        paths=resolve(),
+    )
+    routes = routes_of(after.yaml)
+    assert routes["bridge"]["source_origin_label"] == "Chat A name"
+    assert routes["bridge_oneway"]["source_origin_label"] == "Chat A name"
+    assert routes["bridge_oneway"]["dest_origin_label"] == "Chat B name"
+    oneway_legs = plan_entry(after.plan, "bridge_oneway").legs
+    assert oneway_legs[0].source_origin_label == "Chat A name"
+    assert oneway_legs[0].source_origin_label_source == "route"
+
+
+def test_replacement_keeps_each_existing_group_labels():
+    first = draft_bridge(
+        CONFIG, request(one_way_contexts=ONE_WAY_CONTEXTS), paths=resolve()
+    )
+    data = parse_yaml_config(first.yaml)
+    data["routes"]["bridge"]["source_origin_label"] = "Main name"
+    data["routes"]["bridge_oneway"]["source_origin_label"] = "Announce name"
+    after = draft_bridge(
+        dump_yaml_config(data),
+        request(
+            contexts=MAIN_CONTEXTS,
+            one_way_contexts=ONE_WAY_CONTEXTS,
+            replace_route=True,
+            replace_derived_routes=True,
+        ),
+        paths=resolve(),
+    )
+    routes = routes_of(after.yaml)
+    assert routes["bridge"]["source_origin_label"] == "Main name"
+    assert routes["bridge_oneway"]["source_origin_label"] == "Announce name"
+
+
 def test_policy_and_labels_carry_into_both_groups():
     draft = draft_bridge(
         CONFIG,

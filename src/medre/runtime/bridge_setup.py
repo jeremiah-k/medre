@@ -348,6 +348,11 @@ class BridgeAuthoring:
             for field in ("source_origin_label", "dest_origin_label"):
                 value = getattr(request, field)
                 original = originals.get(group.route_id)
+                if original is None and group.route_id != request.route_id:
+                    # A group this replacement creates has no original of its
+                    # own; omitted labels keep the main route's attribution
+                    # instead of silently dropping it for the derived group.
+                    original = originals.get(request.route_id)
                 if value is None and request.replace_route:
                     # Omission means "keep" when editing, not "erase attribution".
                     value = original.get(field) if original is not None else None
