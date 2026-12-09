@@ -75,7 +75,11 @@
         "type": "object",
         "required": ["name"],
         "properties": {
-          "name": { "type": "string", "minLength": 1 }
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "not": { "enum": ["MEDRE_HOME", "MEDRE_CONFIG", "MEDRE_STATUS_FILE"] }
+          }
         }
       }
     },
@@ -130,7 +134,7 @@
         "accessModes": {
           "type": "array",
           "minItems": 1,
-          "uniqueItems": true,
+          "maxItems": 1,
           "items": {
             "type": "string",
             "enum": ["ReadWriteOnce", "ReadWriteOncePod"]
@@ -152,7 +156,7 @@
         "mountPath": { "type": "string", "pattern": "^/", "minLength": 1 },
         "filename": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*[.]json$",
           "minLength": 1
         }
       }

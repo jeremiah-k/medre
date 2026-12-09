@@ -7,8 +7,8 @@ metadata:
     {{- include "medre.labels" . | nindent 4 }}
 spec:
   replicas: {{ .Values.replicaCount }}
-  # OrderedReady enforces at-most-one semantics for ordinal 0: MEDRE keeps
-  # SQLite in WAL mode and adapter flock leases in one state directory.
+  # OrderedReady controls replacement of ordinal 0. Claim-level exclusion
+  # depends on the chosen access mode and storage driver.
   podManagementPolicy: OrderedReady
   serviceName: {{ include "medre.fullname" . }}-headless
   updateStrategy:
@@ -99,7 +99,7 @@ spec:
             {{- end }}
           {{- end }}
           {{- if .Values.probes.enabled }}
-          # Probes run `medre probe` (PR #652 contract): exit 0 pass,
+          # Probes run `medre probe` against the runtime heartbeat: exit 0 pass,
           # exit 1 fail. No --no-process-check, so each probe fences a
           # predecessor container's heartbeat against PID 1 start time.
           startupProbe:

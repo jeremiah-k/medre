@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import jsonschema
+import pytest
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -162,6 +163,30 @@ def test_schema_rejects_termination_grace_below_minimum() -> None:
         pass
     else:
         raise AssertionError("terminationGracePeriodSeconds 10 validated")
+
+
+@pytest.mark.parametrize(
+    ("section", "overrides"),
+    [
+        ("persistence", {"accessModes": ["ReadWriteOnce", "ReadWriteOncePod"]}),
+        ("statusFile", {"filename": "heartbeat.txt"}),
+    ],
+)
+def test_schema_rejects_incompatible_storage_and_probe_settings(section, overrides):
+    schema = _load_json(CHART_DIR / "values.schema.json")
+    values = _with_operator_minimum(_load_yaml(CHART_DIR / "values.yaml"))
+    values[section].update(overrides)
+    with pytest.raises(jsonschema.ValidationError):
+        _validate(schema, values)
+
+
+@pytest.mark.parametrize("name", ["MEDRE_HOME", "MEDRE_CONFIG", "MEDRE_STATUS_FILE"])
+def test_schema_reserves_environment_paths_managed_by_the_chart(name):
+    schema = _load_json(CHART_DIR / "values.schema.json")
+    values = _with_operator_minimum(_load_yaml(CHART_DIR / "values.yaml"))
+    values["env"] = [{"name": name, "value": "/tmp/example"}]
+    with pytest.raises(jsonschema.ValidationError):
+        _validate(schema, values)
 
 
 def test_defaults_keep_restricted_pod_security_and_writable_once() -> None:
