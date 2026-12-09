@@ -1073,10 +1073,10 @@ medre probe readiness --status-file /run/medre/runtime.json --json
 
 Modes and defaults:
 
-| Mode        | Passes when                                                                                  | Default max age |
-| ----------- | -------------------------------------------------------------------------------------------- | --------------- |
-| `liveness`  | Fresh heartbeat with phase `running` or `stopping`                                           | 45s             |
-| `startup`   | Fresh heartbeat with phase `running` and `adapters_started >= 1`                             | 30s             |
+| Mode        | Passes when                                                                                            | Default max age |
+| ----------- | ------------------------------------------------------------------------------------------------------ | --------------- |
+| `liveness`  | Fresh heartbeat with phase `running` or `stopping`                                                     | 45s             |
+| `startup`   | Fresh heartbeat with phase `running` and `adapters_started >= 1`                                       | 30s             |
 | `readiness` | Startup conditions, known healthy or degraded health, and known startup route counts with none blocked | 30s             |
 
 Readiness details:
