@@ -180,8 +180,10 @@ through render and apply.
 The chart limits `replicaCount` to 0 or 1 in its schema and fails the render
 on any other value: MEDRE keeps its SQLite database in WAL mode and adapter
 file-lock leases in one state directory, and a second writer corrupts both.
-The `StatefulSet` uses the `OrderedReady` pod management policy, so a
-replacement pod starts only after the previous one is gone.
+The `StatefulSet` uses `OrderedReady` for routine replacement. If the
+node is unreachable, confirm that the old MEDRE process has stopped or
+fence the node before replacing the pod. Force deletion removes the API
+object without waiting for confirmation that the process is gone.
 
 Keep one Helm release per bridge, with its own claim, config, and Secret.
 Never scale a release above one replica, and never point two releases or a
@@ -226,14 +228,17 @@ Adapter credentials travel through the environment only. Put
 `MEDRE_ADAPTER__<TOKEN>__<FIELD>` variables into a Secret and list the Secret
 under `envFromSecrets`; the pod receives them through `envFrom`, and the
 values in the MEDRE config stay placeholders. Any controller that produces
-standard Secret objects fits this path. The chart never places credentials in
-defaults, ConfigMaps, or rendered values.
+standard Secret objects fits this path. Helm stores `config.inline` and
+`env` in release metadata. Keep
+credentials out of those values, including when the chart creates a Secret
+for the config file.
 
 File-shaped inputs such as an IRC CertFP certificate and key, a private CA
 bundle for a Meshtastic WebSocket connection, or a Reticulum profile belong
 in Secrets mounted read-only through `secretFiles`; the LXMF example shows
-the profile mounted under `/etc/medre/secrets`. Set `defaultMode` to keep the
-files owner-readable only.
+the profile mounted under `/etc/medre/secrets`. Set restrictive file
+permissions and verify that the container user can read the files through
+the selected pod group.
 
 The MEDRE configuration itself mounts read-only at `/etc/medre/config.yaml`
 from either a chart-managed object (`config.create: true` with
@@ -249,8 +254,10 @@ explicitly after editing it:
 kubectl rollout restart statefulset/alice-medre --namespace medre-alice
 ```
 
-Rolling back a release redeploys the previous revision; it does not delete
-the claim or the state on it.
+Helm rollback restores the previous workload configuration. It leaves
+database changes in place and does not restore external Secrets. Check
+data compatibility and the selected claim before reverting an image or
+configuration.
 
 ## Stateful adapter provisioning
 
@@ -266,15 +273,15 @@ scaled to zero, so only one process ever touches it:
      --namespace medre-alice \
      --set replicaCount=0 \
      --reuse-values
-   kubectl get pod alice-medre-0 --namespace medre-alice --watch
+   kubectl wait --for=delete pod/alice-medre-0 \
+     --namespace medre-alice --timeout=120s
    ```
 
-   The pod terminates through MEDRE's graceful shutdown, which the cluster
-   test proves within the configured grace period.
+   Continue after the bridge pod has terminated. If the wait times out,
+   resolve ownership before attaching the claim to the maintenance pod.
 
-2. Run a temporary maintenance pod that mounts the same claim and the same
-   read-only config, with the same restricted security posture as the
-   bridge:
+2. Save the following as `alice-maintenance.yaml`. Use the same image,
+   claim, config, and Secret as the bridge:
 
    ```yaml
    apiVersion: v1
@@ -309,6 +316,9 @@ scaled to zero, so only one process ever touches it:
            readOnlyRootFilesystem: true
            capabilities:
              drop: ["ALL"]
+         envFrom:
+           - secretRef:
+               name: alice-bridge-secrets
          volumeMounts:
            - name: data
              mountPath: /data
@@ -328,7 +338,16 @@ scaled to zero, so only one process ever touches it:
          emptyDir: {}
    ```
 
-3. Run the adapter's provisioning commands inside that pod, following the
+3. Start the pod and open a shell:
+
+   ```bash
+   kubectl apply -f alice-maintenance.yaml
+   kubectl wait --for=condition=Ready pod/alice-maintenance \
+     --namespace medre-alice --timeout=120s
+   kubectl exec -it alice-maintenance --namespace medre-alice -- /bin/sh
+   ```
+
+   Run the adapter's provisioning commands inside that pod, following the
    [transport setup](transport-setup/README.md) guides. The commands come
    from the installed adapter distributions through the `medre adapter`
    namespace. For example, the Matrix guide provisions credentials with
@@ -340,7 +359,8 @@ scaled to zero, so only one process ever touches it:
 4. Delete the maintenance pod and scale the release back:
 
    ```bash
-   kubectl delete pod alice-maintenance --namespace medre-alice
+   kubectl delete pod alice-maintenance --namespace medre-alice \
+     --wait=true --timeout=120s
    helm upgrade alice deploy/helm/medre \
      --namespace medre-alice \
      --set replicaCount=1 \
