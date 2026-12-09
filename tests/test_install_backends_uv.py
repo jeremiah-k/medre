@@ -714,13 +714,15 @@ def test_source_cli_dispatches_for_scratch_interpreter(
     consent = ["--allow-in-place"] if kind == "venv" else []
     main(["sources", "overlay", str(tmp_path / "overlay.yaml"), *consent])
     assert len(calls) == 2
-    assert calls[0] == [*calls[1], "--dry-run"]
+    # The probe replays the real request resolver-only: --dry-run rides
+    # directly after the --python interpreter pair, the CLI appends --quiet.
+    assert calls[0] == [*calls[1][:5], "--dry-run", *calls[1][5:], "--quiet"]
     state = overlay.load_overlay_state()
     assert state["install"] == kind
     assert state["restore"] == baseline
     main(["sources", "restore", *consent])
     assert len(calls) == 4
-    assert calls[2] == [*calls[3], "--dry-run"]
+    assert calls[2] == [*calls[3][:5], "--dry-run", *calls[3][5:], "--quiet"]
     assert overlay.load_overlay_state()["restore"] is None
     assert overlay.load_overlay_state()["request"] == baseline
 
