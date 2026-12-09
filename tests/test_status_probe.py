@@ -915,35 +915,50 @@ def test_cli_probe_help_and_zero_heavy_imports_in_subprocess(tmp_path: Path) -> 
 async def test_run_uses_medre_status_file_env_and_cli_override(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    import asyncio
+    from types import SimpleNamespace
 
     import medre.cli.run_commands as run_mod
     from tests.helpers.cli import _run_cli_raw
-    from tests.helpers.compatibility_configs import CONFIG_FAKE_MULTI
 
-    config = tmp_path / "config.yaml"
-    config.write_text(CONFIG_FAKE_MULTI, encoding="utf-8")
     env_status = tmp_path / "env-runtime.json"
     monkeypatch.setenv("MEDRE_STATUS_FILE", str(env_status))
 
     observed_probe: dict[str, Any] = {}
 
-    async def inspect_then_stop(_app: Any, _shutdown_wake: asyncio.Event) -> None:
+    async def simulated_runtime(
+        _config_path: str | None,
+        _snapshot_path: str | None,
+        *,
+        status: Any,
+    ) -> None:
+        # The core-only lane installs no adapter distributions, so `_run`
+        # cannot start real transports here. Drive the heartbeat with a
+        # stand-in app the way the core-lane RuntimeStatusFile tests do, so
+        # this file stays free of compatibility-lane helpers. Initialize the
+        # output first like the real `_run_runtime` does after config load.
+        await status.initialize()
+        status.app = SimpleNamespace(
+            started_adapter_ids=("fake-a", "fake-b"),
+            live_health=None,
+            boot_summary=SimpleNamespace(runtime_health="healthy"),
+            route_eligibility=None,
+            startup_readiness=None,
+        )
+        await status.publish("running")
         for mode in ("startup", "readiness", "liveness"):
             out, err, code = _run_cli_raw("probe", mode, "--json")
             observed_probe[f"{mode}_code"] = code
             observed_probe[f"{mode}_err"] = err
             observed_probe[f"{mode}_doc"] = json.loads(out)
 
-    monkeypatch.setattr(run_mod, "_wait_for_run_shutdown", inspect_then_stop)
-    await run_mod._run(str(config))
+    monkeypatch.setattr(run_mod, "_run_runtime", simulated_runtime)
+    await run_mod._run(None)
 
     for mode in ("startup", "readiness", "liveness"):
         assert observed_probe[f"{mode}_code"] == 0, observed_probe[f"{mode}_err"]
         assert observed_probe[f"{mode}_doc"]["ok"] is True
         assert observed_probe[f"{mode}_doc"]["phase"] == "running"
-    assert observed_probe["readiness_doc"]["startup_routes_registered"] >= 1
-    assert observed_probe["readiness_doc"]["startup_routes_blocked"] == 0
+    assert observed_probe["startup_doc"]["adapters_started"] == 2
     assert json.loads(env_status.read_text(encoding="utf-8"))["phase"] == "stopped"
 
     # After clean shutdown, all three probe modes fail with phase_stopped.
@@ -957,11 +972,17 @@ async def test_run_uses_medre_status_file_env_and_cli_override(
     other_env_status = tmp_path / "untouched-env.json"
     monkeypatch.setenv("MEDRE_STATUS_FILE", str(other_env_status))
 
-    async def immediate_stop(_app: Any, _shutdown_wake: asyncio.Event) -> None:
-        return None
+    async def immediate_stop(
+        _config_path: str | None,
+        _snapshot_path: str | None,
+        *,
+        status: Any,
+    ) -> None:
+        # Initialize the output so `_run`'s final stopped publication lands.
+        await status.initialize()
 
-    monkeypatch.setattr(run_mod, "_wait_for_run_shutdown", immediate_stop)
-    await run_mod._run(str(config), status_path=str(cli_status))
+    monkeypatch.setattr(run_mod, "_run_runtime", immediate_stop)
+    await run_mod._run(None, status_path=str(cli_status))
     assert cli_status.is_file()
     assert not other_env_status.exists()
 

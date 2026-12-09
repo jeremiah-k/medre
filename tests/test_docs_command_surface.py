@@ -180,6 +180,7 @@ class TestParserCommandsDocumented:
         expected = {
             "run",
             "readiness",
+            "probe",
             "config",
             "paths",
             "version",
