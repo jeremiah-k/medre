@@ -168,6 +168,47 @@ readiness, native authorization, duplicate guards, and recipient receipt
 still require runtime/native evidence. An offline candidate does not mean the
 message will be delivered.
 
+## Relay some channels one way only
+
+`--map` pairs follow the selected `--direction`. To relay a channel one way
+within the same source/destination pair, add repeatable `--map-one-way` or
+`--map-reverse-only` flags. In both, the first context is on the source
+adapter and the second on the destination adapter:
+
+- `--map-one-way SOURCE_CONTEXT DEST_CONTEXT` relays from the source context
+  to the destination context only.
+- `--map-reverse-only SOURCE_CONTEXT DEST_CONTEXT` relays from the
+  destination context back to the source context only.
+
+The builder groups the mappings by direction and writes one ordinary route
+per group, all with the same endpoints, event policy, and origin labels: the
+`--map` pairs stay under `--route-id` with the selected direction, one-way
+pairs go to a separate `<route-id>_oneway` route (`source_to_dest`), and
+reverse-only pairs go to a `<route-id>_reverse` route (`dest_to_source`). A
+mapping cannot appear in two groups, and a group cannot repeat the selected
+direction (its mappings belong in `--map` instead). A structural problem
+inside the fixed flags themselves, such as the same source context repeated
+in `--map-one-way`, is reported before the context prompts start, because
+re-entering main pairs cannot repair it.
+
+For example, a Matrix ↔ Meshtastic bridge where `!announce:example.org`
+feeds Meshtastic channel `3` but nothing comes back:
+
+```bash
+medre config bridge --config connections.yaml --output bridge.yaml \
+  --source bot --dest node --direction bidirectional \
+  --map '!room:example.org' '0' \
+  --map-one-way '!announce:example.org' '3'
+```
+
+`medre routes plan` then shows `bridge` with forward and reverse legs and
+`bridge_oneway` with a single forward-only leg. To replace an existing
+derived group, review its contents and pass `--replace-derived-routes`
+along with `--replace-route` and the group's replacement mappings.
+Re-running a replacement without the one-way flags leaves the previous
+`<route-id>_oneway` route in the file — remove or edit it manually if it is
+no longer wanted.
+
 ## Safely change an existing guided bridge
 
 Use `--replace-route` with the ID of an existing _guided text_ route. The old
@@ -175,6 +216,16 @@ input file remains untouched and the new output must not exist. Advanced
 custom routes—priority, retry, extra policy, native structured destinations,
 or nonstandard fields—are rejected instead of silently flattened. Review the
 new route plan before using it.
+
+Moving a mapping between direction groups with `--map-one-way` or
+`--map-reverse-only` rewrites the affected mapping under a route ID derived
+from `--route-id` (`bridge` plus `_oneway` or `_reverse`). The mappings that
+stay in their group keep their route ID and expanded leg IDs. Pending
+deliveries and other durable work reference the expanded leg ID they were
+admitted under, so before migrating an existing bridge, compare
+`medre routes plan` on the revised file with the current plan and check
+`medre inspect work-status --storage-path STATE_FILE` for pending work
+first.
 
 ```bash
 medre config bridge --config bridge.yaml --output revised.yaml \
