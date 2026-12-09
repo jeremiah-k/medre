@@ -29,6 +29,10 @@ import yaml
 HELM_IMAGE = "alpine/helm:4.3.3@sha256:7a67b35df96f2ebc295072d4748a82853224c8ea70eed5aaddc107482d0589ba"
 KUBECONFORM_IMAGE = "ghcr.io/yannh/kubeconform:v0.8.0@sha256:faffaf43f95aa6425306e1ab8d6fcad72acb9049158f38e574c085ea1ec0f64e"
 KUBECONFORM_VERSIONS = ("1.29.0", "1.32.0")
+# Vendored kubeconform schemas (see schemas/README.md): the same
+# standalone-strict objects the default upstream location serves, read
+# from a read-only mount so validation runs without network access.
+KUBECONFORM_SCHEMA_DIR = Path(__file__).resolve().parent / "schemas"
 RELEASE_NAME = "medre-val"
 # Schema-valid syntactic placeholder for digest-only variants; never used
 # to pull anything (helm template runs offline in a no-network container).
@@ -43,6 +47,45 @@ class ValidationFailure(Exception):
     """Raised when a variant or assertion fails; carries a one-line reason."""
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """SafeLoader that refuses duplicate mapping keys instead of last-wins."""
+
+    def __init__(self, stream: str) -> None:
+        super().__init__(stream)
+        self._checked_mappings: set[yaml.MappingNode] = set()
+
+    def flatten_mapping(self, node: yaml.MappingNode) -> None:
+        if node not in self._checked_mappings:
+            seen: set[Any] = set()
+            merge_key = object()
+            for key_node, _ in node.value:
+                if key_node.tag == "tag:yaml.org,2002:merge":
+                    key = merge_key
+                else:
+                    key = self.construct_object(key_node)
+                try:
+                    duplicate = key in seen
+                except TypeError:
+                    raise ValueError(
+                        f"unhashable key at line {key_node.start_mark.line + 1}"
+                    ) from None
+                if duplicate:
+                    label = "'<<'" if key is merge_key else repr(key)
+                    raise ValueError(
+                        f"duplicate mapping key {label} at line {key_node.start_mark.line + 1}"
+                    )
+                seen.add(key)
+            self._checked_mappings.add(node)
+        super().flatten_mapping(node)
+
+
+def load_yaml_strict(text: str) -> Any:
+    """Load YAML mapping data, rejecting any duplicate mapping key."""
+    return yaml.load(
+        text, Loader=_UniqueKeyLoader
+    )  # nosec B506 - loader subclasses SafeLoader
+
+
 def _docker_base() -> list[str]:
     # Map the invoking user into the container so rendered output stays
     # host-owned. A host without POSIX user ids gets the container's own
@@ -52,6 +95,8 @@ def _docker_base() -> list[str]:
         "docker",
         "run",
         "--rm",
+        "--network",
+        "none",
         "--user",
         user,
         "--cap-drop",
@@ -100,13 +145,15 @@ def _helm(
 
 
 def _kubeconform(
-    out_dir: Path, target: str, version: str
+    out_dir: Path, target: str, version: str, schema_dir: Path
 ) -> subprocess.CompletedProcess[str]:
-    mounts = [f"{out_dir}:/out"]
+    mounts = [f"{out_dir}:/out", f"{schema_dir}:/schemas:ro"]
     env = {"HOME": "/out"}
     args = [
         "-strict",
         "-summary",
+        "-schema-location",
+        "/schemas",
         "-kubernetes-version",
         version,
         target,
@@ -116,7 +163,10 @@ def _kubeconform(
 
 def _load_yaml(path: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as stream:
-        data = yaml.safe_load(stream)
+        try:
+            data = load_yaml_strict(stream.read())
+        except (ValueError, yaml.YAMLError) as error:
+            raise ValidationFailure(f"{path}: {error}") from error
     return data if isinstance(data, dict) else {}
 
 
@@ -186,7 +236,14 @@ def _render(
         raise ValidationFailure(f"render {name} failed\n{tail}")
     docs: list[dict[str, Any]] = []
     for manifest in sorted(target.rglob("*.yaml")):
-        loaded = list(yaml.safe_load_all(manifest.read_text(encoding="utf-8")))
+        try:
+            loaded = list(
+                yaml.load_all(
+                    manifest.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader
+                )
+            )
+        except (ValueError, yaml.YAMLError) as error:
+            raise ValidationFailure(f"{manifest}: {error}") from error
         docs.extend(doc for doc in loaded if isinstance(doc, dict))
     if not docs:
         raise ValidationFailure(f"render {name} produced no manifests")
@@ -509,6 +566,12 @@ def main() -> int:
         action="store_true",
         help="Run lint, rejection checks and positive renders (skip kubeconform and structural assertions)",
     )
+    parser.add_argument(
+        "--schema-dir",
+        type=Path,
+        default=KUBECONFORM_SCHEMA_DIR,
+        help="Local directory holding the requested vVERSION-standalone-strict schema sets",
+    )
     options = parser.parse_args()
     versions = tuple(v.strip() for v in options.k8s_versions.split(",") if v.strip())
     if not versions and not options.render_only:
@@ -518,12 +581,38 @@ def main() -> int:
             file=sys.stderr,
         )
         return 2
+    schema_dir = options.schema_dir.resolve()
+    if not options.render_only:
+        missing = [
+            version
+            for version in versions
+            if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version)
+            or not (schema_dir / f"v{version}-standalone-strict").is_dir()
+        ]
+        if missing:
+            parser.error(
+                f"schema sets unavailable for {', '.join(missing)} in {schema_dir}; "
+                f"vendored versions: {', '.join(KUBECONFORM_VERSIONS)}"
+            )
     chart_dir: Path = options.chart.resolve()
     if not (chart_dir / "Chart.yaml").is_file():
         print(f"error: chart not found at {chart_dir}", file=sys.stderr)
         return 2
-    defaults = _load_yaml(chart_dir / "values.yaml")
     examples_dir = chart_dir / "examples"
+    try:
+        defaults = _load_yaml(chart_dir / "values.yaml")
+        examples = {
+            transport: _load_yaml(examples_dir / f"values-{transport}.yaml")
+            for transport in (
+                "chat-bridge",
+                "meshtastic-tcp",
+                "meshcore-openhop",
+                "lxmf-tcp",
+            )
+        }
+    except (OSError, ValidationFailure) as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
 
     out_dir = Path(tempfile.mkdtemp(prefix="medre-chart-validate-"))
     failures: list[str] = []
@@ -675,17 +764,17 @@ def main() -> int:
             ("init-chown", {"initChown": {"enabled": True, "image": {"tag": "1.37"}}}),
             (
                 "example-chat-bridge",
-                _load_yaml(examples_dir / "values-chat-bridge.yaml"),
+                examples["chat-bridge"],
             ),
             (
                 "example-meshtastic-tcp",
-                _load_yaml(examples_dir / "values-meshtastic-tcp.yaml"),
+                examples["meshtastic-tcp"],
             ),
             (
                 "example-meshcore-openhop",
-                _load_yaml(examples_dir / "values-meshcore-openhop.yaml"),
+                examples["meshcore-openhop"],
             ),
-            ("example-lxmf-tcp", _load_yaml(examples_dir / "values-lxmf-tcp.yaml")),
+            ("example-lxmf-tcp", examples["lxmf-tcp"]),
         ]
         for name, delta in variants:
             try:
@@ -846,7 +935,7 @@ def main() -> int:
             for name in renders:
                 rejected = False
                 for version in versions:
-                    proc = _kubeconform(out_dir, f"/out/{name}", version)
+                    proc = _kubeconform(out_dir, f"/out/{name}", version, schema_dir)
                     output = proc.stdout + proc.stderr
                     if (
                         proc.returncode != 0

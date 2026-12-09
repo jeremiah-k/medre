@@ -676,6 +676,28 @@ def evaluate_status_file(
                     "status heartbeat predates current process start",
                 )
 
+    if now is None:
+        # Freshness re-check on a fresh clock sample: a heartbeat whose age
+        # crossed the bound between the first sample and inspection must not
+        # pass on the pre-inspection read. Same boundaries, same codes.
+        current_now = time.time()
+        age_seconds = current_now - updated_at
+        health_age_seconds = (
+            current_now - health_observed_at if health_observed_at is not None else None
+        )
+        if age_seconds < -max_future_skew_seconds:
+            return _result(
+                False,
+                "status_timestamp_in_future",
+                "status heartbeat timestamp is ahead of local clock",
+            )
+        if age_seconds > effective_max_age:
+            return _result(
+                False,
+                "status_stale",
+                "status heartbeat is stale",
+            )
+
     # Mode-specific evaluation.
     if mode == "liveness":
         if phase == "running":
@@ -798,8 +820,11 @@ def probe_status_file(
 
     When *now* is not explicitly supplied, freshness is measured from a clock
     sample taken after the heartbeat is read, so a heartbeat published during
-    a slow read is never mistaken for a future timestamp. The lifetime fence
-    samples its clocks independently at inspection time.
+    a slow read is never mistaken for a future timestamp, and it is re-sampled
+    after process inspection with the same boundaries and verdict codes, so a
+    heartbeat that crossed its age bound during inspection cannot pass on the
+    pre-inspection read. A caller-supplied *now* pins the freshness verdict.
+    The lifetime fence samples its clocks independently at inspection time.
     """
     container_start_epoch = (
         detect_pid1_start_epoch() if check_process_lifetime else None

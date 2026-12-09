@@ -17,7 +17,8 @@ from typing import Any
 
 import jsonschema
 import pytest
-import yaml
+
+from scripts.k8s.validate_chart import load_yaml_strict
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CHART_DIR = REPO_ROOT / "deploy" / "helm" / "medre"
@@ -34,7 +35,7 @@ def _load_json(path: Path) -> Any:
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = load_yaml_strict(path.read_text(encoding="utf-8"))
     assert isinstance(data, dict), f"{path} must be a mapping"
     return data
 
@@ -288,6 +289,43 @@ def test_validator_pins_both_validation_images_by_digest() -> None:
         ), declaration.group(1)
 
 
+def test_vendored_kubeconform_schemas_cover_the_chart_kinds() -> None:
+    """Offline kubeconform needs a vendored schema for every chart kind."""
+    from scripts.k8s.validate_chart import (
+        KUBECONFORM_SCHEMA_DIR,
+        KUBECONFORM_VERSIONS,
+    )
+
+    # Mirror kubeconform's schema file naming: lowercase kind, then the
+    # group's first dot-separated segment and the apiVersion when the
+    # resource carries a group, e.g. StatefulSet in apps/v1 resolves to
+    # statefulset-apps-v1.json.
+    schema_names = set()
+    for template in (CHART_DIR / "templates").glob("*.yaml"):
+        for document in re.split(
+            r"(?m)^---[ \t]*(?:#.*)?$", template.read_text(encoding="utf-8")
+        ):
+            fields = dict(re.findall(r"(?m)^(apiVersion|kind):[ \t]*(\S+)", document))
+            if not {"apiVersion", "kind"} <= fields.keys():
+                continue
+            api_version, kind = fields["apiVersion"], fields["kind"]
+            group_parts = api_version.split("/")
+            suffix = "-" + group_parts[0].split(".")[0].lower()
+            if len(group_parts) > 1:
+                suffix += "-" + group_parts[1].lower()
+            schema_names.add(f"{kind.lower()}{suffix}.json")
+    assert schema_names, "chart templates must declare kinds"
+
+    for version in KUBECONFORM_VERSIONS:
+        version_dir = KUBECONFORM_SCHEMA_DIR / f"v{version}-standalone-strict"
+        assert version_dir.is_dir(), f"no vendored schemas for {version}"
+        for name in sorted(schema_names):
+            schema = version_dir / name
+            assert schema.is_file(), f"{name} has no vendored schema for {version}"
+            loaded = json.loads(schema.read_text(encoding="utf-8"))
+            assert loaded.get("type") == "object", schema
+
+
 @pytest.mark.parametrize(
     "delta",
     [
@@ -360,3 +398,55 @@ def test_validator_maps_a_container_user_without_posix_ids(monkeypatch):
     command = validator._docker_base()
     assert command[command.index("--user") + 1] == "1000:1000"
     assert "--cap-drop" in command and "no-new-privileges" in command
+
+
+def test_strict_yaml_load_rejects_duplicate_keys_at_any_depth():
+    from scripts.k8s.validate_chart import load_yaml_strict
+
+    with pytest.raises(ValueError, match="duplicate mapping key 'image'"):
+        load_yaml_strict("image:\n  tag: a\nimage:\n  tag: b\n")
+    with pytest.raises(ValueError, match="duplicate mapping key 'tag'"):
+        load_yaml_strict("image:\n  tag: a\n  tag: b\n")
+
+
+def test_validator_load_yaml_rejects_duplicate_keys(tmp_path):
+    from scripts.k8s import validate_chart as validator
+
+    path = tmp_path / "values.yaml"
+    path.write_text("image:\n  tag: a\nimage:\n  tag: b\n", encoding="utf-8")
+    with pytest.raises(validator.ValidationFailure, match="duplicate mapping key"):
+        validator._load_yaml(path)
+
+
+def test_validator_render_rejects_duplicate_keys_in_rendered_manifests(
+    tmp_path, monkeypatch
+):
+    import subprocess
+
+    from scripts.k8s import validate_chart as validator
+
+    rendered = tmp_path / "dup" / "resource.yaml"
+    rendered.parent.mkdir(parents=True)
+
+    def fake_helm(out_dir, chart_dir, args):
+        # _render empties the target before invoking helm, so the double
+        # writes the render output the way the container would.
+        rendered.write_text(
+            "kind: ConfigMap\nmetadata:\n  name: a\nmetadata:\n  name: b\n",
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(args, 0, "rendered one resource", "")
+
+    monkeypatch.setattr(validator, "_helm", fake_helm)
+    with pytest.raises(validator.ValidationFailure, match="duplicate mapping key"):
+        validator._render(tmp_path, CHART_DIR, "dup", {})
+
+
+def test_strict_yaml_preserves_merges_and_rejects_duplicate_merge_source_keys():
+    assert load_yaml_strict("image: {<<: {tag: base}, tag: release}") == {
+        "image": {"tag": "release"}
+    }
+    with pytest.raises(ValueError, match="duplicate mapping key 'tag'"):
+        load_yaml_strict("image: {<<: {tag: base, tag: repeated}}")
+    with pytest.raises(ValueError, match="unhashable key at line 2"):
+        load_yaml_strict("image:\n  ? [a, b]\n  : bad\n")

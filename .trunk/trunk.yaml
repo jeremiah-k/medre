@@ -73,6 +73,9 @@ lint:
       paths:
         - docs/schemas/**
         - .trunk/trunk
+    - linters: [prettier]
+      paths:
+        - scripts/k8s/schemas/v*-standalone-strict/*.json
     # Helm template files embed Go template control flow, so YAML parsers
     # and formatters misread them. Checkov stays active on chart templates.
     - linters:
