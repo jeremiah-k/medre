@@ -43,6 +43,26 @@ class ValidationFailure(Exception):
     """Raised when a variant or assertion fails; carries a one-line reason."""
 
 
+class _UniqueKeyLoader(yaml.SafeLoader):
+    """SafeLoader that refuses duplicate mapping keys instead of last-wins."""
+
+    def construct_mapping(self, node, deep: bool = False) -> dict[str, Any]:
+        seen: set[Any] = set()
+        for key_node, _value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if key in seen:
+                raise ValueError(f"duplicate mapping key {key!r}")
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def load_yaml_strict(text: str) -> Any:
+    """Load YAML mapping data, rejecting any duplicate mapping key."""
+    return yaml.load(
+        text, Loader=_UniqueKeyLoader
+    )  # nosec B506 - loader subclasses SafeLoader
+
+
 def _docker_base() -> list[str]:
     # Map the invoking user into the container so rendered output stays
     # host-owned. A host without POSIX user ids gets the container's own
@@ -116,7 +136,10 @@ def _kubeconform(
 
 def _load_yaml(path: Path) -> dict[str, Any]:
     with path.open("r", encoding="utf-8") as stream:
-        data = yaml.safe_load(stream)
+        try:
+            data = load_yaml_strict(stream.read())
+        except ValueError as error:
+            raise ValidationFailure(f"{path}: {error}") from error
     return data if isinstance(data, dict) else {}
 
 
@@ -186,7 +209,14 @@ def _render(
         raise ValidationFailure(f"render {name} failed\n{tail}")
     docs: list[dict[str, Any]] = []
     for manifest in sorted(target.rglob("*.yaml")):
-        loaded = list(yaml.safe_load_all(manifest.read_text(encoding="utf-8")))
+        try:
+            loaded = list(
+                yaml.load_all(
+                    manifest.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader
+                )
+            )
+        except ValueError as error:
+            raise ValidationFailure(f"{manifest}: {error}") from error
         docs.extend(doc for doc in loaded if isinstance(doc, dict))
     if not docs:
         raise ValidationFailure(f"render {name} produced no manifests")

@@ -17,7 +17,8 @@ from typing import Any
 
 import jsonschema
 import pytest
-import yaml
+
+from scripts.k8s.validate_chart import load_yaml_strict
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CHART_DIR = REPO_ROOT / "deploy" / "helm" / "medre"
@@ -34,7 +35,7 @@ def _load_json(path: Path) -> Any:
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = load_yaml_strict(path.read_text(encoding="utf-8"))
     assert isinstance(data, dict), f"{path} must be a mapping"
     return data
 
@@ -360,3 +361,45 @@ def test_validator_maps_a_container_user_without_posix_ids(monkeypatch):
     command = validator._docker_base()
     assert command[command.index("--user") + 1] == "1000:1000"
     assert "--cap-drop" in command and "no-new-privileges" in command
+
+
+def test_strict_yaml_load_rejects_duplicate_keys_at_any_depth():
+    from scripts.k8s.validate_chart import load_yaml_strict
+
+    with pytest.raises(ValueError, match="duplicate mapping key 'image'"):
+        load_yaml_strict("image:\n  tag: a\nimage:\n  tag: b\n")
+    with pytest.raises(ValueError, match="duplicate mapping key 'tag'"):
+        load_yaml_strict("image:\n  tag: a\n  tag: b\n")
+
+
+def test_validator_load_yaml_rejects_duplicate_keys(tmp_path):
+    from scripts.k8s import validate_chart as validator
+
+    path = tmp_path / "values.yaml"
+    path.write_text("image:\n  tag: a\nimage:\n  tag: b\n", encoding="utf-8")
+    with pytest.raises(validator.ValidationFailure, match="duplicate mapping key"):
+        validator._load_yaml(path)
+
+
+def test_validator_render_rejects_duplicate_keys_in_rendered_manifests(
+    tmp_path, monkeypatch
+):
+    import subprocess
+
+    from scripts.k8s import validate_chart as validator
+
+    rendered = tmp_path / "dup" / "resource.yaml"
+    rendered.parent.mkdir(parents=True)
+
+    def fake_helm(out_dir, chart_dir, args):
+        # _render empties the target before invoking helm, so the double
+        # writes the render output the way the container would.
+        rendered.write_text(
+            "kind: ConfigMap\nmetadata:\n  name: a\nmetadata:\n  name: b\n",
+            encoding="utf-8",
+        )
+        return subprocess.CompletedProcess(args, 0, "rendered one resource", "")
+
+    monkeypatch.setattr(validator, "_helm", fake_helm)
+    with pytest.raises(validator.ValidationFailure, match="duplicate mapping key"):
+        validator._render(tmp_path, CHART_DIR, "dup", {})
