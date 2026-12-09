@@ -324,7 +324,7 @@ class EnvProvenance:
 
         Secret detection is heuristic: any env var whose final segment
         (after the last ``__`` for adapter vars, or whose name for core
-        vars) matches ``TOKEN|SECRET|PASSWORD|KEY|AUTH|CREDENTIAL|BLE|IDENTITY``
+        vars) matches ``TOKEN|SECRET|PASSWORD|KEY|AUTH|CREDENTIAL|BLE|IDENTITY|MNEMONIC|PROXY``
         is redacted.
         """
         result: list[tuple[str, str]] = []

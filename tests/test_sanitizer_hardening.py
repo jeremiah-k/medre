@@ -432,3 +432,26 @@ class TestSanitizeForLogEdgeCases:
         result = sanitize_for_log(data)
         assert isinstance(result["callback"], str)
         assert "function" in result["callback"].lower()
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("mnemonic", "example recovery words only"),
+        ("proxy", "socks5h://example:private@example.invalid:1080"),
+        ("proxy_url", "http://example:private@example.invalid:8080"),
+    ],
+)
+def test_account_seed_and_proxy_credentials_are_redacted(field, value):
+    from medre.config.env import EnvProvenance
+    from medre.core.observability.sanitization import REDACTED_TOKEN
+    from medre.runtime.support_bundle import _redact
+
+    provenance = EnvProvenance()
+    name = f"MEDRE_ADAPTER__SESSION__{field.upper()}"
+    provenance.record(name, value, source_kind="instance")
+    assert provenance.redacted_items() == [(name, REDACTED_TOKEN)]
+    assert field not in sanitize_for_log({field: value})
+    assert _redact({"adapters": [{field: value}]}) == {
+        "adapters": [{field: REDACTED_TOKEN}]
+    }

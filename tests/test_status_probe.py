@@ -85,13 +85,18 @@ def test_resolve_probe_path_expands_home_from_the_environment_only(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("HOME", "/homes/bridge")
-    assert _resolve_probe_path("/abs/runtime.json") == Path("/abs/runtime.json")
+    # Expectations use each platform's normalized absolute form: on Windows a
+    # root-anchored path such as "/abs/runtime.json" is completed with the
+    # current drive by Path.absolute() and os.path.abspath alike, so a
+    # drive-less literal never matches there.
+    absolute = _resolve_probe_path("/abs/runtime.json")
+    assert os.path.isabs(absolute)
+    assert absolute == Path(os.path.abspath("/abs/runtime.json"))
     assert _resolve_probe_path("runtime.json") == Path("runtime.json").absolute()
-    assert _resolve_probe_path("~/runtime.json") == Path("/homes/bridge/runtime.json")
-    assert _resolve_probe_path("~/sub/runtime.json") == Path(
-        "/homes/bridge/sub/runtime.json"
-    )
-    assert _resolve_probe_path("~") == Path("/homes/bridge")
+    home = Path(os.path.abspath("/homes/bridge"))
+    assert _resolve_probe_path("~/runtime.json") == home / "runtime.json"
+    assert _resolve_probe_path("~/sub/runtime.json") == home / "sub" / "runtime.json"
+    assert _resolve_probe_path("~") == home
 
 
 def test_resolve_probe_path_rejects_account_lookup_forms(
