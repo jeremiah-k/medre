@@ -251,7 +251,7 @@
         "/(^|/)\\.github[/]workflows[/]k8s-validate\\.yml$/"
       ],
       "matchStrings": [
-        "KIND_NODE_IMAGE: \\\"kindest/node:v(?<currentValue>[0-9][^@\\\"]*)@(?<currentDigest>sha256:[0-9a-f]+)\\\""
+        "KIND_NODE_IMAGE: \\\"kindest/node:(?<currentValue>v[0-9][^@\\\"]*)@(?<currentDigest>sha256:[0-9a-f]+)\\\""
       ],
       "datasourceTemplate": "docker",
       "depNameTemplate": "kindest/node",

@@ -20,6 +20,8 @@ on:
       - "src/medre/cli/main.py"
       - "src/medre/cli/run_commands.py"
       - "src/medre/config/env.py"
+      - "src/medre/config/sample.py"
+      - ".github/adapter-compatibility.json"
       - "src/medre/runtime/run_session/**"
       - "src/medre/runtime/status_file.py"
       - "src/medre/runtime/status_probe.py"
@@ -41,6 +43,8 @@ on:
       - "src/medre/cli/main.py"
       - "src/medre/cli/run_commands.py"
       - "src/medre/config/env.py"
+      - "src/medre/config/sample.py"
+      - ".github/adapter-compatibility.json"
       - "src/medre/runtime/run_session/**"
       - "src/medre/runtime/status_file.py"
       - "src/medre/runtime/status_probe.py"
@@ -125,6 +129,13 @@ jobs:
         run: python3 scripts/docker/build.py --tag medre:ci --platform linux/amd64
       - name: Create the ephemeral kind cluster
         run: kind create cluster --name medre-smoke --image "$KIND_NODE_IMAGE" --wait 120s
+      - name: Collect kind diagnostics from a partial cluster
+        if: failure()
+        run: |
+          mkdir -p "$RUNNER_TEMP/kind-smoke-artifacts"
+          kind get logs --name medre-smoke > "$RUNNER_TEMP/kind-smoke-artifacts/kind-create-logs.txt" 2>&1 || true
+          kubectl get nodes -o wide > "$RUNNER_TEMP/kind-smoke-artifacts/nodes.txt" 2>&1 || true
+          kubectl describe nodes > "$RUNNER_TEMP/kind-smoke-artifacts/node-describe.txt" 2>&1 || true
       - name: Load the image into the cluster
         run: kind load docker-image medre:ci --name medre-smoke
       - name: Generate the fake-adapter sample config from the image
