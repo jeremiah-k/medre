@@ -302,11 +302,13 @@ def test_vendored_kubeconform_schemas_cover_the_chart_kinds() -> None:
     # statefulset-apps-v1.json.
     schema_names = set()
     for template in (CHART_DIR / "templates").glob("*.yaml"):
-        for api_version, kind in re.findall(
-            r"^apiVersion:\s*(\S+)\nkind:\s*(\S+)",
-            template.read_text(encoding="utf-8"),
-            re.MULTILINE,
+        for document in re.split(
+            r"(?m)^---[ \t]*(?:#.*)?$", template.read_text(encoding="utf-8")
         ):
+            fields = dict(re.findall(r"(?m)^(apiVersion|kind):[ \t]*(\S+)", document))
+            if not {"apiVersion", "kind"} <= fields.keys():
+                continue
+            api_version, kind = fields["apiVersion"], fields["kind"]
             group_parts = api_version.split("/")
             suffix = "-" + group_parts[0].split(".")[0].lower()
             if len(group_parts) > 1:
@@ -438,3 +440,13 @@ def test_validator_render_rejects_duplicate_keys_in_rendered_manifests(
     monkeypatch.setattr(validator, "_helm", fake_helm)
     with pytest.raises(validator.ValidationFailure, match="duplicate mapping key"):
         validator._render(tmp_path, CHART_DIR, "dup", {})
+
+
+def test_strict_yaml_preserves_merges_and_rejects_duplicate_merge_source_keys():
+    assert load_yaml_strict("image: {<<: {tag: base}, tag: release}") == {
+        "image": {"tag": "release"}
+    }
+    with pytest.raises(ValueError, match="duplicate mapping key 'tag'"):
+        load_yaml_strict("image: {<<: {tag: base, tag: repeated}}")
+    with pytest.raises(ValueError, match="unhashable key at line 2"):
+        load_yaml_strict("image:\n  ? [a, b]\n  : bad\n")

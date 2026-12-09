@@ -9,26 +9,11 @@ file names kubeconform's default template resolves through
 
 ## Source
 
-Upstream: <https://github.com/yannh/kubernetes-json-schema>, branch
-`master`, directories `v1.29.0-standalone-strict/` and
-`v1.32.0-standalone-strict/` (the same objects kubeconform's default
-`https://raw.githubusercontent.com/yannh/kubernetes-json-schema/master/...`
-location serves for `-kubernetes-version 1.29.0` / `1.32.0` under
-`-strict`). Only the kinds the chart renders are vendored: ConfigMap,
-Secret, Service, ServiceAccount, PersistentVolumeClaim, NetworkPolicy,
-and StatefulSet. A newly introduced chart kind fails validation with a
-missing-schema error until its schema is vendored here; the parity test
-`test_vendored_kubeconform_schemas_cover_the_chart_kinds` catches the
-drift offline.
+The schemas come from [kubernetes-json-schema at e62c03bd](https://github.com/yannh/kubernetes-json-schema/tree/e62c03bd5a52fd34ff6ac28d083e2a300e0ae7c1) and are distributed under the accompanying [Apache-2.0 license](LICENSE) and [upstream attribution](NOTICE). The vendored sets cover Kubernetes 1.29.0 and 1.32.0 and the chart's seven rendered resource kinds.
 
-## Refreshing
+To validate another version, supply `--schema-dir PATH --k8s-versions VERSION` with the corresponding local strict schema set. `--render-only` needs no schemas. The parity test checks literal resource headers in the templates. Validation of rendered variants checks the actual manifests.
 
-Re-download the changed schema files from the upstream directories
-above, naming them the way kubeconform resolves them (lowercase kind,
-then `-<group>` from the API group's first dot-separated segment when
-the apiVersion carries one, then `-<version>`), and update the
-checksums in this README. The upstream snapshot was taken on
-2026-12-09.
+When refreshing the snapshot, record the upstream revision and update the checksums below.
 
 ## Checksums (sha256)
 
