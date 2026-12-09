@@ -7,9 +7,13 @@ FROM scratch AS lxmf
 FROM scratch AS xmpp
 FROM scratch AS chatmail
 FROM scratch AS simplexchat
+FROM scratch AS telegram
+FROM scratch AS discord
+FROM scratch AS bitchat
+FROM scratch AS irc
 
 FROM python:3.15-slim-bookworm@sha256:498829c717b1e59fc42f0e7865eafe4e04ca0f70a3769d4ae70ba218df54507c AS runtime-base
-# Native runtime dependencies for the seven supported providers. Keep compilers
+# Native runtime dependencies for the supported providers. Keep compilers
 # and Git in the builder. Debian security updates are resolved during rebuilds.
 # hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -41,6 +45,10 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     --mount=type=bind,from=xmpp,rw,target=/sources/xmpp \
     --mount=type=bind,from=chatmail,rw,target=/sources/chatmail \
     --mount=type=bind,from=simplexchat,rw,target=/sources/simplexchat \
+    --mount=type=bind,from=telegram,rw,target=/sources/telegram \
+    --mount=type=bind,from=discord,rw,target=/sources/discord \
+    --mount=type=bind,from=bitchat,rw,target=/sources/bitchat \
+    --mount=type=bind,from=irc,rw,target=/sources/irc \
     /opt/venv/bin/python /core/docker/install_adapters.py
 RUN /opt/venv/bin/python /core/docker/verify.py --prepare
 
