@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import subprocess
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
@@ -553,6 +552,37 @@ def _scripted_reads(*documents: Any):
     return read_pod
 
 
+class _GatedStatusProbe:
+    """Status probes that fire only when the pod loop releases them.
+
+    Each stage is ``(gate, outcome)``: the probe serving that stage blocks
+    on the gate, signals that it has taken the released outcome, and then
+    returns the outcome document or raises the outcome exception. Gates are
+    sticky, so a release that lands before the probe arms still fires, and
+    every wait is bounded so a lost probe fails the assertion loudly
+    instead of hanging the observer.
+    """
+
+    def __init__(self, *stages: tuple[threading.Event | None, Any]) -> None:
+        self.gates = [gate for gate, _outcome in stages]
+        self._stages = list(stages)
+        self.picked = [threading.Event() for _ in self._stages]
+        self._next = 0
+
+    def read_status(self) -> Any:
+        index = self._next
+        if index >= len(self._stages):
+            return None
+        self._next += 1
+        gate, outcome = self._stages[index]
+        if gate is not None and not gate.wait(timeout=5.0):
+            return None
+        self.picked[index].set()
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+
 def _run_observer(
     read_pod,
     read_status=lambda: None,
@@ -644,69 +674,116 @@ def test_observe_scale_down_rejects_a_foreign_pod_generation(foreign) -> None:
     assert not any(entry.get("gone") for entry in observations)
 
 
+def _status_doc(phase: str) -> dict[str, Any]:
+    return {
+        "schema": kind_smoke.STATUS_SCHEMA,
+        "run_id": TEARDOWN_RUN_ID,
+        "phase": phase,
+    }
+
+
+def _release_gate(gate: threading.Event, picked: threading.Event, clock) -> float:
+    """Release one probe stage and stamp when the pod loop served it.
+
+    Returns the observer-clock value at the release, taken before the probe
+    picks the outcome up: causality on the shared fake clock orders every
+    downstream stamp at or after this value, regardless of thread timing.
+    """
+    gate.set()
+    released_at = round(clock(), 3)
+    assert picked.wait(timeout=5.0), "released probe stage never ran"
+    return released_at
+
+
 def test_observe_scale_down_records_phases_only_for_the_observed_run() -> None:
-    statuses = iter(
-        [
-            {
-                "schema": kind_smoke.STATUS_SCHEMA,
-                "run_id": "other-run",
-                "phase": "stopped",
-            },
-            {
-                "schema": kind_smoke.STATUS_SCHEMA,
-                "run_id": TEARDOWN_RUN_ID,
-                "phase": "stopping",
-            },
-            {
-                "schema": kind_smoke.STATUS_SCHEMA,
-                "run_id": TEARDOWN_RUN_ID,
-                "phase": "stopped",
-            },
-        ]
+    terminating = _terminating_pod()
+    terminated = _terminated_pod(0)
+    script = [_running_pod(), _running_pod(), terminating, terminated]
+
+    other_run = {
+        "schema": kind_smoke.STATUS_SCHEMA,
+        "run_id": "other-run",
+        "phase": "stopped",
+    }
+    fake = _FakeClock()
+    releases: dict[str, float] = {}
+    probe = _GatedStatusProbe(
+        (None, other_run),
+        (threading.Event(), _status_doc("stopping")),
+        (threading.Event(), _status_doc("stopped")),
     )
 
-    def read_status():
-        return next(statuses, None)
+    def read_pod() -> Any:
+        doc = script.pop(0) if script else None
+        if doc is terminating:
+            releases["terminating"] = _release_gate(
+                probe.gates[1], probe.picked[1], fake.monotonic
+            )
+        elif doc is terminated:
+            releases["terminated"] = _release_gate(
+                probe.gates[2], probe.picked[2], fake.monotonic
+            )
+        return doc
 
     observations, errors, _ = _run_observer(
-        _scripted_reads(*([_running_pod()] * 20)),
-        read_status,
-        clock=time.monotonic,
-        sleep=time.sleep,
-        poll_interval=0.02,
-        status_interval=0.02,
+        read_pod, probe.read_status, clock=fake.monotonic, sleep=fake.sleep
     )
     assert errors == []
-    assert [entry["phase"] for entry in observations if "phase" in entry] == [
-        "stopping",
-        "stopped",
-    ]
+    assert any(entry.get("terminating") for entry in observations)
+
+    # The predecessor's heartbeat is filtered: only the observed run's
+    # phases are recorded, in observation order, and the gone marker still
+    # stages last, which is what teardown reads back.
+    phases = [entry for entry in observations if "phase" in entry]
+    assert [entry["phase"] for entry in phases] == ["stopping", "stopped"]
+    gone = observations[-1]
+    assert gone.get("gone") is True
+
+    # Each phase record is tied to the pod event that released its probe:
+    # the stopping heartbeat is probed after the terminating object was
+    # served and before the terminated object was served; the stopped
+    # heartbeat after that, and before the gone marker.
+    assert releases["terminating"] <= phases[0]["t"] <= releases["terminated"]
+    assert releases["terminated"] <= phases[1]["t"] <= gone["t"]
 
 
 def test_observe_scale_down_tolerates_status_probe_failures() -> None:
-    probes = {"count": 0}
+    terminating = _terminating_pod()
+    terminated = _terminated_pod(0)
+    script = [_running_pod(), _running_pod(), terminating, terminated]
 
-    def read_status():
-        probes["count"] += 1
-        if probes["count"] == 1:
-            raise RuntimeError("exec against the dying container failed")
-        return {
-            "schema": kind_smoke.STATUS_SCHEMA,
-            "run_id": TEARDOWN_RUN_ID,
-            "phase": "stopped",
-        }
+    fake = _FakeClock()
+    releases: dict[str, float] = {}
+    probe = _GatedStatusProbe(
+        (threading.Event(), RuntimeError("exec against the dying container failed")),
+        (threading.Event(), _status_doc("stopped")),
+    )
+
+    def read_pod() -> Any:
+        doc = script.pop(0) if script else None
+        if doc is terminating:
+            releases["terminating"] = _release_gate(
+                probe.gates[0], probe.picked[0], fake.monotonic
+            )
+        elif doc is terminated:
+            releases["terminated"] = _release_gate(
+                probe.gates[1], probe.picked[1], fake.monotonic
+            )
+        return doc
 
     observations, errors, _ = _run_observer(
-        _scripted_reads(*([_running_pod()] * 20)),
-        read_status,
-        clock=time.monotonic,
-        sleep=time.sleep,
-        poll_interval=0.02,
-        status_interval=0.02,
+        read_pod, probe.read_status, clock=fake.monotonic, sleep=fake.sleep
     )
     assert errors == []
-    phases = [entry["phase"] for entry in observations if "phase" in entry]
-    assert phases and set(phases) == {"stopped"}
+
+    # The failed probe leaves no record and the next probe still lands,
+    # probed after the terminated object was served and before the gone
+    # marker.
+    phases = [entry for entry in observations if "phase" in entry]
+    assert [entry["phase"] for entry in phases] == ["stopped"]
+    gone = observations[-1]
+    assert gone.get("gone") is True
+    assert releases["terminated"] <= phases[0]["t"] <= gone["t"]
 
 
 def test_observe_scale_down_records_the_clock_baseline_for_measurement() -> None:
