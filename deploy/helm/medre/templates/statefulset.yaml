@@ -20,6 +20,9 @@ spec:
     metadata:
       labels:
         {{- include "medre.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
       annotations:
         {{- if .Values.config.create }}
         # MEDRE reads its config once at startup; a changed inline config
