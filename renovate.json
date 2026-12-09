@@ -231,6 +231,55 @@
       "datasourceTemplate": "docker",
       "depNameTemplate": "ghcr.io/yannh/kubeconform",
       "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Checksum-pinned kind release binary in the kind smoke workflow",
+      "managerFilePatterns": [
+        "/(^|/)\\.github[/]workflows[/]k8s-validate\\.yml$/"
+      ],
+      "matchStrings": [
+        "KIND_VERSION: \\\"(?<currentValue>v[0-9][^\\\"]*)\\\"[\\s\\S]*?KIND_LINUX_AMD64_SHA256: \\\"(?<currentDigest>[0-9a-f]{64})\\\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "kubernetes-sigs/kind"
+    },
+    {
+      "customType": "regex",
+      "description": "Digest-pinned kindest/node cluster image in the kind smoke workflow",
+      "managerFilePatterns": [
+        "/(^|/)\\.github[/]workflows[/]k8s-validate\\.yml$/"
+      ],
+      "matchStrings": [
+        "KIND_NODE_IMAGE: \\\"kindest/node:(?<currentValue>v[0-9][^@\\\"]*)@(?<currentDigest>sha256:[0-9a-f]+)\\\""
+      ],
+      "datasourceTemplate": "docker",
+      "depNameTemplate": "kindest/node",
+      "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Checksum-pinned kubectl release binary in the kind smoke workflow",
+      "managerFilePatterns": [
+        "/(^|/)\\.github[/]workflows[/]k8s-validate\\.yml$/"
+      ],
+      "matchStrings": [
+        "KUBECTL_VERSION: \\\"(?<currentValue>v[0-9][^\\\"]*)\\\"[\\s\\S]*?KUBECTL_LINUX_AMD64_SHA256: \\\"(?<currentDigest>[0-9a-f]{64})\\\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "kubernetes/kubernetes"
+    },
+    {
+      "customType": "regex",
+      "description": "Checksum-pinned helm release binary in the kind smoke workflow",
+      "managerFilePatterns": [
+        "/(^|/)\\.github[/]workflows[/]k8s-validate\\.yml$/"
+      ],
+      "matchStrings": [
+        "HELM_VERSION: \\\"(?<currentValue>v[0-9][^\\\"]*)\\\"[\\s\\S]*?HELM_LINUX_AMD64_SHA256: \\\"(?<currentDigest>[0-9a-f]{64})\\\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "helm/helm"
     }
   ],
   "packageRules": [
