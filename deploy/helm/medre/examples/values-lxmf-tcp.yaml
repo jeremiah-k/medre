@@ -2,9 +2,14 @@
 #
 # LXMF keeps its 64-byte identity, router state, and Reticulum stamp
 # cache under the state directory, so the PVC persists them across
-# restarts. The TCPClientInterface itself lives in the Reticulum profile
-# config, provided here as a read-only Secret file mount. Replace every
-# placeholder hostname and the image tag before installing.
+# restarts. The Reticulum profile lives on the PVC at
+# /data/state/reticulum because Reticulum writes storage and caches
+# beside its config file. The read-only Secret mount below stays the
+# provisioning input: before the first steady-state rollout, run a
+# maintenance pod (replicaCount=0) that creates /data/state/lxmf and
+# /data/state/reticulum and copies the mounted config file to
+# /data/state/reticulum/config. Replace every placeholder hostname and
+# the image tag before installing.
 
 image:
   # Pin a released tag or digest that contains `medre probe`.
@@ -12,12 +17,8 @@ image:
 
 envFromSecrets:
   - name: medre-lxmf-secrets
-    # Expected keys (create the Secret yourself):
+    # Expected key (create the Secret yourself):
     #   MEDRE_ADAPTER__HOME__ACCESS_TOKEN
-    #   MEDRE_ADAPTER__LXMF_BRIDGE__STORAGE_PATH=/data/state/lxmf
-    #   MEDRE_ADAPTER__LXMF_BRIDGE__IDENTITY_PATH=/data/state/lxmf/bridge.identity
-    #   MEDRE_ADAPTER__LXMF_BRIDGE__DISPLAY_NAME=bridge
-    #   MEDRE_ADAPTER__LXMF_BRIDGE__RETICULUM_CONFIG_PATH=/etc/medre/secrets/reticulum/config
     optional: false
 
 secretFiles:
@@ -62,10 +63,17 @@ config:
         bridge:
           enabled: true
           connection_type: reticulum
-          # Storage, identity, display name, and the Reticulum profile
-          # path are wired from the Secret via MEDRE_ADAPTER__ env keys;
-          # see the envFromSecrets comment above. The profile's
-          # [[TCP Client Interface]] section points at the remote node:
+          # The env token follows the instance name (BRIDGE), and these
+          # paths are validated at config load, before MEDRE_ADAPTER__
+          # env overrides apply, so they are wired here rather than
+          # through the Secret. The LXMF identity file generates as
+          # .medre-identity under storage_path on the PVC.
+          storage_path: /data/state/lxmf
+          reticulum_config_dir: /data/state/reticulum
+          display_name: bridge
+          # The profile config copied in the provisioning step must carry
+          # the [[TCP Client Interface]] section pointing at the remote
+          # node:
           #   interface_enabled = Yes
           #   target_host = reticulum.example.invalid
           #   target_port = 4242
