@@ -936,9 +936,7 @@ def test_probe_freshness_clock_samples_after_the_heartbeat_read(
     if Path("/proc/1/stat").is_file():
         fresh_epoch = status_probe_module.detect_pid1_start_epoch()
         assert fresh_epoch is not None
-        assert recorded["container_start_epoch"] == pytest.approx(
-            fresh_epoch, abs=1.0
-        )
+        assert recorded["container_start_epoch"] == pytest.approx(fresh_epoch, abs=1.0)
     else:
         assert recorded["container_start_epoch"] is None
     assert recorded["process_inspector"] is status_probe_module.inspect_local_process
