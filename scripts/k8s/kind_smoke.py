@@ -238,13 +238,10 @@ def pod_restart_count(pod: dict[str, Any]) -> int:
 
 
 def terminated_exit_code(pod: dict[str, Any]) -> int | None:
-    status = _medre_container_status(pod)
-    # A first-instance termination reports through state; a container that
-    # was replaced by an in-pod restart reports through lastState.
-    for source in (status.get("state", {}), status.get("lastState", {})):
-        terminated = source.get("terminated")
-        if isinstance(terminated, dict) and "exitCode" in terminated:
-            return int(terminated["exitCode"])
+    """Exit code of the current container, never a preceding restart."""
+    terminated = _medre_container_status(pod).get("state", {}).get("terminated")
+    if isinstance(terminated, dict) and "exitCode" in terminated:
+        return int(terminated["exitCode"])
     return None
 
 
@@ -320,7 +317,7 @@ def poll_until(
         elapsed = clock() - start
         if elapsed >= deadline_seconds:
             return False, value, elapsed
-        sleep(interval_seconds)
+        sleep(min(interval_seconds, deadline_seconds - elapsed))
 
 
 # ---------------------------------------------------------------------------
@@ -484,7 +481,13 @@ def probe_json(
             f"medre probe {mode} produced no JSON verdict (exit {code}): "
             f"stdout={stdout[:120]!r} stderr={stderr.strip()[:180]!r}"
         ) from None
-    if not isinstance(document, dict) or document.get("ok") is not (code == 0):
+    if (
+        not isinstance(document, dict)
+        or document.get("ok") is not (code == 0)
+        or document.get("mode") != mode
+        or not isinstance(document.get("code"), str)
+        or (document["code"] == "ok") != (code == 0)
+    ):
         raise HarnessError(
             f"medre probe {mode} verdict disagrees with exit status: {stdout[:160]!r}"
         )
@@ -769,11 +772,11 @@ def scenario_persistence_and_rollover(
         current = kubectl.try_get_json(["pod", pod])
         if current is None:
             return None
+        if pod_uid(current) and pod_uid(current) != uid_before:
+            return current
         exit_code = terminated_exit_code(current)
         if exit_code is not None:
             rollover_exit_codes.append(exit_code)
-        if pod_uid(current) and pod_uid(current) != uid_before:
-            return current
         return None
 
     # Applied without --wait so the harness watches the predecessor's
@@ -882,11 +885,13 @@ def scenario_stale_heartbeat_fence(
         bool(document and document.get("ok") is True),
         json.dumps(document, sort_keys=True)[:200] if document else "no verdict",
     )
-    predecessor = kubectl.read_status_file(pod)
-    if not predecessor:
+    code, predecessor_text, _ = kubectl.exec_sh(pod, f"cat {STATUS_FILE_PATH}")
+    if code != 0:
         raise HarnessError(
             "status file unreadable before the restart; cannot test the fence"
         )
+    predecessor = read_status_document(predecessor_text)
+    bundle.put("predecessor-heartbeat.json", predecessor_text)
     predecessor_run_id = predecessor["run_id"]
     if document.get("run_id") != predecessor_run_id:
         raise HarnessError(
@@ -929,10 +934,15 @@ def scenario_stale_heartbeat_fence(
     # Replay the exact running observation inside the replacement container.
     # This avoids sampling a race between two reads of the live status file.
     replay_path = "/tmp/medre-smoke-predecessor.json"
-    payload = shlex.quote(json.dumps(predecessor))
+    payload = shlex.quote(predecessor_text)
     code, _, _ = kubectl.exec_sh(pod, f"printf '%s' {payload} > {replay_path}")
     if code != 0:
         raise HarnessError("could not stage the predecessor heartbeat")
+    code, staged_text, _ = kubectl.exec_sh(pod, f"cat {replay_path}")
+    if code != 0 or staged_text != predecessor_text:
+        raise HarnessError(
+            "staged predecessor heartbeat differs from the captured file"
+        )
     options = f"--status-file {replay_path} --max-age 120"
     control = probe_json(
         kubectl, pod, "readiness", options=options + " --no-process-check"
@@ -1006,6 +1016,10 @@ def scenario_scale_zero_and_restore(
 ) -> None:
     scenario = "scenario-6-rollover-scale"
 
+    before = kubectl.get_json(["pod", pod])
+    expected_uid = pod_uid(before)
+    expected_restart = pod_restart_count(before)
+    expected_run = probe_json(kubectl, pod, "readiness")["run_id"]
     observations: list[dict[str, Any]] = []
     observer_stop = threading.Event()
     observer_errors: list[str] = []
@@ -1030,6 +1044,14 @@ def scenario_scale_zero_and_restore(
             if current is None:
                 observations.append({"gone": True})
                 return
+            if (
+                pod_uid(current) != expected_uid
+                or pod_restart_count(current) != expected_restart
+            ):
+                observer_errors.append(
+                    "pod or container changed before scale-down completed"
+                )
+                return
             entry: dict[str, Any] = {}
             exit_code = terminated_exit_code(current)
             if exit_code is not None:
@@ -1037,7 +1059,11 @@ def scenario_scale_zero_and_restore(
             if current.get("metadata", {}).get("deletionTimestamp"):
                 entry["terminating"] = True
             live = kubectl.read_status_file(pod)
-            if live and live.get("phase") in ("stopping", "stopped"):
+            if (
+                live
+                and live.get("run_id") == expected_run
+                and live.get("phase") in ("stopping", "stopped")
+            ):
                 entry["phase"] = live.get("phase")
             if entry:
                 observations.append(entry)
@@ -1046,23 +1072,9 @@ def scenario_scale_zero_and_restore(
     observer = threading.Thread(target=observe_teardown, daemon=True)
     observer.start()
     started = time.monotonic()
-    proc = helm(
-        build_helm_release_args(
-            release=release,
-            chart=chart,
-            namespace=kubectl.namespace,
-            config_file=config_file,
-            image=image,
-            access_mode=access_mode,
-            extra_sets=["replicaCount=0"],
-            install=False,
-            wait=False,
-        )
-    )
-    bundle.put(
-        "rendered-scale-zero.yaml",
-        run_command(
-            helm_template_args(
+    try:
+        proc = helm(
+            build_helm_release_args(
                 release=release,
                 chart=chart,
                 namespace=kubectl.namespace,
@@ -1070,16 +1082,35 @@ def scenario_scale_zero_and_restore(
                 image=image,
                 access_mode=access_mode,
                 extra_sets=["replicaCount=0"],
-            ),
-            timeout=60.0,
-        ).stdout,
-    )
-    if proc.returncode != 0:
+                install=False,
+                wait=False,
+            )
+        )
+        bundle.put(
+            "rendered-scale-zero.yaml",
+            run_command(
+                helm_template_args(
+                    release=release,
+                    chart=chart,
+                    namespace=kubectl.namespace,
+                    config_file=config_file,
+                    image=image,
+                    access_mode=access_mode,
+                    extra_sets=["replicaCount=0"],
+                ),
+                timeout=60.0,
+            ).stdout,
+        )
+        if proc.returncode != 0:
+            raise HarnessError(
+                f"scale-to-zero upgrade failed: {proc.stderr.strip()[:400]}"
+            )
+        observer.join(timeout=TERMINATION_DEADLINE_SECONDS + 30.0)
+    finally:
         observer_stop.set()
         observer.join(timeout=10.0)
-        raise HarnessError(f"scale-to-zero upgrade failed: {proc.stderr.strip()[:400]}")
-    observer.join(timeout=TERMINATION_DEADLINE_SECONDS + 30.0)
-    observer_stop.set()
+    if observer.is_alive():
+        raise HarnessError("scale-down observer did not finish within its deadline")
     if observer_errors:
         raise HarnessError(f"could not observe scale-down: {observer_errors[0]}")
     gone = bool(observations) and bool(observations[-1].get("gone"))

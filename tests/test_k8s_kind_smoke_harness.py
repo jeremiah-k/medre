@@ -287,7 +287,7 @@ def test_pod_restart_count_targets_the_medre_container() -> None:
     assert pod_restart_count({"status": {}}) == 0
 
 
-def test_terminated_exit_code_reads_state_and_last_state() -> None:
+def test_terminated_exit_code_reads_only_current_state() -> None:
     first_instance = _pod_document(
         status__containerStatuses=[
             {
@@ -308,7 +308,7 @@ def test_terminated_exit_code_reads_state_and_last_state() -> None:
             }
         ]
     )
-    assert terminated_exit_code(restarted) == 137
+    assert terminated_exit_code(restarted) is None
     assert terminated_exit_code(_pod_document()) is None
 
 
@@ -473,3 +473,32 @@ def test_probe_json_rejects_verdict_inconsistent_with_exit_status() -> None:
 
     with pytest.raises(HarnessError, match="disagrees with exit status"):
         kind_smoke.probe_json(KubectlStub(), "bridge-0", "readiness")
+
+
+def test_poll_until_clips_the_last_sleep():
+    clock = _FakeClock()
+    assert poll_until(
+        lambda: None,
+        deadline_seconds=2.5,
+        interval_seconds=2.0,
+        clock=clock.monotonic,
+        sleep=clock.sleep,
+    ) == (False, None, 2.5)
+    assert clock.sleeps == [2.0, 0.5]
+
+
+@pytest.mark.parametrize(
+    "verdict",
+    [
+        {"ok": True, "mode": "liveness", "code": "ok"},
+        {"ok": True, "mode": "readiness", "code": "status_stale"},
+        {"ok": True, "mode": "readiness"},
+    ],
+)
+def test_probe_json_rejects_wrong_mode_or_code(verdict):
+    class Stub:
+        def exec_sh(self, pod, script):
+            return 0, json.dumps(verdict), ""
+
+    with pytest.raises(HarnessError, match="disagrees"):
+        kind_smoke.probe_json(Stub(), "bridge-0", "readiness")
