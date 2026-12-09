@@ -689,8 +689,8 @@ def _release_gate(gate: threading.Event, picked: threading.Event, clock) -> floa
     picks the outcome up: causality on the shared fake clock orders every
     downstream stamp at or after this value, regardless of thread timing.
     """
-    gate.set()
     released_at = round(clock(), 3)
+    gate.set()
     assert picked.wait(timeout=5.0), "released probe stage never ran"
     return released_at
 
@@ -992,8 +992,13 @@ def test_scenario_scale_zero_still_fails_without_an_observed_exit(
     assert not any("exit_code" in entry for entry in staged)
 
 
-def test_main_bundles_a_rejected_sample_config(tmp_path: Path) -> None:
-    """A failed sample-config step leaves the content and error in the bundle."""
+def test_main_reports_a_rejected_config_without_collecting_it(
+    tmp_path: Path, monkeypatch
+) -> None:
+    def unexpected(*args, **kwargs):
+        pytest.fail("configuration refusal contacted Kubernetes")
+
+    monkeypatch.setattr(kind_smoke, "run_command", unexpected)
     config = tmp_path / "sample-config.yaml"
     config.write_text(
         "runtime:\n  name: live\nstorage:\n  backend: memory\n", encoding="utf-8"
@@ -1008,8 +1013,6 @@ def test_main_bundles_a_rejected_sample_config(tmp_path: Path) -> None:
         ]
     )
     assert exit_code == 1
-    assert (artifacts / "sample-config.yaml").read_text(
-        encoding="utf-8"
-    ) == config.read_text(encoding="utf-8")
+    assert not (artifacts / "sample-config.yaml").exists()
     report = (artifacts / "00-harness-report.txt").read_text(encoding="utf-8")
     assert "sample config declares no fake adapters" in report
