@@ -6,12 +6,14 @@ on:
     paths:
       - "deploy/helm/**"
       - "scripts/k8s/**"
+      - "tests/test_k8s_chart_parity.py"
       - ".github/workflows/k8s-validate.yml"
   push:
     branches: [main]
     paths:
       - "deploy/helm/**"
       - "scripts/k8s/**"
+      - "tests/test_k8s_chart_parity.py"
       - ".github/workflows/k8s-validate.yml"
   workflow_dispatch:
 
