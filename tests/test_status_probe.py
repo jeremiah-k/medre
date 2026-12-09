@@ -12,6 +12,8 @@ from typing import Any
 
 import pytest
 
+from medre.cli.exit_codes import EXIT_CONFIG
+from medre.cli.probe_commands import _resolve_probe_path
 from medre.runtime.status_file import _MAX_EXISTING_BYTES
 from medre.runtime.status_file import SCHEMA as STATUS_FILE_SCHEMA
 from medre.runtime.status_probe import (
@@ -77,6 +79,35 @@ def test_resolve_status_file_path_prefers_cli_over_env() -> None:
         )
         == ""
     )
+
+
+def test_resolve_probe_path_expands_home_from_the_environment_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("HOME", "/homes/bridge")
+    assert _resolve_probe_path("/abs/runtime.json") == Path("/abs/runtime.json")
+    assert _resolve_probe_path("runtime.json") == Path("runtime.json").absolute()
+    assert _resolve_probe_path("~/runtime.json") == Path("/homes/bridge/runtime.json")
+    assert _resolve_probe_path("~/sub/runtime.json") == Path(
+        "/homes/bridge/sub/runtime.json"
+    )
+    assert _resolve_probe_path("~") == Path("/homes/bridge")
+
+
+def test_resolve_probe_path_rejects_account_lookup_forms(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("HOME", "/homes/bridge")
+    with pytest.raises(SystemExit) as exc:
+        _resolve_probe_path("~other/runtime.json")
+    assert exc.value.code == EXIT_CONFIG
+    assert "~user" in capsys.readouterr().err
+
+    monkeypatch.delenv("HOME")
+    with pytest.raises(SystemExit) as exc:
+        _resolve_probe_path("~/runtime.json")
+    assert exc.value.code == EXIT_CONFIG
+    assert "HOME is not set" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------

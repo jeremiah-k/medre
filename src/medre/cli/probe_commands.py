@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -232,9 +233,35 @@ def show_probe_help() -> None:
 
 
 def _resolve_probe_path(explicit: str) -> Path:
-    """Normalize *explicit*, reporting unresolvable home paths as usage errors."""
+    """Normalize *explicit* without consulting the system account database.
+
+    Only the ``HOME`` environment variable expands a leading ``~``: the
+    probe's stdlib-only I/O scope permits no password-database lookup, so
+    ``~user`` forms are usage errors, and ``HOME``-less ``~`` forms stay
+    usage errors too.
+    """
     try:
-        return Path(explicit).expanduser().absolute()
+        path = Path(explicit)
+        parts = path.parts
+        first = parts[0] if parts else ""
+        if first == "~":
+            home = os.environ.get("HOME", "")
+            if not home:
+                print(
+                    "Probe configuration error: cannot resolve the requested "
+                    "status file path: HOME is not set",
+                    file=sys.stderr,
+                )
+                raise SystemExit(EXIT_CONFIG) from None
+            path = Path(home) if len(parts) == 1 else Path(home).joinpath(*parts[1:])
+        elif first.startswith("~"):
+            print(
+                "Probe configuration error: the requested status file path "
+                "uses a ~user form the probe cannot resolve",
+                file=sys.stderr,
+            )
+            raise SystemExit(EXIT_CONFIG) from None
+        return path.absolute()
     except (RuntimeError, OSError, ValueError):
         print(
             "Probe configuration error: cannot resolve the requested status file path",
