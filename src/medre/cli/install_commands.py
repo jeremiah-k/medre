@@ -1142,6 +1142,12 @@ def _execute_tool_operation(
             name, enforced, desired = _pin_command(
                 args, installation, records, upgrade_catalog
             )
+            # A pinned move replays the whole request, exactly like a scoped
+            # update: unselected moving Git or local sources must still be
+            # preserved rather than silently refreshed by the installer.
+            from medre.self_upgrade import _verify_scoped_sources
+
+            _verify_scoped_sources(installation, [name])
             current = next(
                 raw for raw in installation.requirements() if package_name(raw) == name
             )
