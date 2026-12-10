@@ -137,4 +137,8 @@ def test_rejected_store_reset_points_to_wal_safe_backup() -> None:
     assert "Do not copy only the main file" in reset
     assert "WAL/SHM" in reset
     assert "operator-workflows.md#step-by-step-reset-procedure" in reset
-    assert "not a verified SQLite snapshot" in reset
+    # The --backup copy is a verified online SQLite snapshot: the guidance
+    # must claim that verification, and must not regress to calling the
+    # copy unverified (which would reintroduce the raw-copy caveat).
+    assert "verified online SQLite snapshot" in reset
+    assert "not a verified SQLite snapshot" not in reset
