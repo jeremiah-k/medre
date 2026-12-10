@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.metadata
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -340,18 +341,57 @@ def plan_source_switch(
     )
 
 
+def install_policy_inventory(
+    environment: Path | None,
+) -> dict[str, Any]:
+    """Reconcile the recorded install policy with the environment's evidence.
+
+    The uv receipt and the installed distribution metadata are what actually
+    ran; the policy is intent. Each record reports ``current``, ``stale`` or
+    ``unknown`` against that evidence, plus its manifest agreement —
+    ``match``, ``different``, or ``unknown``. Neither side is silently
+    trusted: a contradiction is shown, not overwritten.
+    """
+    from medre import install_lock
+
+    try:
+        records = install_lock.load_install_sources(environment=environment)
+    except install_lock.ToolManagementError:
+        return {"status": "unreadable", "sources": {}}
+    if not records:
+        return {"status": "absent", "sources": {}}
+    artifacts = install_lock.installed_sources(records.keys(), prefix=environment)
+    sources: dict[str, dict[str, Any]] = {}
+    for name, record in sorted(records.items()):
+        artifact = artifacts.get(name)
+        sources[name] = {
+            "mode": record.mode,
+            "ref": record.ref,
+            "resolved": record.resolved,
+            "resolved_at": record.resolved_at,
+            "state": install_lock.policy_state(record, artifact),
+            "installed_ref": artifact.ref if artifact else None,
+            "installed_resolved": artifact.resolved if artifact else None,
+            "manifest_match": install_lock.manifest_agreement(record.resolved, name),
+        }
+    return {"status": "recorded", "sources": sources}
+
+
 def source_inventory(catalog: SourceCatalog) -> dict[str, Any]:
     """Read configured, requested and installed sources without importing providers."""
+    environment: Path | None = None
     requested: dict[str, str] = {}
     receipt_error = None
     try:
         installation = ToolInstallation.inspect()
         requested = {package_name(raw): raw for raw in installation.requirements()}
+        environment = installation.prefix
     except NotToolInstallation as exc:
         from medre.source_overlay import venv_request
         from medre.tool_management import install_kind
 
         if install_kind() in {"venv", "pipx"}:
+            environment = Path(sys.prefix)
             try:
                 requirements, _ = venv_request()
                 requested = {package_name(raw): raw for raw in requirements}
@@ -415,4 +455,5 @@ def source_inventory(catalog: SourceCatalog) -> dict[str, Any]:
         "packages": rows,
         "receipt_error": receipt_error,
         "provider_error": provider_error,
+        "install_policy": install_policy_inventory(environment),
     }
