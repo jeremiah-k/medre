@@ -1658,19 +1658,22 @@ medre storage ceiling verify [--storage-path PATH] [--limit N] [--event EVENT_ID
     content-ceiling-audit.md.
 
 medre storage backup [--storage-path PATH] DESTINATION
-    Storage management. Creates a verified online SQLite snapshot at
-    DESTINATION and prints the written path. Safe to run while MEDRE is
-    running: the copy includes committed WAL content, passes an integrity
-    check before publication, and an existing destination file is never
-    overwritten. Covers the core database only; native identities and
-    adapter stores need the stopped-state snapshot workflow.
+    Storage management. Creates a verified SQLite backup of the core
+    database at DESTINATION and prints the written path. The copy runs
+    through SQLite's backup API, includes committed WAL content, passes
+    integrity checks before publication, and never overwrites an existing
+    destination file. It is a database-consistent backup, not a
+    stopped-installation snapshot: native identities, credentials, and
+    transport stores need the stopped-state snapshot workflow.
 
 medre storage reset [--storage-path PATH]
     Storage management (destructive). Deletes the database with its
-    WAL/SHM sidecars; requires --stopped and --yes and refuses while
-    another writer holds the database's write lock. Accepts --backup to
-    write a verified online SQLite snapshot (.bak-<timestamp>.db) before
-    deleting.
+    WAL/SHM sidecars; requires --stopped and --yes, refuses while another
+    writer holds the database's write lock, and refuses a SQLite file
+    without a MEDRE schema stamp. Accepts --backup to write a verified
+    SQLite backup of the core database (.bak-<timestamp>.db) before
+    deleting; if a sidecar cannot be deleted after the database is gone,
+    the command reports the partial outcome and the recovery copy.
 
 medre adapter matrix auth login [--adapter-id ID] [--reset-cross-signing]
     Matrix credential and E2EE identity setup (no runtime). Authenticates with

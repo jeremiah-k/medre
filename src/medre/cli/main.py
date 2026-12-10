@@ -1092,7 +1092,7 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
 
     storage_backup_p = storage_sub.add_parser(
         "backup",
-        help="Create a verified online SQLite snapshot (safe while the runtime runs)",
+        help="Create a verified SQLite backup of the core database",
     )
     storage_backup_p.add_argument(
         "--storage-path",
@@ -1121,13 +1121,20 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
         "--backup",
         action="store_true",
         default=False,
-        help="Copy database to .bak-<timestamp> before deleting",
+        help=(
+            "Before deleting, write a verified SQLite snapshot of the core"
+            " database to .bak-<timestamp> (not a stopped-installation"
+            " snapshot)"
+        ),
     )
     storage_reset_p.add_argument(
         "--stopped",
         action="store_true",
         default=False,
-        help="Assert the runtime and every other database user are stopped",
+        help=(
+            "Assert MEDRE and every other database user are stopped"
+            " (operator premise; the command cannot verify idle readers)"
+        ),
     )
     storage_reset_p.add_argument(
         "--yes",

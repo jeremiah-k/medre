@@ -77,9 +77,8 @@ def create_online_backup(
     rollback-journal file, is verified with ``PRAGMA quick_check`` and
     ``PRAGMA foreign_key_check``, and is published only after verification.
     The destination must not exist and its parent directory must exist; the
-    published file is readable and writable by its owner only. The source is
-    never modified and never blocked for longer than one copy pass; readers
-    and writers on the source keep working throughout.
+    published file is readable and writable by its owner only. The copy
+    takes no exclusive lock on the source.
 
     Returns the resolved destination path.
     """

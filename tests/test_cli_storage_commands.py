@@ -718,6 +718,74 @@ def test_cli_storage_reset_refuses_while_in_use(tmp_path: Path) -> None:
     assert not db_path.exists()
 
 
+def test_cli_storage_reset_refuses_unrelated_sqlite_database(
+    tmp_path: Path,
+) -> None:
+    """A valid SQLite database without a MEDRE schema stamp is not treated
+    as MEDRE storage: magic bytes alone do not authorize deletion."""
+    foreign = tmp_path / "unrelated.sqlite"
+    conn = sqlite3.connect(str(foreign))
+    try:
+        conn.execute("CREATE TABLE app_data (id INTEGER PRIMARY KEY, note TEXT)")
+        conn.execute(
+            "INSERT INTO app_data (note) VALUES ('unrelated application data')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    code, stdout, stderr = _run_cli_exit(
+        "storage",
+        "reset",
+        "--storage-path",
+        str(foreign),
+        "--stopped",
+        "--yes",
+    )
+    assert code == EXIT_BUILD
+    assert stdout == ""
+    assert "no MEDRE schema stamp" in stderr
+    assert foreign.exists()  # file must NOT be deleted
+
+
+def test_cli_storage_reset_reports_partial_sidecar_deletion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sidecar deletion failure after the database is gone reports the
+    partial outcome and names the recovery copy."""
+    db_path = _create_old_shape_db(tmp_path)
+    (tmp_path / "old.db-wal").write_bytes(b"stale-wal")
+
+    original_unlink = Path.unlink
+
+    def _refuse_sidecars(self: Path, missing_ok: bool = False) -> None:
+        if self.name.endswith("-wal") or self.name.endswith("-shm"):
+            raise PermissionError("denied")
+        original_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _refuse_sidecars)
+
+    code, stdout, stderr = _run_cli_exit(
+        "storage",
+        "reset",
+        "--storage-path",
+        str(db_path),
+        "--backup",
+        "--stopped",
+        "--yes",
+    )
+    assert code == EXIT_BUILD
+    # The database file itself is gone; the outcome is reported as partial.
+    assert not db_path.exists()
+    assert (tmp_path / "old.db-wal").exists()
+    assert "Storage reset incomplete" in stderr
+    assert "old.db-wal" in stderr
+    assert "Recovery copy:" in stderr
+    backups = list(tmp_path.glob("old.bak-*.db"))
+    assert len(backups) == 1
+    assert str(backups[0]) in stderr
+
+
 def test_cli_storage_reset_missing_db_with_yes(tmp_path: Path) -> None:
     """`medre storage reset --yes` reports missing database paths."""
     missing = tmp_path / "missing.db"

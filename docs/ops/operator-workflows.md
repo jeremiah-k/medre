@@ -250,10 +250,14 @@ an incompatible schema.
 
    `--stopped` carries the operator's explicit assertion that MEDRE and every
    other database user are stopped — the same assertion the stopped-state
-   maintenance command requires — and the reset refuses without it. The
-   reset also refuses while another writer still holds the database's write
-   lock, so a running MEDRE process or any concurrent SQLite writer cannot
-   be racing the deletion: stop the writer and run the command again.
+   maintenance command requires — and the reset refuses without it. That
+   assertion is the operator's exclusion premise: the command cannot verify
+   it. The reset additionally refuses while another writer holds the
+   database's write lock at that moment and, on POSIX, holds the
+   reservation through the deletion so no new writer can start in between;
+   the check catches active writers only — it cannot prove idle or
+   read-only users have stopped, and on Windows the reservation is
+   released before the files are removed.
 
    If you want an additional timestamped copy beside the active database, use
    `--backup --stopped --yes` instead. That copy is a verified online SQLite

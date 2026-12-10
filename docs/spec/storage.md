@@ -2137,13 +2137,21 @@ No data from the old database is carried forward. The reset is total.
 stopped store. `--stopped` carries the operator's explicit assertion that
 MEDRE and every other database user are stopped, the same assertion the
 stopped-state maintenance command requires; without it the reset refuses.
-The reset also refuses while another writer still holds the database's
-write lock, so the deletion cannot race a running MEDRE process. Adding
-`--backup` first writes a verified online SQLite snapshot with a
-`.bak-<timestamp>.db` suffix — the same verified snapshot
-`medre storage backup` creates, containing committed WAL content and passing
-integrity checks before publication — before deleting the original file set;
-the original WAL/SHM sidecars are deleted with the database. The command does
+The assertion is the operator's exclusion premise, which the command cannot
+verify. The reset also refuses while another writer holds the database's
+write lock at that moment — a check that catches active writers only — and
+on POSIX holds the reservation through the deletion; on Windows the
+reservation is released immediately before deletion. Adding `--backup`
+first writes a verified SQLite backup of the core database with a
+`.bak-<timestamp>.db` suffix — the same copy `medre storage backup`
+creates, containing committed WAL content and passing integrity checks
+before publication — before deleting the original file set; the original
+WAL/SHM sidecars are deleted with the database. That backup is
+database-consistent, not a stopped-installation snapshot: native identity
+material, credentials, and transport-owned stores still require the
+stopped-state capture workflow. The reset refuses a SQLite file that
+carries no MEDRE schema stamp: magic bytes alone do not establish that the
+file is MEDRE storage. The command does
 not start the runtime or create a new database (that happens on the next
 `medre run` or `medre smoke`).
 
