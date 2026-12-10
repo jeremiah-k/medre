@@ -106,19 +106,19 @@ def create_online_backup(
 
     Returns the resolved destination path.
     """
-    source = Path(db_path).resolve()
-    supplied = Path(destination).absolute()
-    target = supplied.parent.resolve() / supplied.name
-    _require_available_destination(source, target)
-    if not target.parent.is_dir():
-        raise OnlineBackupError(
-            f"backup destination directory does not exist: {target.parent}"
-        )
-    _require_sqlite_source(source)
-
     staged: Path | None = None
     published = False
     try:
+        source = Path(db_path).resolve()
+        supplied = Path(destination).absolute()
+        target = supplied.parent.resolve() / supplied.name
+        _require_available_destination(source, target)
+        if not target.parent.is_dir():
+            raise OnlineBackupError(
+                f"backup destination directory does not exist: {target.parent}"
+            )
+        _require_sqlite_source(source)
+
         descriptor, staged_name = tempfile.mkstemp(
             prefix=f".{target.name}.medre-backup-", dir=target.parent
         )
