@@ -1338,8 +1338,14 @@ def main(argv: list[str] | None = None) -> None:
     adapter_action = None
     if arguments and arguments[0] == "adapters":
         tail = iter(arguments[1:])
+        value_options = ("--sources", "--config", "--pin", "--to")
         for value in tail:
-            if value in {"--sources", "--config", "--pin", "--to"}:
+            if value in value_options or (
+                value.startswith("--")
+                and any(option.startswith(value) for option in value_options)
+            ):
+                # Consume the option's value for every spelling the parser
+                # accepts, including an unambiguous abbreviation.
                 next(tail, None)
             elif not value.startswith("-"):
                 adapter_action = value

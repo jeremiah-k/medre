@@ -577,3 +577,25 @@ def test_update_to_refuses_to_refresh_an_unselected_moving_source(tool, monkeypa
     receipt.write_text(receipt.read_text().replace(f"?rev={'a' * 40}", "?rev=main"))
     tool.receipt.update(tm.ToolInstallation.from_receipt(tool.prefix).receipt)
     expect_refusal(monkeypatch, ["adapters", "update", "matrix", "--to", MOVED_SHA])
+
+
+def test_abbreviated_to_keeps_pin_commands_off_the_provider_path(monkeypatch):
+    """The pre-scan consumes an option value for every spelling argparse accepts."""
+    import importlib
+
+    cli_main = importlib.import_module("medre.cli.main")
+
+    seen: list[bool] = []
+
+    def capture(*, include_adapter_cli=True):
+        seen.append(include_adapter_cli)
+        raise SystemExit(0)
+
+    monkeypatch.setattr(cli_main, "_build_parser", capture)
+    for arguments in (
+        ["adapters", "--to", "main", "pin", "matrix"],
+        ["adapters", "--t", "main", "pin", "matrix"],
+    ):
+        with pytest.raises(SystemExit):
+            cli_main.main(arguments)
+    assert seen == [False, False]
