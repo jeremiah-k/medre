@@ -249,11 +249,10 @@ an incompatible schema.
    ```
 
    If you want an additional timestamped copy beside the active database, use
-   `--backup --yes` instead. That copy is outside the private backup directory
-   and retains message content: protect and remove it separately when no
-   longer needed. It includes existing sidecars but is a file-level backup,
-   **not an online SQLite snapshot**. The reset command does not verify it or
-   pause before deletion, so it does not replace step 2. Do not run it while
+   `--backup --yes` instead. That copy is a verified online SQLite snapshot
+   (the same verified snapshot `medre storage backup` writes), retains
+   message content, and is written before anything is deleted: protect and
+   remove it separately when no longer needed. Do not run the reset while
    another process is writing. Avoid hand-deleting SQLite files.
 
 4. **Start MEDRE against the new empty store** with
@@ -322,9 +321,10 @@ and separate backups are outside a core database reset. See
 [message content at the relay boundary](../spec/security-privacy.md#35-message-content-at-the-relay-boundary).
 
 If you need old evidence, keep the complete backup set. Inspect a verified
-copy without running MEDRE against it; if a WAL sidecar was backed up, leave
-it beside the copied main file under the matching name. Never treat the
-file-level reset backup as a live SQLite snapshot.
+copy without running MEDRE against it. A raw file copy needs the matching
+main file and any `-wal`/`-shm` sidecars together; a snapshot from
+`medre storage backup` or `storage reset --backup` is standalone and needs
+only its single file.
 
 ### When this does not apply
 

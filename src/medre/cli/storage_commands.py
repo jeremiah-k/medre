@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -214,7 +213,9 @@ async def _storage_reset(storage_path: str, *, backup: bool, yes: bool) -> None:
 
     Refuses to proceed without the ``--yes`` confirmation flag.
     Validates the SQLite magic header before deletion to guard against
-    accidentally removing non-database files.
+    accidentally removing non-database files. With ``--backup`` the
+    pre-deletion copy is a verified online SQLite snapshot containing
+    committed WAL content, not a raw file copy.
     """
     if not yes:
         print(
@@ -247,17 +248,20 @@ async def _storage_reset(storage_path: str, *, backup: bool, yes: bool) -> None:
     # Backup (if requested), then delete main DB and WAL/SHM sidecars.
     try:
         if backup:
+            from medre.maintenance.online_backup import (
+                OnlineBackupError,
+                create_online_backup,
+            )
+
             ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
             backup_path = resolved.with_suffix(f".bak-{ts}.db")
-            shutil.copy2(resolved, backup_path)
+            try:
+                create_online_backup(resolved, backup_path)
+            except OnlineBackupError as exc:
+                print(f"Error: {exc}", file=sys.stderr)
+                sys.exit(EXIT_BUILD)
             print(f"Backup: {backup_path}")
-            for suffix in ("-wal", "-shm"):
-                sidecar = resolved.with_name(resolved.name + suffix)
-                if sidecar.exists():
-                    shutil.copy2(
-                        sidecar, backup_path.with_name(backup_path.name + suffix)
-                    )
-                    print(f"Backup: {backup_path.name + suffix}")
+            print("Integrity: ok")
 
         os.remove(resolved)
         print(f"Deleted: {resolved}")

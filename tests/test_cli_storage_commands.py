@@ -724,10 +724,10 @@ def test_cli_storage_reset_with_backup(tmp_path: Path) -> None:
     assert len(backups) == 1
 
 
-def test_cli_storage_reset_backup_includes_wal_shm(tmp_path: Path) -> None:
-    """`medre storage reset --backup --yes` copies WAL/SHM sidecars."""
+def test_cli_storage_reset_with_backup_snapshot(tmp_path: Path) -> None:
+    """`medre storage reset --backup --yes` writes a verified snapshot and
+    deletes the database with its WAL/SHM sidecars."""
     db_path = _create_old_shape_db(tmp_path)
-    # Create fake WAL and SHM sidecar files.
     wal_path = tmp_path / "old.db-wal"
     shm_path = tmp_path / "old.db-shm"
     wal_path.write_bytes(b"fake-wal-content")
@@ -741,16 +741,25 @@ def test_cli_storage_reset_backup_includes_wal_shm(tmp_path: Path) -> None:
         "--backup",
         "--yes",
     )
-    assert code == 0
-    # Check all three backup files were created.
-    backups = list(tmp_path.glob("old.bak-*.db"))
-    assert len(backups) == 1
-    backup_name = backups[0].name
-    assert (tmp_path / f"{backup_name}-wal").exists()
-    assert (tmp_path / f"{backup_name}-shm").exists()
-    # Original sidecars should be deleted.
+    assert code == 0, stderr
+    assert "Backup:" in stdout
+    assert "Integrity: ok" in stdout
+    assert "Deleted:" in stdout
+    assert not db_path.exists()
+    # Original sidecars are deleted with the database.
     assert not wal_path.exists()
     assert not shm_path.exists()
+    # The snapshot is one standalone file: no sidecars of its own.
+    backups = list(tmp_path.glob("old.bak-*.db"))
+    assert len(backups) == 1
+    backup_path = backups[0]
+    assert not backup_path.with_name(backup_path.name + "-wal").exists()
+    assert not backup_path.with_name(backup_path.name + "-shm").exists()
+    check = sqlite3.connect(str(backup_path))
+    try:
+        assert check.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+    finally:
+        check.close()
 
 
 def test_cli_storage_reset_permission_error_on_delete(

@@ -2134,11 +2134,12 @@ performed.
 No data from the old database is carried forward. The reset is total.
 
 `medre storage reset --storage-path <path> --yes` resets the stopped store.
-Adding `--backup` retains a timestamped file-level copy (with a
-`.bak-<timestamp>.db` suffix) including any existing WAL/SHM sidecars before
-deleting the original file set. This copy is not a verified SQLite snapshot
-and does not replace the independent backup in step 2. The command does not
-start the runtime or create a new database (that happens on the next
+Adding `--backup` first writes a verified online SQLite snapshot with a
+`.bak-<timestamp>.db` suffix — the same verified snapshot
+`medre storage backup` creates, containing committed WAL content and passing
+integrity checks before publication — before deleting the original file set;
+the original WAL/SHM sidecars are deleted with the database. The command does
+not start the runtime or create a new database (that happens on the next
 `medre run` or `medre smoke`).
 
 ## 11. Durability Guarantees
