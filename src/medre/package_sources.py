@@ -5,7 +5,6 @@ from __future__ import annotations
 import importlib.metadata
 import json
 import re
-import sys
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -174,8 +173,9 @@ def git_source(requirement: str) -> tuple[str, str | None] | None:
     tail = source[match.end() :].strip().removeprefix("@").strip()
     if not tail.startswith("git+"):
         return None
-    from medre.source_overlay import _split_git_source
     from urllib.parse import unquote
+
+    from medre.source_overlay import _split_git_source
 
     base, ref, fragment = _split_git_source(tail)
     return base + (fragment or ""), unquote(ref) if ref else None

@@ -478,8 +478,8 @@ def same_repository(left: str, right: str) -> bool:
 
 
 def _receipt_sources(prefix: Path) -> dict[str, InstalledArtifact]:
-    from medre.tool_management import ToolInstallation
     from medre.package_sources import git_source
+    from medre.tool_management import ToolInstallation
 
     installation = ToolInstallation.from_receipt(prefix)
     requests = {package_name(raw): raw for raw in installation.requested_requirements()}

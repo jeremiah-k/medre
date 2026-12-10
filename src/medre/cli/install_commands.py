@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -14,7 +13,6 @@ from typing import Any
 
 from medre import install_lock
 from medre.tool_management import (
-    _NAME,
     GIT_SOURCES,
     NotToolInstallation,
     SourceCatalog,
