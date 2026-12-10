@@ -509,6 +509,38 @@ def test_shared_source_lock_survives_policy_replacement(tmp_path, monkeypatch):
         assert "x" in il.load_install_sources(environment=prefix)
 
 
+def test_immutable_refs_are_stored_in_lowercase(home):
+    """A hand-edited policy cannot split one commit across two casings."""
+    upper = "A" * 40
+    write_policy(
+        il.lockfile_path(),
+        {
+            "medre-adapter-matrix": {
+                "mode": "pinned",
+                "url": "https://example.com/matrix.git",
+                "ref": upper,
+                "resolved": upper,
+                "resolved_at": None,
+                "tracking_ref": upper,
+            },
+            "medre-adapter-lxmf": {
+                "mode": "track",
+                "url": "https://example.com/lxmf.git",
+                "ref": "Stable/Line",
+                "resolved": "B" * 40,
+            },
+        },
+        environment=il.environment_identity(),
+    )
+    records = il.load_install_sources()
+    assert records["medre-adapter-matrix"].ref == "a" * 40
+    assert records["medre-adapter-matrix"].resolved == "a" * 40
+    assert records["medre-adapter-matrix"].tracking_ref == "a" * 40
+    # Branch and tag names keep the operator's spelling.
+    assert records["medre-adapter-lxmf"].ref == "Stable/Line"
+    assert records["medre-adapter-lxmf"].resolved == "b" * 40
+
+
 def test_locator_falls_back_to_its_own_checkout_manifest(monkeypatch):
     """An editable install locates the manifest beside its source checkout."""
     import importlib.resources as resources

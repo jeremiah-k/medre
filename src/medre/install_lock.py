@@ -79,6 +79,13 @@ _MANIFEST_RELPATH = Path(".github") / "adapter-compatibility.json"
 _PACKAGE_ROOT = Path(__file__).resolve().parents[2]
 
 
+def _normalized_ref(value: str | None) -> str | None:
+    """Store full commits in lowercase; branch and tag names keep their case."""
+    if value is not None and _COMMIT_RE.fullmatch(value):
+        return value.lower()
+    return value
+
+
 def _now() -> str:
     """One UTC instant in the policy file's stored format."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -268,7 +275,12 @@ def load_install_sources(
                 "Duplicate normalized distribution in install source policy."
             )
         sources[key] = InstallSource(
-            mode, redact_source(url), ref, resolved, resolved_at, tracking_ref
+            mode,
+            redact_source(url),
+            _normalized_ref(ref),
+            _normalized_ref(resolved),
+            resolved_at,
+            _normalized_ref(tracking_ref),
         )
     return sources
 
