@@ -1101,7 +1101,7 @@
     },
     {
       "title": "BitchatConfig",
-      "description": "Immutable configuration for the Bitchat adapter: one headless Witchat backend connection serving a single public mesh channel. Installed-adapter validation also checks backend selection, budgets and cross-field constraints.",
+      "description": "Immutable configuration for the Bitchat adapter: one headless LitChat backend connection serving a single public mesh channel. Installed-adapter validation also checks backend selection, budgets and cross-field constraints.",
       "type": "object",
       "properties": {
         "adapter_id": {
@@ -1114,7 +1114,7 @@
           "type": "string",
           "enum": ["fake", "subprocess"],
           "default": "fake",
-          "description": "Backend selection. 'fake' spawns the bundled deterministic fake backend process, which speaks the same v1 newline-delimited JSON contract without Bluetooth or hardware; 'subprocess' spawns the operator-supplied Witchat headless binary through backend_command."
+          "description": "Backend selection. 'fake' spawns the bundled deterministic fake backend process, which speaks the same v1 newline-delimited JSON contract without Bluetooth or hardware; 'subprocess' spawns the operator-supplied LitChat headless binary through backend_command."
         },
         "backend_command": {
           "type": ["array", "null"],
@@ -1128,7 +1128,7 @@
         "channel": {
           "type": "string",
           "default": "#mesh",
-          "description": "The single public mesh room this adapter serves. The Witchat headless interface carries public broadcast text; MEDRE addresses it as one channel."
+          "description": "The single public mesh room this adapter serves. The LitChat headless interface carries public broadcast text; MEDRE addresses it as one channel."
         },
         "max_text_bytes": {
           "type": "integer",

@@ -182,11 +182,11 @@ remains unqualified for both.
 
 The curated compatibility snapshot also includes Bitchat at its merged
 default-branch commit. The adapter imports and runs SDK-free: the core
-compatibility suite exercises it against the bundled deterministic Witchat
+compatibility suite exercises it against the bundled deterministic LitChat
 fake backend, and its own repository qualifies the headless wire contract.
 
 Bitchat routes plain text on one public mesh channel through a local headless
-process. Operators select the executable for a live connection. Witchat handles
+process. Operators select the executable for a live connection. LitChat handles
 device discovery and identity. The adapter requires a backend handshake and
 reports the radio's readiness separately. Public broadcast supplies local
 handoff evidence. Independent receiver observation is required to establish
