@@ -663,6 +663,16 @@ def _pin_command(
         raise ToolManagementError(
             f"Only Git sources can be pinned; {name} is installed from an index or local source."
         )
+    if (
+        record is not None
+        and record.mode == install_lock.PINNED
+        and not install_lock.same_repository(parsed[0][4:], record.url)
+    ):
+        raise ToolManagementError(
+            f"{name} is installed from a different repository than its recorded pin. "
+            "Restore the pinned repository first; changing where a package is installed "
+            "from is not a pin move."
+        )
     if args.to is not None:
         enforced = install_lock.resolve_ref(parsed[0][4:], args.to)
     else:
