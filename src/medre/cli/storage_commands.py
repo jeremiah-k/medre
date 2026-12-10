@@ -23,8 +23,8 @@ from medre.core.storage.content_retention import (
 from medre.core.storage.sqlite.catalog_assessment import (
     CatalogAssessment,
     CatalogCompatibility,
-    assess_storage_catalog,
     assess_catalog,
+    assess_storage_catalog,
 )
 
 from .exit_codes import EXIT_BUILD, EXIT_CONFIG
