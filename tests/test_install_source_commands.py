@@ -1,9 +1,10 @@
 # medre-test-tier: compatibility
 """Install sources on the CLI: recording, pinning, updating, and reporting.
 
-The default install path is unchanged except that it records what it
-resolved. Pinned sources never move without an explicit command, and no
-credential from a source URL reaches any reported output.
+Pins are enforced in the uv request as full commits, the policy reconciles
+against the receipt after every managed operation, and no credential from a
+source URL reaches any reported output. The end-to-end contracts run against
+real uv in tests/test_install_sources_uv.py.
 """
 
 from __future__ import annotations
@@ -13,7 +14,6 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import yaml
 
 from medre import install_lock as il
 from medre import tool_management as tm
@@ -66,8 +66,10 @@ def fake_uv_run(installation, matrix_ref: str, matrix_fragment: str):
     return run
 
 
-def seed_lockfile(record: il.InstallSource) -> None:
-    il.save_install_sources({MATRIX_DIST: record})
+def seed_lockfile(record: il.InstallSource, installation) -> None:
+    il.save_install_sources(
+        {MATRIX_DIST: record}, environment=Path(installation.prefix)
+    )
 
 
 def tracked_record(resolved: str = OLD_SHA) -> il.InstallSource:
@@ -108,7 +110,7 @@ def test_install_tracks_main_and_records_what_it_resolved(tool, monkeypatch):
     run = fake_uv_run(tool, "main", MATRIX_SHA)
     monkeypatch.setattr(tm.subprocess, "run", run)
     main(["adapters", "install", "matrix"])
-    record = il.load_install_sources()[MATRIX_DIST]
+    record = il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST]
     assert record.mode == il.TRACK
     assert record.ref == "main"
     assert record.resolved == MATRIX_SHA
@@ -127,7 +129,7 @@ def test_install_pin_installs_exactly_that_revision(tool, monkeypatch):
     run = fake_uv_run(tool, MOVED_SHA, MOVED_SHA)
     monkeypatch.setattr(tm.subprocess, "run", run)
     main(["adapters", "install", "matrix", "--pin", MOVED_SHA])
-    record = il.load_install_sources()[MATRIX_DIST]
+    record = il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST]
     assert record.mode == il.PINNED
     assert record.ref == MOVED_SHA
     assert record.resolved == MOVED_SHA
@@ -148,9 +150,12 @@ def test_install_pin_extras_are_retained(tool, monkeypatch):
 
 
 def test_install_never_silently_moves_a_pinned_source(tool, monkeypatch):
-    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA))
+    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA), tool)
     expect_refusal(monkeypatch, ["adapters", "install", "matrix"])
-    assert il.load_install_sources()[MATRIX_DIST].ref == MOVED_SHA
+    assert (
+        il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST].ref
+        == MOVED_SHA
+    )
 
 
 def test_remove_drops_the_record(tool, monkeypatch):
@@ -158,37 +163,49 @@ def test_remove_drops_the_record(tool, monkeypatch):
     monkeypatch.setattr(tm.subprocess, "run", run)
     main(["adapters", "install", "matrix"])
     main(["adapters", "remove", "matrix"])
-    assert il.load_install_sources() == {}
+    assert il.load_install_sources(environment=Path(tool.prefix)) == {}
 
 
 # ---------------------------------------------------------------------------
-# Update
+# Update and reconciliation
 # ---------------------------------------------------------------------------
 
 
 def test_update_advances_a_tracked_source_and_records_it(tool, monkeypatch):
-    seed_lockfile(tracked_record())
+    seed_lockfile(tracked_record(), tool)
     run = fake_uv_run(tool, "main", MATRIX_SHA)
     monkeypatch.setattr(tm.subprocess, "run", run)
     main(["adapters", "update", "matrix"])
-    record = il.load_install_sources()[MATRIX_DIST]
+    record = il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST]
     assert record.mode == il.TRACK
     assert record.ref == "main"
     assert record.resolved == MATRIX_SHA
 
 
+def test_reconcile_leaves_agreeing_records_untouched(tool, monkeypatch):
+    seed_lockfile(tracked_record(MATRIX_SHA), tool)
+    run = fake_uv_run(tool, "main", MATRIX_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["adapters", "update", "matrix"])
+    record = il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST]
+    assert record.resolved_at == "2026-12-10T04:12:00Z"
+
+
 def test_update_refuses_a_pinned_source_without_a_target(tool, monkeypatch):
-    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA))
+    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA), tool)
     expect_refusal(monkeypatch, ["adapters", "update", "matrix"])
-    assert il.load_install_sources()[MATRIX_DIST].resolved == MOVED_SHA
+    assert (
+        il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST].resolved
+        == MOVED_SHA
+    )
 
 
 def test_update_to_moves_a_pinned_source_explicitly(tool, monkeypatch):
-    seed_lockfile(pinned_record(OLD_SHA))
+    seed_lockfile(pinned_record(OLD_SHA), tool)
     run = fake_uv_run(tool, MOVED_SHA, MOVED_SHA)
     monkeypatch.setattr(tm.subprocess, "run", run)
     main(["adapters", "update", "matrix", "--to", MOVED_SHA])
-    record = il.load_install_sources()[MATRIX_DIST]
+    record = il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST]
     assert record.mode == il.PINNED
     assert record.ref == MOVED_SHA
     assert record.resolved == MOVED_SHA
@@ -198,9 +215,21 @@ def test_update_to_requires_a_pinned_source(tool, monkeypatch):
     expect_refusal(monkeypatch, ["adapters", "update", "matrix", "--to", MOVED_SHA])
 
 
-def test_bulk_update_refuses_a_pinned_moving_ref(tool, monkeypatch):
-    seed_lockfile(pinned_record("v1.2.0"))
+def test_bulk_update_refuses_a_pin_the_request_can_move(tool, monkeypatch):
+    seed_lockfile(pinned_record("v1.2.0"), tool)
+    write_receipt(Path(tool.prefix), "v1.2.0", OLD_SHA)
     expect_refusal(monkeypatch, ["update"])
+
+
+def test_bulk_update_keeps_an_enforced_pin_and_names_it(tool, monkeypatch, capsys):
+    seed_lockfile(pinned_record(OLD_SHA), tool)
+    run = fake_uv_run(tool, OLD_SHA, OLD_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["update"])
+    assert "Pinned install sources are not advanced" in capsys.readouterr().out
+    record = il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST]
+    assert record.mode == il.PINNED
+    assert record.ref == OLD_SHA
 
 
 def test_stale_records_block_nothing(tool, monkeypatch):
@@ -209,15 +238,12 @@ def test_stale_records_block_nothing(tool, monkeypatch):
         {
             MATRIX_DIST: pinned_record("v1.2.0"),
             "medre-adapter-gone": pinned_record("v0.1.0"),
-        }
-    )
-    receipt = tool.receipt
-    receipt["requirements"] = [
-        {"name": "medre", "git": f"https://example.com/core.git?rev={'a' * 40}#{'b' * 40}"},
-        {
-            "name": "medre-adapter-matrix",
-            "specifier": "==1.0",
         },
+        environment=Path(tool.prefix),
+    )
+    tool.receipt["requirements"] = [
+        {"name": "medre", "git": f"https://example.com/core.git?rev={'a' * 40}#{'b' * 40}"},
+        {"name": "medre-adapter-matrix", "specifier": "==1.0"},
     ]
     run = fake_uv_run(tool, "1.0", OLD_SHA)
     monkeypatch.setattr(tm.subprocess, "run", run)
@@ -225,22 +251,8 @@ def test_stale_records_block_nothing(tool, monkeypatch):
     assert run.commands == [["/bin/uv", "tool", "upgrade", "medre"]]
 
 
-def test_bulk_update_keeps_a_pinned_source_and_names_it(
-    tool, monkeypatch, capsys
-):
-    seed_lockfile(pinned_record(OLD_SHA))
-    run = fake_uv_run(tool, "main", MOVED_SHA)
-    monkeypatch.setattr(tm.subprocess, "run", run)
-    main(["update"])
-    assert "Pinned install sources are not advanced" in capsys.readouterr().out
-    record = il.load_install_sources()[MATRIX_DIST]
-    assert record.mode == il.PINNED
-    assert record.ref == OLD_SHA
-    assert record.resolved == MOVED_SHA
-
-
 def test_reset_skips_pinned_adapters_and_names_them(tool, monkeypatch, capsys):
-    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA))
+    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA), tool)
     monkeypatch.setattr(
         tm.subprocess, "run", lambda *a, **k: pytest.fail("dry run changed packages")
     )
@@ -255,57 +267,94 @@ def test_reset_skips_pinned_adapters_and_names_them(tool, monkeypatch, capsys):
 # ---------------------------------------------------------------------------
 
 
-def test_pin_flips_the_mode_without_reinstalling(tool, monkeypatch, capsys):
-    seed_lockfile(tracked_record(MATRIX_SHA))
-
-    def changed(*args, **kwargs):
-        raise AssertionError("pin ran the package manager")
-
-    monkeypatch.setattr(tm.subprocess, "run", changed)
+def test_pin_enforces_the_installed_commit_in_the_request(tool, monkeypatch):
+    seed_lockfile(tracked_record(OLD_SHA), tool)
+    run = fake_uv_run(tool, OLD_SHA, OLD_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
     main(["adapters", "pin", "matrix"])
-    assert "Pinned medre-adapter-matrix at main" in capsys.readouterr().out
-    assert il.load_install_sources()[MATRIX_DIST].mode == il.PINNED
+    record = il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST]
+    assert record.mode == il.PINNED
+    assert record.ref == OLD_SHA
+    assert record.resolved == OLD_SHA
+    assert any(
+        f"git+https://github.com/jeremiah-k/medre-adapter-matrix.git@{OLD_SHA}"
+        in argument
+        for argument in run.commands[0]
+    )
+
+
+def test_pin_creates_the_policy_at_the_installed_commit(tool, monkeypatch):
+    run = fake_uv_run(tool, MATRIX_SHA, MATRIX_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["adapters", "pin", "matrix"])
+    record = il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST]
+    assert record.mode == il.PINNED
+    assert record.ref == MATRIX_SHA
 
 
 def test_pin_refuses_an_already_pinned_source(tool, monkeypatch):
-    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA))
+    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA), tool)
     expect_refusal(monkeypatch, ["adapters", "pin", "matrix"])
-
-
-def test_pin_requires_a_recorded_source(tool, monkeypatch):
-    expect_refusal(monkeypatch, ["adapters", "pin", "matrix"])
-
-
-def test_unpin_returns_to_tracking(tool, monkeypatch, capsys):
-    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA))
-    monkeypatch.setattr(
-        tm.subprocess,
-        "run",
-        lambda *a, **k: pytest.fail("unpin ran the package manager"),
-    )
-    main(["adapters", "unpin", "matrix"])
-    assert "Unpinned medre-adapter-matrix" in capsys.readouterr().out
-    assert il.load_install_sources()[MATRIX_DIST].mode == il.TRACK
-
-
-def test_unpin_refuses_a_tracked_source(tool, monkeypatch):
-    seed_lockfile(tracked_record(MATRIX_SHA))
-    expect_refusal(monkeypatch, ["adapters", "unpin", "matrix"])
 
 
 def test_pin_to_reinstalls_at_the_explicit_revision(tool, monkeypatch):
-    seed_lockfile(tracked_record(MATRIX_SHA))
+    seed_lockfile(tracked_record(MATRIX_SHA), tool)
     run = fake_uv_run(tool, MOVED_SHA, MOVED_SHA)
     monkeypatch.setattr(tm.subprocess, "run", run)
     main(["adapters", "pin", "matrix", "--to", MOVED_SHA])
-    record = il.load_install_sources()[MATRIX_DIST]
+    record = il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST]
     assert record.mode == il.PINNED
     assert record.ref == MOVED_SHA
     assert record.resolved == MOVED_SHA
 
 
+def test_unpin_restores_the_tracked_request(tool, monkeypatch, capsys):
+    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA), tool)
+    run = fake_uv_run(tool, "main", MATRIX_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["adapters", "unpin", "matrix"])
+    assert "Unpin: medre-adapter-matrix" in capsys.readouterr().out
+    record = il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST]
+    assert record.mode == il.TRACK
+    assert record.ref == "main"
+    assert record.resolved == MATRIX_SHA
+    assert any(
+        "medre-adapter-matrix @ git+https://github.com/jeremiah-k/"
+        "medre-adapter-matrix.git@main" in argument
+        for argument in run.commands[0]
+    )
+
+
+def test_unpin_refuses_a_tracked_source(tool, monkeypatch):
+    seed_lockfile(tracked_record(MATRIX_SHA), tool)
+    expect_refusal(monkeypatch, ["adapters", "unpin", "matrix"])
+
+
+def test_unpin_retains_installed_extras(tool, monkeypatch):
+    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA), tool)
+    write_receipt(
+        Path(tool.prefix),
+        MOVED_SHA,
+        MOVED_SHA,
+    )
+    tool.receipt["requirements"][1] = {
+        "name": "medre-adapter-matrix",
+        "extras": ["e2e"],
+        "git": (
+            "https://github.com/jeremiah-k/medre-adapter-matrix.git"
+            f"?rev={MOVED_SHA}#{MOVED_SHA}"
+        ),
+    }
+    run = fake_uv_run(tool, "main", MATRIX_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["adapters", "unpin", "matrix"])
+    assert any(
+        "medre-adapter-matrix[e2e] @ git+" in argument for argument in run.commands[0]
+    )
+
+
 # ---------------------------------------------------------------------------
-# Reporting
+# Reporting through medre sources show
 # ---------------------------------------------------------------------------
 
 
@@ -328,64 +377,55 @@ def manifest(tmp_path, monkeypatch):
     return path
 
 
-def test_sources_print_mode_ref_resolved_age_and_agreement(
-    tool, monkeypatch, capsys, manifest
-):
-    run = fake_uv_run(tool, "main", MATRIX_SHA)
-    monkeypatch.setattr(tm.subprocess, "run", run)
-    main(["adapters", "install", "matrix"])
-    capsys.readouterr()
-    main(["adapters", "sources"])
-    document = yaml.safe_load(capsys.readouterr().out)
-    installed = document["installed"][MATRIX_DIST]
-    assert installed["mode"] == "track"
-    assert installed["ref"] == "main"
-    assert installed["resolved"] == MATRIX_SHA
-    assert installed["age"] == "0m"
-    assert installed["manifest"] == "match"
-
-
-def test_sources_report_ahead_of_the_manifest_as_a_warning(
+def test_sources_show_reports_the_reconciled_policy(
     tool, monkeypatch, capsys, manifest
 ):
     run = fake_uv_run(tool, "main", MOVED_SHA)
     monkeypatch.setattr(tm.subprocess, "run", run)
     main(["adapters", "install", "matrix"])
     capsys.readouterr()
-    main(["adapters", "sources"])
+    main(["sources", "show", "--json"])
+    import ast
+
     output = capsys.readouterr().out
-    document = yaml.safe_load(output)
-    assert document["installed"][MATRIX_DIST]["manifest"] == "differ"
-    assert "tracking main is allowed" in output
+    # JSON is preceded by the human summary; take the JSON document only.
+    report = json.loads(output[output.index("{") :])
+    policy = report["install_policy"]
+    assert policy["status"] == "recorded"
+    row = policy["sources"][MATRIX_DIST]
+    assert row["mode"] == "track"
+    assert row["ref"] == "main"
+    assert row["installed_ref"] == "main"
+    assert row["state"] == "current"
+    assert row["manifest_match"] == "different"
 
 
-def test_sources_without_a_lockfile_keeps_the_catalog_document(tool, capsys):
+def test_sources_show_names_a_stale_policy(tool, monkeypatch, capsys, manifest):
+    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA), tool)
+    main(["sources", "show"])
+    output = capsys.readouterr().out
+    assert "Install policy: 1 recorded" in output
+    assert "stale" in output
+    assert "the uv receipt and installed metadata are authoritative" in output
+
+
+def test_sources_show_without_a_policy_prints_nothing(tool, capsys):
+    main(["sources", "show"])
+    assert "Install policy" not in capsys.readouterr().out
+
+
+def test_adapters_sources_catalog_output_is_unchanged(tool, capsys):
     main(["adapters", "sources"])
+    import yaml
+
     document = yaml.safe_load(capsys.readouterr().out)
-    assert "installed" not in document
-    assert "adapters" in document
+    assert set(document) == {"adapters"}
+    assert document["adapters"]["matrix"].startswith("medre-adapter-matrix")
 
 
 # ---------------------------------------------------------------------------
 # Credentials
 # ---------------------------------------------------------------------------
-
-FAKE_CONFIG = """\
-runtime:
-  name: test-install-sources
-storage:
-  backend: memory
-adapters:
-  matrix:
-    main:
-      enabled: true
-      adapter_kind: fake
-      homeserver: https://matrix.test
-      user_id: '@bot:test'
-      access_token: tok
-      room_allowlist: ['!room:test']
-      encryption_mode: plaintext
-"""
 
 
 def test_no_source_url_credential_reaches_reported_output(
@@ -398,6 +438,7 @@ def test_no_source_url_credential_reaches_reported_output(
         json.dumps(
             {
                 "version": 1,
+                "environment": str(Path(tool.prefix)),
                 "sources": {
                     MATRIX_DIST: {
                         "mode": "track",
@@ -419,10 +460,16 @@ def test_no_source_url_credential_reaches_reported_output(
 
     main(["adapters", "sources", "--sources", str(catalog)])
     captured = capsys.readouterr()
-    sources_output = captured.out + captured.err
-    assert "locksecret" not in sources_output
-    assert "catalogsecret" not in sources_output
-    assert MATRIX_DIST in sources_output
+    catalog_output = captured.out + captured.err
+    assert "locksecret" not in catalog_output
+    assert "catalogsecret" not in catalog_output
+    assert "medre-adapter-matrix" in catalog_output
+
+    main(["sources", "show", "--json"])
+    captured = capsys.readouterr()
+    show_output = captured.out + captured.err
+    assert "locksecret" not in show_output
+    assert "catalogsecret" not in show_output
 
     from medre.runtime.readiness_report import build_readiness_report
 
@@ -436,3 +483,21 @@ def test_no_source_url_credential_reaches_reported_output(
     stdout, stderr = _run_cli_both("diagnostics", "--config", str(config))
     combined = stdout + stderr
     assert "locksecret" not in combined and "catalogsecret" not in combined
+
+
+FAKE_CONFIG = """\
+runtime:
+  name: test-install-sources
+storage:
+  backend: memory
+adapters:
+  matrix:
+    main:
+      enabled: true
+      adapter_kind: fake
+      homeserver: https://matrix.test
+      user_id: '@bot:test'
+      access_token: tok
+      room_allowlist: ['!room:test']
+      encryption_mode: plaintext
+"""
