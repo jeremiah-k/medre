@@ -347,3 +347,29 @@ def test_publication_is_reported_even_when_staged_cleanup_fails(
         assert check.execute("SELECT id FROM sample").fetchall() == [(7,)]
     finally:
         check.close()
+
+
+def test_backup_of_a_stopped_wal_database_keeps_its_rows(tmp_path: Path) -> None:
+    """A stopped WAL database has no sidecars; the copy still carries its rows."""
+    source = tmp_path / "stopped.db"
+    connection = sqlite3.connect(source)
+    try:
+        connection.execute("PRAGMA journal_mode=WAL").fetchone()
+        connection.execute("CREATE TABLE t(x)")
+        connection.execute("INSERT INTO t VALUES (1)")
+        connection.commit()
+    finally:
+        connection.close()
+    assert not (tmp_path / "stopped.db-wal").exists()
+
+    destination = tmp_path / "stopped.bak.db"
+    assert create_online_backup(source, destination) == destination
+
+    check = sqlite3.connect(f"{destination.as_uri()}?mode=ro", uri=True)
+    try:
+        assert check.execute("SELECT * FROM t").fetchall() == [(1,)]
+        assert check.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+    finally:
+        check.close()
+    # The source is untouched, and its recreated sidecars are never deleted.
+    assert source.is_file()
