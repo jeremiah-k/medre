@@ -403,9 +403,12 @@ async def _storage_reset(
         except PermissionError:
             print(
                 f"Error: permission denied accessing {resolved}. "
-                f"Check filesystem permissions.",
+                "Another process may still hold the database open, or the "
+                "filesystem permissions deny access.",
                 file=sys.stderr,
             )
+            if backup:
+                print(f"Recovery copy: {backup_path}", file=sys.stderr)
             sys.exit(EXIT_BUILD)
         except OSError as exc:
             print(f"Error: {exc}", file=sys.stderr)
