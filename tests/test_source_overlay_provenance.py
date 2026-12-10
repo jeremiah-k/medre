@@ -10,6 +10,7 @@ the installer child inherits both source-state lock descriptors.
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -231,9 +232,17 @@ def test_main_refresh_reports_historical_leftovers(installation, monkeypatch, ca
             else original(name)
         ),
     )
-    monkeypatch.setattr(
-        subprocess, "run", lambda command, **kw: subprocess.CompletedProcess(command, 0)
-    )
+
+    def fake_install(command, **kw):
+        # A completed uv install leaves the replayed request in the receipt;
+        # completion reconciles install policy against it before publishing.
+        lines = ["[tool]", "requirements = ["]
+        lines += [f"    {json.dumps(raw)}," for raw in installation.requirements()]
+        lines += ["]", 'entrypoints = [ { name = "medre", from = "medre" } ]', ""]
+        (installation.prefix / "uv-receipt.toml").write_text("\n".join(lines))
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", fake_install)
     main(["sources", "main"])
     output = capsys.readouterr().out
     assert "Switch complete" not in output
