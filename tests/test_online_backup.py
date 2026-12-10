@@ -234,3 +234,33 @@ def test_cli_storage_backup_refuses_missing_source(tmp_path: Path) -> None:
     assert code == EXIT_BUILD
     assert stdout == ""
     assert "file not found" in stderr.lower()
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal"])
+def test_backup_refuses_source_sidecar_destination(tmp_path, suffix):
+    source = tmp_path / "source.db"
+    db = sqlite3.connect(source)
+    db.execute("CREATE TABLE sample (id INTEGER)")
+    db.commit()
+    db.close()
+    target = source.with_name(source.name + suffix)
+    assert not target.exists()
+    with pytest.raises(OnlineBackupError, match="reserved source"):
+        create_online_backup(source, target)
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("suffix", ["-wal", "-shm", "-journal"])
+def test_backup_refuses_destination_with_orphan_sidecar(tmp_path, suffix):
+    source = tmp_path / "source.db"
+    db = sqlite3.connect(source)
+    db.execute("CREATE TABLE sample (id INTEGER)")
+    db.commit()
+    db.close()
+    target = tmp_path / "backup.db"
+    sidecar = target.with_name(target.name + suffix)
+    sidecar.write_bytes(b"old evidence")
+    with pytest.raises(OnlineBackupError, match="sidecar already exists"):
+        create_online_backup(source, target)
+    assert not target.exists()
+    assert sidecar.read_bytes() == b"old evidence"
