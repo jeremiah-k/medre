@@ -272,6 +272,7 @@ def plan_adapter_reset(
             "Reset accepts installed adapter aliases or distribution names without extras."
         )
     pinned_names = {package_name(name) for name in pinned}
+    skipped: list[str] = []
     names = (
         sorted({_selection(value, catalog, providers) for value in selections})
         if selections
@@ -300,7 +301,7 @@ def plan_adapter_reset(
             (
                 (
                     "Installed first-party adapters are pinned; unpin before resetting."
-                    if pinned_names
+                    if skipped
                     else "No installed first-party adapters to reset."
                 ),
             ),
@@ -339,7 +340,7 @@ def plan_adapter_reset(
     ]
     if providers.keys() - defaults.keys() and not selections:
         notes.append("Community adapter sources remain unchanged.")
-    if pinned_names and not selections:
+    if skipped and not selections:
         notes.append(
             "Pinned adapters keep their recorded revision: "
             + ", ".join(skipped)

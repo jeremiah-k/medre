@@ -228,3 +228,10 @@ def test_core_reset_dry_run_does_not_execute_uv(installation, monkeypatch, capsy
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: pytest.fail("dry-run wrote"))
     main(["adapters", "reset", "matrix", "--include-core", "--dry-run"])
     assert "Restore core to main" in capsys.readouterr().out
+
+
+def test_bulk_reset_does_not_report_a_pinned_community_adapter(installation):
+    """Community adapters are never reset targets, so a pin there changes nothing."""
+    plan = upgrade.plan_adapter_reset(installation, pinned=("community-radio",))
+    assert plan.command
+    assert not any("Pinned adapters keep" in note for note in plan.notes)
