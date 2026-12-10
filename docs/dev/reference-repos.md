@@ -135,6 +135,35 @@ API (`add_event_admission_callback()`, `acknowledge_classic_sync()`,
 boundary deliberately in a separate change; runtime-supervision work must not hide
 the incompatibility behind shims or an opportunistic pin bump.
 
+## LitChat
+
+LitChat is the fork of [BarefootJoey/witchat](https://github.com/BarefootJoey/witchat)
+published at [jeremiah-k/witchat](https://github.com/jeremiah-k/witchat), renamed
+LitChat, that exposes the headless `--headless-mesh` NDJSON backend the Bitchat
+adapter drives. Audited 2026-12-10 against the `litchat-v0.2.0` release; the
+adapter's qualification record pins backend revision
+[`f96e736`](https://github.com/jeremiah-k/witchat/tree/f96e7366ca0e3d4c94a65e8815796942cf7bacfc).
+
+### What to reuse from LitChat
+
+**Headless backend seam.** LitChat runs as a local subprocess speaking a
+newline-delimited JSON contract with documented payload, backlog, in-flight,
+and shutdown bounds. The Bitchat adapter treats that contract as the backend
+seam and keeps admission, routing, and evidence behavior on the MEDRE side.
+
+**Operator-owned backend binary.** The adapter's `subprocess` connection takes
+the executable through `backend_command`, mirroring how MEDRE treats radio
+daemons: the operator owns the binary, MEDRE owns contract tests against its
+bundled fake backend.
+
+### LitChat boundaries
+
+- Do not vendor LitChat code into MEDRE or import its modules.
+- Do not treat LitChat's wire bounds as a general MEDRE transport contract;
+  they belong to the Bitchat adapter and its transport profile.
+- Do not derive upstream Bitchat protocol behavior from LitChat; the BLE
+  protocol and the stock Android app remain the interoperability authority.
+
 ## MEDRE canonical design is authoritative
 
 MEDRE's canonical design documents override any behavioral observations

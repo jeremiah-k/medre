@@ -18,35 +18,48 @@ in a document under this tree.
 
 ### Normative Specifications
 
-| Document                                                               | Purpose                                                             |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| [principles.md](principles.md)                                         | Design philosophy and invariants                                    |
-| [architecture.md](architecture.md)                                     | System overview, pipeline stages, runtime orchestration             |
-| [event-model.md](event-model.md)                                       | CanonicalEvent, relations, event kinds, schema versioning           |
-| [transient-typing.md](transient-typing.md)                             | Bounded transient composing activity and relay aggregation          |
-| [adapter-runtime.md](adapter-runtime.md)                               | Adapter protocol, lifecycle, capabilities, codec                    |
-| [adapter-startup-info.md](adapter-startup-info.md)                     | Duck-typed startup-info seam: bounded emission, cache, redaction    |
-| [native-setup-instructions.md](native-setup-instructions.md)           | Typed informational setup journeys for form-less adapters           |
-| [routing-delivery.md](routing-delivery.md)                             | Route matching, fanout, delivery plans, receipts                    |
-| [storage.md](storage.md)                                               | SQLite schema, append-only guarantees, replay semantics             |
-| [content-retention.md](content-retention.md)                           | Content surfaces, consumers, and read-only logical-byte accounting  |
-| [content-privacy-ceiling.md](content-privacy-ceiling.md)               | The hard content privacy ceiling: invariant and store census        |
-| [storage-column-classification.md](storage-column-classification.md)   | Column-level ownership classes over every persistent storage column |
-| [accepted-context-ownership.md](accepted-context-ownership.md)         | Ownership boundary for persisted accepted-event context             |
-| [state-machines.md](state-machines.md)                                 | Receipt and outbox transition graphs                                |
-| [delivery-lifecycle.md](delivery-lifecycle.md)                         | Delivery lifecycle authority hierarchy and vocabulary tables        |
-| [durable-ingress.md](durable-ingress.md)                               | Durable admission boundary, checkpoint ownership, drain handoff     |
-| [identity-addressing.md](identity-addressing.md)                       | Native identities, canonical actors, privacy boundaries             |
-| [metadata.md](metadata.md)                                             | Metadata namespaces, embedding modes, never-embed list              |
-| [compatibility-boundaries.md](compatibility-boundaries.md)             | External compatibility and unsupported-layout rejection policy      |
-| [matrix-event-shape.md](matrix-event-shape.md)                         | Stable Matrix ingress/native metadata contract                      |
-| [configuration.md](configuration.md)                                   | YAML config, XDG paths, env overrides, config model                 |
-| [security-privacy.md](security-privacy.md)                             | Security model, credential handling, privacy boundaries             |
-| [diagnostics-evidence.md](diagnostics-evidence.md)                     | Observability, diagnostics snapshots, evidence classification       |
-| [readiness-report.md](readiness-report.md)                             | Offline readiness report composition and truthfulness boundary      |
-| [reference-bridge-qualification.md](reference-bridge-qualification.md) | Native Matrix/XMPP reference verdict and evidence boundary          |
-| [package-management.md](package-management.md)                         | Explicit deployment helpers and source ownership                    |
-| [conformance.md](conformance.md)                                       | Conformance definition, test categories, authority rules            |
+| Document                                                                     | Purpose                                                             |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| [principles.md](principles.md)                                               | Design philosophy and invariants                                    |
+| [architecture.md](architecture.md)                                           | System overview, pipeline stages, runtime orchestration             |
+| [event-model.md](event-model.md)                                             | CanonicalEvent, relations, event kinds, schema versioning           |
+| [text-selection.md](text-selection.md)                                       | Closed body/text selection precedence for canonical messages        |
+| [transient-typing.md](transient-typing.md)                                   | Bounded transient composing activity and relay aggregation          |
+| [adapter-runtime.md](adapter-runtime.md)                                     | Adapter protocol, lifecycle, capabilities, codec                    |
+| [adapter-startup-info.md](adapter-startup-info.md)                           | Duck-typed startup-info seam: bounded emission, cache, redaction    |
+| [native-setup-instructions.md](native-setup-instructions.md)                 | Typed informational setup journeys for form-less adapters           |
+| [native-evidence.md](native-evidence.md)                                     | Typed native-evidence observation envelope                          |
+| [native-presentation-qualification.md](native-presentation-qualification.md) | Baseline text-fixture qualification for native presentation         |
+| [routing-delivery.md](routing-delivery.md)                                   | Route matching, fanout, delivery plans, receipts                    |
+| [relay-attribution.md](relay-attribution.md)                                 | Adapter attribution prefixes and unannotated sender claims          |
+| [radio-text-planning.md](radio-text-planning.md)                             | Immutable multipart wire plans over UTF-8 byte budgets              |
+| [storage.md](storage.md)                                                     | SQLite schema, append-only guarantees, replay semantics             |
+| [content-retention.md](content-retention.md)                                 | Content surfaces, consumers, and read-only logical-byte accounting  |
+| [content-privacy-ceiling.md](content-privacy-ceiling.md)                     | The hard content privacy ceiling: invariant and store census        |
+| [content-runtime-authority.md](content-runtime-authority.md)                 | Admission-to-handoff authority over canonical content bytes         |
+| [content-admission-identity.md](content-admission-identity.md)               | Body-identity facts committed atomically at admission               |
+| [content-copy-classification.md](content-copy-classification.md)             | Conservative classification of event-scoped content copies          |
+| [content-collection-guard.md](content-collection-guard.md)                   | Guarded logical collection of isolated content                      |
+| [content-availability-authority.md](content-availability-authority.md)       | Availability decisions over content: retained, unavailable, denied  |
+| [storage-column-classification.md](storage-column-classification.md)         | Column-level ownership classes over every persistent storage column |
+| [accepted-context-ownership.md](accepted-context-ownership.md)               | Ownership boundary for persisted accepted-event context             |
+| [state-machines.md](state-machines.md)                                       | Receipt and outbox transition graphs                                |
+| [delivery-lifecycle.md](delivery-lifecycle.md)                               | Delivery lifecycle authority hierarchy and vocabulary tables        |
+| [exact-target-recovery.md](exact-target-recovery.md)                         | Typed observation of one persisted exact delivery target            |
+| [operator-exact-resolution.md](operator-exact-resolution.md)                 | Transactional exact-destination operator decisions                  |
+| [exact-target-decision.md](exact-target-decision.md)                         | Audited operator decision records over exact targets                |
+| [durable-ingress.md](durable-ingress.md)                                     | Durable admission boundary, checkpoint ownership, drain handoff     |
+| [identity-addressing.md](identity-addressing.md)                             | Native identities, canonical actors, privacy boundaries             |
+| [metadata.md](metadata.md)                                                   | Metadata namespaces, embedding modes, never-embed list              |
+| [compatibility-boundaries.md](compatibility-boundaries.md)                   | External compatibility and unsupported-layout rejection policy      |
+| [matrix-event-shape.md](matrix-event-shape.md)                               | Stable Matrix ingress/native metadata contract                      |
+| [configuration.md](configuration.md)                                         | YAML config, XDG paths, env overrides, config model                 |
+| [security-privacy.md](security-privacy.md)                                   | Security model, credential handling, privacy boundaries             |
+| [diagnostics-evidence.md](diagnostics-evidence.md)                           | Observability, diagnostics snapshots, evidence classification       |
+| [readiness-report.md](readiness-report.md)                                   | Offline readiness report composition and truthfulness boundary      |
+| [reference-bridge-qualification.md](reference-bridge-qualification.md)       | Native Matrix/XMPP reference verdict and evidence boundary          |
+| [package-management.md](package-management.md)                               | Explicit deployment helpers and source ownership                    |
+| [conformance.md](conformance.md)                                             | Conformance definition, test categories, authority rules            |
 
 ### Transport Profiles
 

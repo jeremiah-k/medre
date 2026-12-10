@@ -14,6 +14,7 @@ files and directories in place:
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -347,3 +348,51 @@ class TestOpsSubdirectories:
         docs/dev/live-validation/<name>."""
         path = DEV_DIR / "live-validation" / filename
         _check_exists(path, f"live-validation file '{filename}'")
+
+
+# ===========================================================================
+# 9. Spec index parity (docs/spec/README.md)
+# ===========================================================================
+
+_MARKDOWN_LINK = re.compile(r"\[[^\]]*\]\(([^)]+)\)")
+
+
+class TestSpecIndexParity:
+    """The spec index and the spec directory must agree.
+
+    Every shipped top-level page under docs/spec/ must appear as a link
+    target in docs/spec/README.md, and every spec-relative link in the
+    index must resolve to an existing file.
+    """
+
+    @staticmethod
+    def _index_link_targets() -> list[str]:
+        """Return every markdown link target in the spec index."""
+        text = (SPEC_DIR / "README.md").read_text(encoding="utf-8")
+        return _MARKDOWN_LINK.findall(text)
+
+    def test_index_links_resolve(self) -> None:
+        """Spec-relative links in the index must point at existing files."""
+        broken = []
+        for target in self._index_link_targets():
+            if "://" in target or target.startswith("#"):
+                continue
+            path_part = target.split("#", 1)[0]
+            if path_part and not (SPEC_DIR / path_part).exists():
+                broken.append(target)
+        assert not broken, f"Spec index links point at missing files: {broken}"
+
+    def test_every_top_level_spec_page_is_indexed(self) -> None:
+        """Every docs/spec/*.md page except the index itself must be linked."""
+        indexed = {
+            target.split("#", 1)[0].rsplit("/", 1)[-1]
+            for target in self._index_link_targets()
+            if "://" not in target and target.split("#", 1)[0]
+        }
+        shipped = {
+            page.name for page in SPEC_DIR.glob("*.md") if page.name != "README.md"
+        }
+        missing = shipped - indexed
+        assert (
+            not missing
+        ), f"Spec pages missing from docs/spec/README.md: {sorted(missing)}"

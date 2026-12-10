@@ -26,6 +26,7 @@ Set up your [development environment](environment.md), then use the
 | [documentation-style.md](documentation-style.md)                                                     | Conventions for writing MEDRE documentation                                           |
 | [licensing.md](licensing.md)                                                                         | Own-source licensing, dependency obligations, publication checks                      |
 | [change-process.md](change-process.md)                                                               | How to propose and track documentation changes                                        |
+| [release-checklist.md](release-checklist.md)                                                         | Pre-release verification: version/tag, schema freeze, manifest, docs guards, images   |
 | [messenger-interoperability.md](messenger-interoperability.md)                                       | XMPP reference contracts, rendering, activity, security, and freeze evidence          |
 | [attribution-status.md](attribution-status.md)                                                       | Native sender attribution claims and their authority limits                           |
 | [consistency-delivery-status.md](consistency-delivery-status.md)                                     | Consistency, recovery, and delivery audit mapped to tests and evidence                |

@@ -3,12 +3,12 @@
 ## Role and addressing
 
 The Bitchat adapter bridges plain-text public broadcast messages over the
-Bitchat BLE mesh through a headless Witchat backend spawned as a local
+Bitchat BLE mesh through a headless LitChat backend spawned as a local
 subprocess. One adapter instance serves exactly one public mesh room
 (default `#mesh`); routes address that channel and nothing else. Backend
 selection is explicit. The `fake` connection starts a bundled test backend,
-and the `subprocess` connection starts an operator-supplied Witchat binary.
-Witchat owns Bluetooth discovery and its node identity. The adapter requires a
+and the `subprocess` connection starts an operator-supplied LitChat binary.
+LitChat owns Bluetooth discovery and its node identity. The adapter requires a
 backend handshake and reports degraded health if the backend's radio is unavailable.
 
 ## Capability contract
@@ -68,5 +68,5 @@ or read confirmation.
 
 The core compatibility suite starts the real adapter with its bundled fake
 backend. The adapter repository documents its
-[tested Witchat revision and Android interoperability](https://github.com/jeremiah-k/medre-adapter-bitchat/blob/88f8789690de3318259e9bd50aa87857095f7726/docs/BACKEND.md).
+[tested LitChat revision and Android interoperability](https://github.com/jeremiah-k/medre-adapter-bitchat/blob/88f8789690de3318259e9bd50aa87857095f7726/docs/BACKEND.md).
 Physical BLE recipient evidence applies to the specific builds and peers observed.

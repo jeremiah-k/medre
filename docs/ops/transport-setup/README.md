@@ -37,6 +37,6 @@ compatible core and adapter revisions in a
 
 | Adapter                                                                                  | Prepare                                                                   | Route context                          |
 | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------- |
-| [Bitchat](https://github.com/jeremiah-k/medre-adapter-bitchat/blob/main/docs/BACKEND.md) | A qualified Witchat headless executable and Bluetooth access for live BLE | Public mesh channel, typically `#mesh` |
+| [Bitchat](https://github.com/jeremiah-k/medre-adapter-bitchat/blob/main/docs/BACKEND.md) | A qualified LitChat headless executable and Bluetooth access for live BLE | Public mesh channel, typically `#mesh` |
 | [Discord](https://github.com/jeremiah-k/medre-adapter-discord/blob/main/docs/setup.md)   | Bot token, message-content intent, and an allowed guild text channel      | Channel snowflake ID                   |
 | [Telegram](https://github.com/jeremiah-k/medre-adapter-telegram/blob/main/docs/setup.md) | Bot token and an allowed chat or forum topic                              | Chat ID or `CHAT_ID/TOPIC_ID`          |

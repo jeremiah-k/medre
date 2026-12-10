@@ -240,7 +240,7 @@ def test_current_schema_contains_only_reviewed_changes():
                 "title": "BitchatConfig",
                 "description": (
                     "Immutable configuration for the Bitchat adapter: one"
-                    " headless Witchat backend connection serving a single"
+                    " headless LitChat backend connection serving a single"
                     " public mesh channel. Installed-adapter validation also"
                     " checks backend selection, budgets and cross-field"
                     " constraints."
@@ -257,7 +257,7 @@ def test_current_schema_contains_only_reviewed_changes():
                             " deterministic fake backend process, which speaks"
                             " the same v1 newline-delimited JSON contract"
                             " without Bluetooth or hardware; 'subprocess'"
-                            " spawns the operator-supplied Witchat headless"
+                            " spawns the operator-supplied LitChat headless"
                             " binary through backend_command."
                         ),
                     },
@@ -278,7 +278,7 @@ def test_current_schema_contains_only_reviewed_changes():
                         "default": "#mesh",
                         "description": (
                             "The single public mesh room this adapter serves."
-                            " The Witchat headless interface carries public"
+                            " The LitChat headless interface carries public"
                             " broadcast text; MEDRE addresses it as one"
                             " channel."
                         ),
