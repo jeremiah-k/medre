@@ -16,7 +16,8 @@ from medre.cli.main import main
 
 
 @pytest.fixture
-def tool(tmp_path):
+def tool(tmp_path, monkeypatch):
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path))
     (tmp_path / "uv-receipt.toml").write_text(
         "[tool]\n"
         "requirements = [\n"
