@@ -104,48 +104,61 @@ repository-download protocol.
 
 ## Recorded install sources
 
-`medre adapters install` and `medre adapters update` resolve each requested Git
-ref to an exact commit. MEDRE records that resolution per source in a lockfile
-under the operator state directory (`$MEDRE_HOME/state/install-sources.json`,
-or `XDG_STATE_HOME/medre/state/` — never inside a repository or a config
-catalog). Each record carries the source's mode, the repository URL, the
-requested ref, the resolved full commit, and when the resolution happened.
+For a supported uv tool installation, MEDRE records Git adapter source intent
+beside the tool environment. For example, a tool prefix of
+`~/.local/share/uv/tools/medre` uses
+`~/.local/share/uv/tools/.medre.medre-install-sources.json`. The record is
+independent of `MEDRE_HOME` and is not a source catalog or a deployment lockfile.
+It carries the environment identity, source mode, redacted repository (including
+any package subdirectory), requested revision, last observed commit, UTC
+resolution time and, for a pin, the preceding tracking revision.
 
-- `track` (the default) resolves the recorded ref at install and update time
-  and records what it resolved. This is the historical behavior, made
-  legible: after any install or update, "what is installed" has an answer.
-- `pinned` installs exactly the recorded ref and never advances without an
-  explicit command.
+- `track` (default): uv resolves the requested branch, tag or default branch on
+  install and update; MEDRE records the observed resolution when corroborated.
+- `pinned`: the uv request contains a full commit SHA. The recorded tracking
+  revision is retained so that unpinning can restore it, rather than assuming
+  the repository uses `main`.
 
-The lockfile is the only record of what is installed. Deleting it reverts to
-resolve-on-install; nothing re-creates records in the background. Source URLs
-are redacted before they are written, so the file carries no credentials, and
-commands never print credentials from a source URL.
+`medre sources show` compares intent with the current uv receipt and installed
+`direct_url.json` metadata, without importing adapter SDKs. A receipt can omit
+its resolved commit fragment; the installed metadata supplies the commit and
+must corroborate the requested repository and revision. The policy state is
+`current`, `stale` or `unknown`; manifest agreement is `match`, `different` or
+`unknown`. Agreement is informational, not a compatibility judgment. The
+`medre adapters sources` YAML remains a reusable configured catalog; readiness
+and diagnostics formats are unchanged.
 
-`medre adapters sources` prints the configured catalog next to each recorded
-source: mode, ref, resolved commit, age, and whether the resolved commit
-matches `.github/adapter-compatibility.json`. Agreement is a warning, never a
-refusal — tracking main past the qualified revision is explicitly allowed, and
-the warning says exactly that.
+- `medre adapters install NAME --pin REF` resolves a Git branch or tag once and
+  installs the resulting full commit. An exact SHA does not need remote ref
+  resolution. A bare first-party catalog name can select its default repository;
+  explicit index versions and local paths cannot be pinned.
+- `medre adapters pin NAME` reinstalls the corroborated installed Git commit as
+  an exact request. `--to REF` selects a different commit. An annotated tag uses
+  its peeled commit. Ambiguous branch/tag names require a qualified ref.
+- `medre adapters update NAME --to REF` moves an existing pin explicitly. A
+  plain scoped update or install refuses to move a pin. A bulk update retains
+  exact pinned requests, and reset skips pinned adapters. Source switches,
+  catalog synchronization, overlays and restore also refuse requests that would
+  replace or remove a pin. Explicit removal is allowed.
+- `medre adapters unpin NAME` reinstalls the original tracking revision on the
+  same repository, preserving extras and package subdirectory. A missing
+  tracking revision means the repository default branch. Use `--dry-run` to
+  inspect a planned transition without writing policy or changing packages.
 
-A record the lockfile cannot trust — unreadable, corrupt, or malformed — is an
-error, never a guess: a pinned source must not be silently ignored. Reset
-skips pinned adapters instead of silently moving them back to main.
+Managed mutations share the source-state lock outside the replaceable tool
+prefix; the POSIX installer inherits the lock descriptors. Direct uv or pip
+operations do not participate and can cause drift. An unreadable, malformed or
+foreign policy is refused rather than silently discarded. A missing policy
+means no recorded intent; deleting it does not change an already exact uv
+request. Windows previews are supported, but running-tool mutations are refused.
 
-Pinning is one flag away from any install:
-
-- `medre adapters install NAME --pin REF` installs `NAME` exactly at `REF` (a
-  full commit SHA or a tag) instead of tracking, and records it as pinned.
-- `medre adapters pin NAME [--to REF]` marks a recorded source pinned; with
-  `--to`, it also reinstalls the adapter at that revision. `medre adapters
-  unpin NAME` returns to tracking. Neither runs the package manager without
-  `--to`.
-- `medre adapters update NAME --to REF` moves a pinned source to `REF`
-  explicitly. A plain update refuses for pinned sources; a bulk update refuses
-  while any pinned ref is a branch or tag, and otherwise names the pinned
-  sources it left untouched. `--sync-sources` refuses to apply a catalog
-  source over a pin. Pinning requires a Git source: an index release or local
-  path is already fixed.
+After a successful installer exit MEDRE re-reads the receipt and installed
+metadata, verifies exact pins, and atomically publishes the reconciled policy.
+An unsuccessful installer does not publish a new policy. If verification or
+policy publication fails after installation, MEDRE reports that packages may
+have changed and retains the previous record; it cannot promise rollback across
+uv and the policy file. Inspect `medre sources show` and explicitly reconcile
+before continuing. No background process changes policy.
 
 ## Configuration and preflight
 
