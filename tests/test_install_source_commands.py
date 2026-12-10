@@ -535,3 +535,45 @@ adapters:
       room_allowlist: ['!room:test']
       encryption_mode: plaintext
 """
+
+
+def test_update_to_refuses_a_pin_installed_from_another_repository(tool, monkeypatch):
+    seed_lockfile(pinned_record(OLD_SHA), tool)
+    # A direct installer run moved the adapter to a different repository.
+    (Path(tool.prefix) / "uv-receipt.toml").write_text(
+        "[tool]\n"
+        "requirements = [\n"
+        f'    {{ name = "medre", git = "https://example.com/core.git?rev={"a" * 40}#{"b" * 40}" }},\n'
+        '    { name = "medre-adapter-matrix", git = '
+        f'"https://github.com/elsewhere/matrix.git?rev={"e" * 40}#{"e" * 40}"'
+        " },\n"
+        "]\n"
+    )
+    tool.receipt.update(tm.ToolInstallation.from_receipt(tool.prefix).receipt)
+    expect_refusal(monkeypatch, ["adapters", "update", "matrix", "--to", MOVED_SHA])
+    record = il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST]
+    assert record.url == "https://github.com/jeremiah-k/medre-adapter-matrix.git"
+
+
+def test_pin_retry_keeps_the_tracked_revision(tool, monkeypatch):
+    seed_lockfile(tracked_record(OLD_SHA), tool)
+    # The first attempt installed the commit but could not publish the pin.
+    write_receipt(Path(tool.prefix), MOVED_SHA, MOVED_SHA)
+    tool.receipt.update(tm.ToolInstallation.from_receipt(tool.prefix).receipt)
+    run = fake_uv_run(tool, MOVED_SHA, MOVED_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["adapters", "pin", "matrix", "--to", MOVED_SHA])
+    record = il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST]
+    assert record.mode == il.PINNED
+    assert record.ref == MOVED_SHA
+    assert record.tracking_ref == "main"
+
+
+def test_update_to_refuses_to_refresh_an_unselected_moving_source(tool, monkeypatch):
+    seed_lockfile(pinned_record(OLD_SHA), tool)
+    write_receipt(Path(tool.prefix), MOVED_SHA, MOVED_SHA)
+    receipt = Path(tool.prefix) / "uv-receipt.toml"
+    # Core tracks a moving branch, so replaying the request would refresh it.
+    receipt.write_text(receipt.read_text().replace(f"?rev={'a' * 40}", "?rev=main"))
+    tool.receipt.update(tm.ToolInstallation.from_receipt(tool.prefix).receipt)
+    expect_refusal(monkeypatch, ["adapters", "update", "matrix", "--to", MOVED_SHA])
