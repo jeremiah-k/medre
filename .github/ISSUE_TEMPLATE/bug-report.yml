@@ -1,0 +1,52 @@
+name: Bug report
+description: Report a problem with MEDRE's behavior, CLI, storage, adapters, or documentation.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Replace credentials and radio identifiers with placeholders before
+        pasting anything. Never include Matrix tokens, radio identity files,
+        or private keys; MEDRE's evidence reports are designed to be
+        content-free, so prefer them over raw message logs.
+  - type: input
+    id: version
+    attributes:
+      label: MEDRE version
+      description: Output of `medre version`, or the image tag or commit you run.
+      placeholder: "0.3.5"
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Affected surface
+      options:
+        - CLI command
+        - Adapter or transport
+        - Storage or retention
+        - Evidence or diagnostics
+        - Configuration
+        - Documentation
+        - Deployment (Docker, Compose, Helm)
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Observed behavior, expected behavior, and steps to reproduce.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Evidence
+      description: >
+        `medre smoke --json`, diagnostics snapshots, or receipts that show the
+        behavior, with secrets redacted.
+  - type: input
+    id: install-source
+    attributes:
+      label: Install source
+      description: PyPI release, Git install, Docker image, or a source checkout.

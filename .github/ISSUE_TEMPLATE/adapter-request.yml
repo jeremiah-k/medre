@@ -1,0 +1,39 @@
+name: Adapter request
+description: Request support for a chat platform or radio transport.
+labels: ["enhancement"]
+body:
+  - type: input
+    id: platform
+    attributes:
+      label: Platform or transport
+      description: The chat platform or radio transport and how it is reached (network service, USB serial, TCP, Bluetooth).
+    validations:
+      required: true
+  - type: textarea
+    id: sdk
+    attributes:
+      label: SDK or protocol surface
+      description: Python SDK, protocol documentation, or API endpoints an adapter would use, with links.
+  - type: checkboxes
+    id: capabilities
+    attributes:
+      label: Capabilities needed
+      description: >
+        MEDRE adapters declare capabilities honestly; a transport that cannot
+        support replies, reactions, or attachments stays marked unsupported.
+      options:
+        - label: Plain text (required for every adapter)
+        - label: Replies and relations
+        - label: Reactions
+        - label: Edits or deletes
+        - label: Attachments or files
+        - label: Direct messages
+        - label: Multiple channels or rooms
+        - label: Store-and-forward
+  - type: textarea
+    id: qualification-help
+    attributes:
+      label: Qualification help
+      description: >
+        Hardware access, radio nodes, or test accounts you can offer for live
+        qualification, and the revisions you could test against.

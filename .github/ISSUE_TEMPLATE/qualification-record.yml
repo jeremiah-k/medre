@@ -1,0 +1,51 @@
+name: Qualification record
+description: Record a native or hardware qualification run with its exact revisions and evidence limits.
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Qualification records state what was proven and what was not. The
+        native harness is documented in
+        `docs/dev/native-qualification.md`, and the evidence tiers in
+        `docs/dev/testing.md`.
+  - type: dropdown
+    id: lane
+    attributes:
+      label: Qualification lane
+      options:
+        - Native campaign (fake pipeline)
+        - Local integration
+        - Docker SDK boundary
+        - Live network
+        - Hardware and live
+    validations:
+      required: true
+  - type: input
+    id: revisions
+    attributes:
+      label: Exact revisions
+      description: Core commit or release, adapter repository commit, and backend or SDK pin.
+      placeholder: core 0.3.5, adapter <commit>, backend <commit or release tag>
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Result
+      description: What passed, with counts and fixture or direction coverage where relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: limits
+    attributes:
+      label: What this run does not prove
+      description: >
+        The boundaries of the evidence, such as independent recipient receipt,
+        sustained operation, other peers, or other builds.
+    validations:
+      required: true
+  - type: textarea
+    id: artifacts
+    attributes:
+      label: Artifacts
+      description: Qualification reports or evidence bundles attached or linked, content-free.
