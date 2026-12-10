@@ -399,6 +399,21 @@ def _run_source_state(
                 )
             # Only a verified matching replay can complete a pending record.
             save_overlay_state(completed_overlay_record(plan.state))
+            # The installer finished before the record did; reconcile policy
+            # from the same verified request the execution path uses.
+            if (
+                isinstance(installation, ToolInstallation)
+                and (installation.prefix / "uv-receipt.toml").is_file()
+            ):
+                _record_results(
+                    installation,
+                    records,
+                    desired=(
+                        policy_request if isinstance(policy_request, list) else None
+                    ),
+                    pins={},
+                    explicit=set(),
+                )
         print("No packages changed.")
         record = plan.state if plan.state is not None else peek_overlay_state()
         if record is not None:
