@@ -539,6 +539,7 @@ class TestNestedCommandCoverage:
                 {
                     "status",
                     "backup",
+                    "sweep-telemetry",
                     "collect",
                     "reset",
                     "retention",

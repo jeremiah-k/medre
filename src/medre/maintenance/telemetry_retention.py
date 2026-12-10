@@ -1,0 +1,153 @@
+"""Bounded retention sweeps for append-only telemetry tables.
+
+Two tables grow under normal operation and hold operational telemetry
+rather than delivery evidence:
+
+- ``inbound_pressure_observations`` aggregates one row per (60 s window,
+  source, outcome).  The storage write path already sweeps windows older
+  than its documented retention (``PRESSURE_RETENTION_SECONDS``); this
+  module applies the same bound to stores that receive no new pressure
+  writes.
+- ``delivery_route_retry_bounds`` stores one content-free admission-time
+  retry-policy fact per outbox generation.  Both readers of those bounds
+  operate on claimed, non-terminal generations, and replay allocates
+  fresh bounds for new generations, so rows whose generation reached a
+  terminal status are never read again once their admission is older
+  than ``ROUTE_RETRY_BOUNDS_RETENTION_SECONDS``; those rows are removed
+  here.
+
+Nothing else is deleted.  Receipts, delivery observations, outbox rows,
+native references, canonical events, and the bounds of non-terminal
+generations are delivery evidence or live policy facts and are never
+touched by a sweep.
+
+Every sweep statement runs inside one ``BEGIN IMMEDIATE`` transaction, so
+it serializes with any running MEDRE writer exactly the way runtime writes
+do; running the sweep against a live store is safe.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from datetime import datetime, timedelta
+from typing import Any
+
+from medre.core.storage.sqlite._pressure import (
+    PRESSURE_RETENTION_SECONDS,
+    pressure_window_start,
+)
+
+__all__ = [
+    "ROUTE_RETRY_BOUNDS_RETENTION_SECONDS",
+    "TELEMETRY_SWEEP_FORMAT",
+    "TelemetrySweepError",
+    "sweep_telemetry",
+]
+
+#: Retention window for terminal-generation route retry bounds, in
+#: seconds.  Bounds of non-terminal generations are live policy facts for
+#: reconciliation and are never swept regardless of age.
+ROUTE_RETRY_BOUNDS_RETENTION_SECONDS: int = 30 * 24 * 3600
+
+#: Report format token emitted by :func:`sweep_telemetry`.
+TELEMETRY_SWEEP_FORMAT = "medre-telemetry-sweep"
+
+
+class TelemetrySweepError(RuntimeError):
+    """Raised when a retention sweep cannot run against the store."""
+
+
+def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
+    row = conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)
+    ).fetchone()
+    return row is not None
+
+
+def _sweep_inbound_pressure(
+    conn: sqlite3.Connection, *, cutoff_window_start: int
+) -> int:
+    """Remove pressure windows older than the aligned cutoff; return count.
+
+    Predecessor catalogs without the table report zero rows.
+    """
+    if not _table_exists(conn, "inbound_pressure_observations"):
+        return 0
+    cursor = conn.execute(
+        "DELETE FROM inbound_pressure_observations WHERE window_start < ?",
+        (cutoff_window_start,),
+    )
+    return cursor.rowcount
+
+
+def _sweep_route_retry_bounds(
+    conn: sqlite3.Connection, *, cutoff_created_at: str
+) -> int:
+    """Remove bounds of terminal generations admitted before the cutoff.
+
+    Predecessor catalogs without the table report zero rows.  The inner
+    select scans the outbox by status and admission time; the sweep is an
+    operator maintenance action, not a hot path.  The statement is a
+    literal: the terminal-status vocabulary is the DDL's own CHECK
+    vocabulary, and only the cutoff is bound.
+    """
+    if not _table_exists(conn, "delivery_route_retry_bounds"):
+        return 0
+    cursor = conn.execute(
+        "DELETE FROM delivery_route_retry_bounds WHERE outbox_id IN ("
+        "SELECT outbox_id FROM delivery_outbox "
+        "WHERE status IN ('sent', 'dead_lettered', 'cancelled', 'abandoned') "
+        "AND created_at < ?)",
+        (cutoff_created_at,),
+    )
+    return cursor.rowcount
+
+
+def sweep_telemetry(db_path: str, *, now: datetime) -> dict[str, Any]:
+    """Run both telemetry retention sweeps and return a content-free report.
+
+    Each table's removal commits in its own ``BEGIN IMMEDIATE``
+    transaction, serializing with any concurrent MEDRE writer the same way
+    runtime writes do.  The report carries only counters, the retention
+    window, and the cutoffs — never identifiers or content.
+    """
+    cutoff = now - timedelta(seconds=ROUTE_RETRY_BOUNDS_RETENTION_SECONDS)
+    conn = sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
+    try:
+        conn.execute("PRAGMA busy_timeout=5000")
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+        except sqlite3.OperationalError as exc:
+            raise TelemetrySweepError(
+                "telemetry sweep could not reserve the write lock; the"
+                " database is busy: retry when the writer is idle"
+            ) from exc
+        try:
+            pressure_removed = _sweep_inbound_pressure(
+                conn,
+                cutoff_window_start=pressure_window_start(int(cutoff.timestamp())),
+            )
+            bounds_removed = _sweep_route_retry_bounds(
+                conn, cutoff_created_at=cutoff.isoformat()
+            )
+            conn.execute("COMMIT")
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
+            raise
+    finally:
+        conn.close()
+    return {
+        "format": TELEMETRY_SWEEP_FORMAT,
+        "version": 1,
+        "retention_seconds": {
+            "inbound_pressure_observations": PRESSURE_RETENTION_SECONDS,
+            "delivery_route_retry_bounds": ROUTE_RETRY_BOUNDS_RETENTION_SECONDS,
+        },
+        "pressure_cutoff_window_start": pressure_window_start(int(cutoff.timestamp())),
+        "bounds_cutoff": cutoff.isoformat(),
+        "pressure_rows_removed": pressure_removed,
+        "route_retry_bounds_removed": bounds_removed,
+    }
