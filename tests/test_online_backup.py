@@ -1,0 +1,236 @@
+"""Online core-database backup: verified copy, committed WAL content, safety.
+
+Covers the ``medre storage backup`` surface and the
+``medre.maintenance.online_backup`` module contract: the copy contains
+committed WAL content from a database another process is actively using,
+passes integrity and foreign-key checks, is a standalone rollback-journal
+file without sidecars, and an existing destination is never overwritten.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from medre.cli import main
+from medre.cli.exit_codes import EXIT_BUILD
+from medre.maintenance.online_backup import (
+    OnlineBackupError,
+    create_online_backup,
+)
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _run_cli_exit(*args: str) -> tuple[int, str, str]:
+    """Run CLI expecting a SystemExit, returns (exit_code, stdout, stderr)."""
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    code: int = 0
+    try:
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            main(list(args))
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else 1
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
+def _seed_wal_database(db_path: Path) -> sqlite3.Connection:
+    """Open a WAL database with committed, uncheckpointed content."""
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS plugin_state ("
+        "plugin_id TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, "
+        "updated_at TEXT NOT NULL, PRIMARY KEY(plugin_id, key))"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO plugin_state "
+        "(plugin_id, key, value, updated_at) VALUES ('probe', 'marker', 'live', 't')"
+    )
+    conn.commit()
+    return conn
+
+
+# ---------------------------------------------------------------------------
+# Module contract
+# ---------------------------------------------------------------------------
+
+
+def test_backup_contains_committed_wal_content_of_a_live_database(
+    tmp_path: Path,
+) -> None:
+    """A database another connection keeps open backs up with its commits."""
+    db_path = tmp_path / "live.sqlite"
+    live = _seed_wal_database(db_path)
+    try:
+        # The live connection keeps committed frames in the source WAL.
+        assert (tmp_path / "live.sqlite-wal").stat().st_size > 0
+
+        destination = tmp_path / "backups" / "snapshot.sqlite"
+        destination.parent.mkdir()
+        result = create_online_backup(db_path, destination)
+
+        assert result == destination.resolve()
+        assert destination.exists()
+        # A standalone snapshot: no sidecars, rollback-journal mode.
+        assert not destination.with_name(destination.name + "-wal").exists()
+        assert not destination.with_name(destination.name + "-shm").exists()
+    finally:
+        live.close()
+
+    check = sqlite3.connect(str(destination))
+    try:
+        assert check.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+        assert check.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        assert check.execute("PRAGMA foreign_key_check").fetchall() == []
+        row = check.execute(
+            "SELECT value FROM plugin_state WHERE plugin_id = 'probe'"
+        ).fetchone()
+    finally:
+        check.close()
+    assert row == ("live",)
+
+
+def test_backup_refuses_existing_destination(tmp_path: Path) -> None:
+    """An existing destination file is never overwritten."""
+    db_path = tmp_path / "live.sqlite"
+    live = _seed_wal_database(db_path)
+    try:
+        destination = tmp_path / "snapshot.sqlite"
+        destination.write_bytes(b"previous content")
+        with pytest.raises(OnlineBackupError, match="already exists"):
+            create_online_backup(db_path, destination)
+        assert destination.read_bytes() == b"previous content"
+    finally:
+        live.close()
+
+
+def test_backup_refuses_missing_parent_directory(tmp_path: Path) -> None:
+    """A destination whose parent directory does not exist is refused."""
+    db_path = tmp_path / "live.sqlite"
+    live = _seed_wal_database(db_path)
+    try:
+        with pytest.raises(OnlineBackupError, match="directory does not exist"):
+            create_online_backup(db_path, tmp_path / "absent-dir" / "snap.sqlite")
+    finally:
+        live.close()
+
+
+def test_backup_refuses_non_sqlite_source(tmp_path: Path) -> None:
+    """A source without SQLite magic bytes is refused before any copy."""
+    source = tmp_path / "not-a-db.sqlite"
+    source.write_text("hello world")
+    with pytest.raises(OnlineBackupError, match="does not appear to be a SQLite"):
+        create_online_backup(source, tmp_path / "snap.sqlite")
+    assert not (tmp_path / "snap.sqlite").exists()
+
+
+def test_backup_leaves_no_staged_file_on_failure(tmp_path: Path) -> None:
+    """A refused or failed copy removes its staged file."""
+    db_path = tmp_path / "live.sqlite"
+    live = _seed_wal_database(db_path)
+    try:
+        destination = tmp_path / "snapshot.sqlite"
+        destination.write_bytes(b"previous content")
+        with pytest.raises(OnlineBackupError):
+            create_online_backup(db_path, destination)
+        leftovers = [
+            p for p in tmp_path.iterdir() if p.name.startswith(".snapshot.sqlite")
+        ]
+        assert leftovers == []
+    finally:
+        live.close()
+
+
+def test_backup_works_while_another_writer_holds_a_transaction(
+    tmp_path: Path,
+) -> None:
+    """An active writer transaction does not prevent the online copy."""
+    db_path = tmp_path / "live.sqlite"
+    writer = _seed_wal_database(db_path)
+    blocker = sqlite3.connect(str(db_path), timeout=0, isolation_level=None)
+    try:
+        blocker.execute("BEGIN IMMEDIATE")
+        destination = tmp_path / "snapshot.sqlite"
+        create_online_backup(db_path, destination)
+    finally:
+        blocker.execute("ROLLBACK")
+        blocker.close()
+        writer.close()
+    check = sqlite3.connect(str(destination))
+    try:
+        assert check.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+    finally:
+        check.close()
+
+
+# ---------------------------------------------------------------------------
+# CLI surface
+# ---------------------------------------------------------------------------
+
+
+def test_cli_storage_backup_writes_and_prints_destination(tmp_path: Path) -> None:
+    """`medre storage backup` prints the destination and integrity verdict."""
+    db_path = tmp_path / "live.sqlite"
+    live = _seed_wal_database(db_path)
+    try:
+        destination = tmp_path / "private" / "snapshot.sqlite"
+        destination.parent.mkdir()
+        code, stdout, stderr = _run_cli_exit(
+            "storage",
+            "backup",
+            "--storage-path",
+            str(db_path),
+            str(destination),
+        )
+    finally:
+        live.close()
+    assert code == 0, stderr
+    assert f"Backup: {destination.resolve()}" in stdout
+    assert "Integrity: ok" in stdout
+    assert destination.exists()
+
+
+def test_cli_storage_backup_refuses_existing_destination(tmp_path: Path) -> None:
+    """`medre storage backup` exits with a build error on an existing file."""
+    db_path = tmp_path / "live.sqlite"
+    live = _seed_wal_database(db_path)
+    try:
+        destination = tmp_path / "snapshot.sqlite"
+        destination.write_bytes(b"previous content")
+        code, stdout, stderr = _run_cli_exit(
+            "storage",
+            "backup",
+            "--storage-path",
+            str(db_path),
+            str(destination),
+        )
+    finally:
+        live.close()
+    assert code == EXIT_BUILD
+    assert stdout == ""
+    assert "already exists" in stderr
+    assert destination.read_bytes() == b"previous content"
+
+
+def test_cli_storage_backup_refuses_missing_source(tmp_path: Path) -> None:
+    """`medre storage backup` reports a missing source database."""
+    code, stdout, stderr = _run_cli_exit(
+        "storage",
+        "backup",
+        "--storage-path",
+        str(tmp_path / "missing.sqlite"),
+        str(tmp_path / "snapshot.sqlite"),
+    )
+    assert code == EXIT_BUILD
+    assert stdout == ""
+    assert "file not found" in stderr.lower()

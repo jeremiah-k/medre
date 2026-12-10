@@ -1090,6 +1090,23 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
         help="Path to SQLite database (default: standard database path)",
     )
 
+    storage_backup_p = storage_sub.add_parser(
+        "backup",
+        help="Create a verified online SQLite snapshot (safe while the runtime runs)",
+    )
+    storage_backup_p.add_argument(
+        "--storage-path",
+        required=False,
+        default=None,
+        metavar="PATH",
+        help="Path to SQLite database (default: standard database path)",
+    )
+    storage_backup_p.add_argument(
+        "destination",
+        metavar="DESTINATION",
+        help="Backup file path; an existing file is never overwritten",
+    )
+
     storage_reset_p = storage_sub.add_parser(
         "reset", help="Delete storage database (destructive)"
     )
@@ -1753,6 +1770,7 @@ def main(argv: list[str] | None = None) -> None:
         from medre.config.paths import resolve as resolve_paths
 
         from .storage_commands import (
+            _storage_backup,
             _storage_collect,
             _storage_reset,
             _storage_retention_activate,
@@ -1763,6 +1781,9 @@ def main(argv: list[str] | None = None) -> None:
         if args.storage_command == "status":
             path = args.storage_path or str(resolve_paths().database_path)
             asyncio.run(_storage_status(path))
+        elif args.storage_command == "backup":
+            path = args.storage_path or str(resolve_paths().database_path)
+            _storage_backup(path, args.destination)
         elif args.storage_command == "collect":
             path = args.storage_path or str(resolve_paths().database_path)
             asyncio.run(

@@ -1,6 +1,7 @@
 """Storage CLI commands: inspection, retention control, collection, and reset.
 
 ``medre storage status``              — read-only catalog compatibility assessment.
+``medre storage backup DESTINATION``  — verified online SQLite snapshot.
 ``medre storage retention status``    — read-only retention policy status.
 ``medre storage retention activate``  — open a new relay-only activation epoch.
 ``medre storage reset``               — destructive reset with optional backup.
@@ -183,6 +184,29 @@ async def _storage_status(storage_path: str) -> None:
     _print_catalog_assessment(resolved, assessment, _EXPECTED_SCHEMA_VERSION)
     if assessment.classification is CatalogCompatibility.UNAVAILABLE:
         sys.exit(EXIT_BUILD)
+
+
+def _storage_backup(storage_path: str, destination: str) -> None:
+    """Create a verified online SQLite snapshot at *destination*.
+
+    Uses the maintenance module's backup-API copy: the source stays open to
+    concurrent readers and writers, the result is a standalone database that
+    contains committed WAL content, and it is integrity-checked before
+    publication. An existing destination is never overwritten.
+    """
+    from medre.maintenance.online_backup import OnlineBackupError, create_online_backup
+
+    resolved = Path(storage_path).resolve()
+    if not resolved.exists():
+        print(f"Error: file not found: {resolved}", file=sys.stderr)
+        sys.exit(EXIT_BUILD)
+    try:
+        backup_path = create_online_backup(resolved, destination)
+    except OnlineBackupError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(EXIT_BUILD)
+    print(f"Backup: {backup_path}")
+    print("Integrity: ok")
 
 
 async def _storage_reset(storage_path: str, *, backup: bool, yes: bool) -> None:

@@ -214,10 +214,19 @@ an incompatible schema.
 2. **Keep and verify a backup if the state matters.** Skip archiving only when
    you intend to discard the entire disposable store. Otherwise, with all
    database users stopped, choose a **fresh private directory** and make a
-   SQLite-aware backup before resetting:
+   SQLite-aware backup before resetting. `medre storage backup` does this
+   with SQLite's backup API and verifies the copy before publishing it:
 
    ```bash
    mkdir -m 700 /private/medre-reset-backup
+   medre storage backup --storage-path /path/to/medre.sqlite \
+     /private/medre-reset-backup/medre.sqlite
+   sqlite3 -readonly /private/medre-reset-backup/medre.sqlite 'PRAGMA integrity_check;'
+   ```
+
+   The equivalent manual copy, when you would rather not run the command:
+
+   ```bash
    sqlite3 -readonly /path/to/medre.sqlite \
      ".backup '/private/medre-reset-backup/medre.sqlite'"
    sqlite3 -readonly /private/medre-reset-backup/medre.sqlite 'PRAGMA integrity_check;'

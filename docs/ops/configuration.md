@@ -1657,6 +1657,14 @@ medre storage ceiling verify [--storage-path PATH] [--limit N] [--event EVENT_ID
     page to pass. Exits 1 when the current page fails. See
     content-ceiling-audit.md.
 
+medre storage backup [--storage-path PATH] DESTINATION
+    Storage management. Creates a verified online SQLite snapshot at
+    DESTINATION and prints the written path. Safe to run while MEDRE is
+    running: the copy includes committed WAL content, passes an integrity
+    check before publication, and an existing destination file is never
+    overwritten. Covers the core database only; native identities and
+    adapter stores need the stopped-state snapshot workflow.
+
 medre storage reset [--storage-path PATH]
     Storage management (destructive). Deletes the database; accepts
     --backup and --yes.
