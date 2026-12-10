@@ -22,6 +22,7 @@ import json
 import os
 import shutil
 import sqlite3
+import sys
 from contextlib import redirect_stderr, redirect_stdout, suppress
 from pathlib import Path
 
@@ -1006,6 +1007,10 @@ def test_reset_backup_failure_preserves_database(tmp_path, monkeypatch):
         conn.close()
 
 
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows cannot delete a database another connection holds open",
+)
 def test_cli_storage_reset_backup_preserves_committed_wal_rows(
     tmp_path: Path,
 ) -> None:
@@ -1052,5 +1057,42 @@ def test_cli_storage_reset_backup_preserves_committed_wal_rows(
             ).fetchone()
             is not None
         )
+    finally:
+        check.close()
+
+
+def test_cli_storage_reset_backup_preserves_committed_rows(tmp_path: Path) -> None:
+    """Committed rows reach the snapshot once the last connection closes."""
+    db_path = _create_old_shape_db(tmp_path)
+    live = sqlite3.connect(str(db_path))
+    try:
+        live.execute("PRAGMA journal_mode=WAL")
+        live.execute(
+            "INSERT INTO canonical_events (event_id, event_kind, schema_version, "
+            "timestamp, source_adapter, source_transport_id, created_at) "
+            "VALUES ('e1', 'message', 1, 't', 'matrix', 'm1', 't')"
+        )
+        live.commit()
+    finally:
+        live.close()
+
+    code, stdout, stderr = _run_cli_exit(
+        "storage",
+        "reset",
+        "--storage-path",
+        str(db_path),
+        "--backup",
+        "--stopped",
+        "--yes",
+    )
+    assert code == 0, stderr
+    assert not db_path.exists()
+    backups = list(tmp_path.glob("old.bak-*.db"))
+    assert len(backups) == 1
+    check = sqlite3.connect(str(backups[0]))
+    try:
+        assert check.execute("SELECT event_id FROM canonical_events").fetchall() == [
+            ("e1",)
+        ]
     finally:
         check.close()
