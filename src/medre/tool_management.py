@@ -530,6 +530,14 @@ class ToolInstallation:
             raise ToolManagementError(
                 "Additional tool executables require direct uv management."
             )
+        return self.requested_requirements()
+
+    def requested_requirements(self) -> list[str]:
+        """Inspect explicit requests without asserting they can be replayed.
+
+        Custom options can make replay unsafe without making the recorded
+        request unknowable. Mutation planning must use requirements().
+        """
         if (
             not isinstance(self.receipt["requirements"], list)
             or not self.receipt["requirements"]
@@ -552,14 +560,14 @@ class ToolInstallation:
             )
         return requirements
 
-    def change_adapters(
+    def adapter_request(
         self,
         selections: list[str],
         sources: dict[str, str],
         *,
         remove: bool = False,
         overrides: Mapping[str, str] | None = None,
-    ) -> list[str]:
+    ) -> tuple[list[str], set[str]]:
         """Build uv's complete desired tool request, retaining unrelated packages.
 
         ``overrides`` names distributions whose request replaces the catalog
@@ -588,9 +596,20 @@ class ToolInstallation:
                     requirement = overrides[name]
                 desired[name] = requirement
                 reinstall.add(name)
-        return self.install_request(
-            [requirements[0], *desired.values()], reinstall=reinstall
+        return [requirements[0], *desired.values()], reinstall
+
+    def change_adapters(
+        self,
+        selections: list[str],
+        sources: dict[str, str],
+        *,
+        remove: bool = False,
+        overrides: Mapping[str, str] | None = None,
+    ) -> list[str]:
+        requirements, reinstall = self.adapter_request(
+            selections, sources, remove=remove, overrides=overrides
         )
+        return self.install_request(requirements, reinstall=reinstall)
 
     def install_request(
         self,

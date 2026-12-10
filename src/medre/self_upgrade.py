@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import importlib.metadata
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from medre.tool_management import (
@@ -27,13 +28,32 @@ class UpgradePlan:
     command: tuple[str, ...]
     packages: tuple[str, ...]
     notes: tuple[str, ...]
+    requirements: tuple[str, ...] | None = None
 
 
-def installed_adapters() -> dict[str, set[str]]:
+def installed_adapters(*, prefix: Path | None = None) -> dict[str, set[str]]:
     """Read provider metadata without importing adapters or optional SDKs."""
     providers: dict[str, set[str]] = {}
     try:
-        for entry in importlib.metadata.entry_points(group="medre.adapters"):
+        entries: Iterable[importlib.metadata.EntryPoint]
+        if prefix is None:
+            entries = importlib.metadata.entry_points(group="medre.adapters")
+        else:
+            paths = [
+                str(p)
+                for p in (
+                    *prefix.glob("lib/python*/site-packages"),
+                    prefix / "Lib/site-packages",
+                )
+                if p.is_dir()
+            ]
+            entries = [
+                entry
+                for dist in importlib.metadata.distributions(path=paths)
+                for entry in dist.entry_points
+                if entry.group == "medre.adapters"
+            ]
+        for entry in entries:
             if entry.dist is None:
                 raise ToolManagementError(
                     "Cannot identify an installed adapter distribution."
@@ -222,7 +242,9 @@ def plan_upgrade(
             command.extend(["--upgrade-package", name])
     else:
         command.append("--upgrade")
-    return UpgradePlan(tuple(command), tuple(packages), tuple(notes))
+    return UpgradePlan(
+        tuple(command), tuple(packages), tuple(notes), tuple(desired.values())
+    )
 
 
 def plan_adapter_reset(
@@ -323,4 +345,6 @@ def plan_adapter_reset(
             + ", ".join(skipped)
             + ". Unpin before resetting."
         )
-    return UpgradePlan(tuple(command), tuple(packages), tuple(notes))
+    return UpgradePlan(
+        tuple(command), tuple(packages), tuple(notes), tuple(desired.values())
+    )

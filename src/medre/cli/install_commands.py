@@ -10,12 +10,14 @@ import sys
 import tempfile
 from contextlib import nullcontext
 from pathlib import Path
+from typing import Any
 
 from medre import install_lock
 from medre.tool_management import (
-    GIT_SOURCES,
     _NAME,
+    GIT_SOURCES,
     NotToolInstallation,
+    SourceCatalog,
     ToolInstallation,
     ToolManagementError,
     initialize_sources,
@@ -366,6 +368,22 @@ def _run_source_state(
             target=args.source_action,
             drop_requirements=args.drop_requirement,
         )
+    records = (
+        install_lock.load_install_sources(environment=installation.prefix)
+        if kind == "uv tool"
+        else {}
+    )
+    policy_request = plan.state.get("request") if plan.state is not None else None
+    if records:
+        install_lock.validate_pins(
+            records,
+            (
+                policy_request
+                if isinstance(policy_request, list)
+                else installation.requirements()
+            ),
+            current=installation.requirements(),
+        )
     print(f"Tool environment: {installation.prefix}")
     for note in getattr(installation, "notes", ()):
         print(note)
@@ -481,6 +499,17 @@ def _run_source_state(
         save_overlay_state(completed)
     except ToolManagementError as exc:
         raise ToolManagementError(f"Packages changed; {exc}") from None
+    if (
+        isinstance(installation, ToolInstallation)
+        and (installation.prefix / "uv-receipt.toml").is_file()
+    ):
+        _record_results(
+            installation,
+            records,
+            desired=policy_request if isinstance(policy_request, list) else None,
+            pins={},
+            explicit=set(),
+        )
     leftovers = overlay_leftovers(completed, None)
     if leftovers:
         _print_leftovers(leftovers)
@@ -527,12 +556,14 @@ def _catalog_sources(args: argparse.Namespace) -> dict[str, str]:
     return load_sources(Path(args.sources) if args.sources else None)
 
 
-def _environment_of(installation: object) -> Path:
+def _environment_of(installation: ToolInstallation) -> Path:
     """The tool environment whose policy and receipt a command operates on."""
     return Path(installation.prefix)
 
 
-def _install_intent(args: argparse.Namespace, sources: dict[str, str]) -> tuple[str, str]:
+def _install_intent(
+    args: argparse.Namespace, sources: dict[str, str]
+) -> tuple[str, str]:
     """Distribution name and exact requirement an install selection resolves to.
 
     A ``--pin`` ref resolves to a full commit first: the uv request must carry
@@ -548,15 +579,15 @@ def _install_intent(args: argparse.Namespace, sources: dict[str, str]) -> tuple[
         else:
             # The catalog request is an index name; a pin enforces the
             # first-party repository at the resolved commit.
-            defaults = {
-                package_name(raw): raw for raw in GIT_SOURCES.values()
-            }
+            defaults = {package_name(raw): raw for raw in GIT_SOURCES.values()}
             default = defaults.get(name)
             if default is None:
                 raise ToolManagementError(
                     f"Only Git sources can be pinned; {name} resolves to an "
                     "index or local source."
                 )
+            # Validate the source shape before consulting the remote.
+            pinned_requirement(name, requirement, ref="0" * 40)
             repository = default.split(" @ git+", 1)[1].rsplit("@", 1)[0]
         sha = install_lock.resolve_ref(repository, args.pin)
         requirement = pinned_requirement(name, requirement, ref=sha)
@@ -564,118 +595,24 @@ def _install_intent(args: argparse.Namespace, sources: dict[str, str]) -> tuple[
 
 
 def _selected_adapters(
-    selections: list[str], catalog: object
+    selections: list[str], catalog: SourceCatalog
 ) -> tuple[str, ...]:
     from medre.self_upgrade import selected_adapters
 
     return selected_adapters(selections, catalog)
 
 
-def _refuse_pinned_install(
-    selections: list[str],
-    sources: dict[str, str],
-    records: dict[str, install_lock.InstallSource],
-) -> None:
-    """Installing the catalog source never silently moves a pinned revision."""
-    if not records:
-        return
-    for selection in selections:
-        name, _ = selected_source(selection, sources)
-        record = records.get(name)
-        if record is not None and record.mode == install_lock.PINNED:
-            raise ToolManagementError(
-                f"{name} is pinned at {record.ref}; installing the catalog source would "
-                f"silently move it. Reinstall that revision with 'medre adapters install "
-                f"{selection} --pin {record.ref}', choose another with --pin REF, or unpin "
-                "it first. No packages changed."
-            )
-
-
-def _refuse_pinned_updates(
-    selections: list[str],
-    catalog: object,
-    records: dict[str, install_lock.InstallSource],
-) -> None:
-    """A scoped update never silently advances a pinned source."""
-    if not records:
-        return
-    for name in _selected_adapters(selections, catalog):
-        record = records.get(name)
-        if record is not None and record.mode == install_lock.PINNED:
-            raise ToolManagementError(
-                f"{name} is pinned at {record.ref}; move it with 'medre adapters update "
-                f"{name} --to REF' or unpin it first. No packages changed."
-            )
-
-
-def _refuse_moving_pins(
-    records: dict[str, install_lock.InstallSource], installation: object
-) -> None:
-    """A bulk update may not silently advance a pin that is not yet enforced.
-
-    MEDRE writes every pin into the uv request as a full commit, so an
-    enforced pin cannot move. A policy recorded as a moving ref — a
-    hand-edited file — blocks the bulk update until the request carries the
-    exact commit. A stale record for a removed distribution, or one whose
-    installed source is no longer Git, blocks nothing.
-    """
-    if not records:
-        return
-    requested = {package_name(raw): raw for raw in installation.requirements()}
-    artifacts = install_lock.installed_sources(
-        set(requested) & set(records), prefix=_environment_of(installation)
-    )
-    for name, record in sorted(records.items()):
-        artifact = artifacts.get(name)
-        if (
-            artifact is None
-            or record.mode != install_lock.PINNED
-            or artifact.ref != record.ref
-            or install_lock.is_immutable_ref(record.ref)
-        ):
-            continue
-        raise ToolManagementError(
-            f"{name} is pinned at {record.ref}, but the uv request still resolves "
-            "that moving ref and a bulk update would re-resolve it. Enforce the pin "
-            f"with 'medre adapters pin {name} --to {record.ref}', unpin it, or update "
-            "packages individually. No packages changed."
-        )
-
-
-def _refuse_pinned_sync(
-    args: argparse.Namespace,
-    catalog: object,
-    records: dict[str, install_lock.InstallSource],
-) -> None:
-    """--sync-sources applies catalog requirements over pinned revisions."""
-    if not records or not getattr(args, "sync_sources", False):
-        return
-    if args.packages:
-        targets = set(_selected_adapters(args.packages, catalog))
-    elif catalog is not None:
-        targets = {package_name(raw) for raw in catalog.adapters.values()}
-    else:
-        return
-    pinned = {
-        name for name, record in records.items() if record.mode == install_lock.PINNED
-    }
-    for name in sorted(targets & pinned):
-        raise ToolManagementError(
-            f"{name} is pinned at {records[name].ref}; --sync-sources would apply the "
-            "catalog source over it. Unpin it first, or set an explicit revision with "
-            f"'medre adapters update {name} --to REF'. No packages changed."
-        )
-
-
 def _print_pinned_notes(
-    records: dict[str, install_lock.InstallSource], installation: object
+    records: dict[str, install_lock.InstallSource], installation: ToolInstallation
 ) -> None:
     """Name the pinned sources a bulk update leaves untouched."""
-    requested = {package_name(raw) for raw in installation.requirements()}
+    requested = {package_name(raw) for raw in installation.requested_requirements()}
     pinned = [
-        f"{name} @ {install_lock.short_commit(record.ref) or record.ref}"
-        if record.ref
-        else name
+        (
+            f"{name} @ {install_lock.short_commit(record.ref) or record.ref}"
+            if record.ref
+            else name
+        )
         for name, record in sorted(records.items())
         if record.mode == install_lock.PINNED and name in requested
     ]
@@ -691,7 +628,7 @@ def _pin_command(
     args: argparse.Namespace,
     installation: ToolInstallation,
     records: dict[str, install_lock.InstallSource],
-    catalog: object,
+    catalog: SourceCatalog,
 ) -> tuple[str, str, list[str]]:
     """Build the request that enforces a pin: the exact commit, not a moving ref.
 
@@ -703,7 +640,9 @@ def _pin_command(
 
     name = _selected_adapters(args.packages, catalog)[0]
     record = records.get(name)
-    if args.action == "update" and (record is None or record.mode != install_lock.PINNED):
+    if args.action in {"update", "upgrade"} and (
+        record is None or record.mode != install_lock.PINNED
+    ):
         raise ToolManagementError(
             f"{name} is not pinned; 'medre adapters update {args.packages[0]} --to REF' "
             "moves a pinned source. Tracked sources advance with a plain update."
@@ -732,30 +671,29 @@ def _pin_command(
         artifact = install_lock.installed_sources(
             [name], prefix=_environment_of(installation)
         ).get(name)
-        if artifact is None or not install_lock.is_immutable_ref(artifact.resolved):
+        if (
+            artifact is None
+            or not artifact.consistent
+            or not install_lock.is_immutable_ref(artifact.resolved)
+        ):
             raise ToolManagementError(
                 f"Cannot determine the installed commit for {name}; pin an explicit "
                 f"revision with 'medre adapters pin {args.packages[0]} --to REF'."
             )
+        assert artifact.resolved is not None
         enforced = artifact.resolved
     desired = {**requested, name: pinned_requirement(name, current, ref=enforced)}
-    command = installation.install_request(list(desired.values()), reinstall=[name])
-    return name, enforced, command
+    return name, enforced, list(desired.values())
 
 
 def _unpin_command(
     args: argparse.Namespace,
     installation: ToolInstallation,
     records: dict[str, install_lock.InstallSource],
-    catalog: object,
+    catalog: SourceCatalog,
 ) -> tuple[str, list[str]]:
-    """Restore the tracked request: unpinning rewrites the uv request too.
-
-    A pinned source's request carries a full commit, so returning to tracking
-    reinstalls the recorded repository's default branch; the next update
-    advances it from there. Installed extras are retained.
-    """
-    from medre.self_upgrade import _retain_extras
+    """Restore the tracked ref on the same repository and subdirectory."""
+    from medre.package_sources import git_source, pinned_requirement
 
     name = _selected_adapters(args.packages, catalog)[0]
     record = records.get(name)
@@ -763,150 +701,176 @@ def _unpin_command(
         raise ToolManagementError(f"{name} is not pinned.")
     requested = {package_name(raw): raw for raw in installation.requirements()}
     current = requested.get(name)
-    tracked = f"{name} @ git+{record.url}@main"
-    if current is not None:
-        tracked = _retain_extras(tracked, current)
-    desired = {**requested, name: tracked}
-    command = installation.install_request(list(desired.values()), reinstall=[name])
-    return name, command
+    parsed = git_source(current) if current is not None else None
+    if parsed is None or not install_lock.same_repository(parsed[0][4:], record.url):
+        raise ToolManagementError(
+            f"The request for {name} no longer names its pinned repository. Restore the pin explicitly before unpinning."
+        )
+    assert current is not None
+    requested[name] = pinned_requirement(name, current, ref=record.tracking_ref)
+    return name, list(requested.values())
 
 
-def _record_results(args: argparse.Namespace, installation: object, catalog: object) -> None:
-    """Reconcile the policy with what the completed operation resolved."""
+def _pin_record(
+    requirement: str, tracking_ref: str | None
+) -> install_lock.InstallSource:
+    from medre.package_sources import git_source
+
+    parsed = git_source(requirement)
+    assert parsed is not None and install_lock.is_immutable_ref(parsed[1])
+    return install_lock.InstallSource(
+        install_lock.PINNED,
+        redact_source(parsed[0][4:]),
+        parsed[1],
+        tracking_ref=tracking_ref,
+    )
+
+
+def _tracking_ref(
+    requirement: str, previous: install_lock.InstallSource | None
+) -> str | None:
+    from medre.package_sources import git_source
+
+    parsed = git_source(requirement)
+    if parsed is None:
+        return "main"  # first-party catalog fallback for install --pin
+    if (
+        previous is not None
+        and previous.mode == install_lock.PINNED
+        and install_lock.same_repository(parsed[0][4:], previous.url)
+    ):
+        return previous.tracking_ref
+    return parsed[1]
+
+
+def _record_results(
+    installation: ToolInstallation,
+    records: dict[str, install_lock.InstallSource],
+    *,
+    desired: list[str] | None,
+    pins: dict[str, install_lock.InstallSource],
+    explicit: set[str],
+    discover: bool = True,
+) -> None:
+    """Verify the completed request, then replace policy in one publication.
+
+    A failed verification never silently adopts a different pin. The
+    installer may already have changed packages; retain previous intent and
+    report that fact, rather than promising a rollback uv did not perform.
+    """
+    from medre.package_sources import git_source
+    from medre.self_upgrade import installed_adapters
+
+    prefix = installation.prefix
     try:
-        if args.command == "adapters" and args.action == "install":
-            _record_target(args, installation, pinned=getattr(args, "pin", None) is not None)
-        elif args.command == "adapters" and args.action == "pin":
-            _record_target(args, installation, pinned=True)
-        elif args.command == "adapters" and args.action == "unpin":
-            _record_target(args, installation, pinned=False)
-        elif args.command == "adapters" and args.action == "remove":
-            _record_remove(args, installation)
-        elif args.command in ("upgrade", "update") or (
-            args.command == "adapters"
-            and args.action in ("upgrade", "update", "reset")
-        ):
-            _record_reconcile(args, installation, catalog)
+        try:
+            observed = {
+                package_name(raw): raw
+                for raw in ToolInstallation.from_receipt(
+                    prefix
+                ).requested_requirements()
+            }
+        except ToolManagementError:
+            if not records and desired is None:
+                print(
+                    "Install policy not recorded: the native upgrade uses custom uv settings.",
+                    file=sys.stderr,
+                )
+                return
+            raise
+        expected = (
+            {package_name(raw): raw for raw in desired} if desired is not None else None
+        )
+        if expected is not None and expected.keys() != observed.keys():
+            raise ToolManagementError(
+                "The completed installer request differs from the planned distributions; previous policy retained."
+            )
+        # Existing policy and fresh adapter entry points (not arbitrary SDKs)
+        # define the inventory. Never import a provider to learn its name.
+        names = set(records) | set(pins) | explicit
+        if discover:
+            names |= set(installed_adapters(prefix=prefix))
+        artifacts = install_lock.installed_sources(names, prefix=prefix)
+        result = dict(records)
+        for name in sorted(names):
+            previous = records.get(name)
+            pin = pins.get(name)
+            if (
+                pin is None
+                and name not in explicit
+                and previous is not None
+                and previous.mode == install_lock.PINNED
+            ):
+                pin = previous
+            artifact = artifacts.get(name)
+            if pin is not None:
+                if name not in observed and name not in explicit:
+                    continue  # externally removed; retain the stale policy for inspection
+                install_lock.verify_pin(name, pin, artifact)
+                if previous != pin:
+                    assert artifact is not None
+                    result = install_lock.record_installed(
+                        result,
+                        name,
+                        mode=install_lock.PINNED,
+                        url=pin.url,
+                        ref=pin.ref,
+                        resolved=artifact.resolved,
+                        tracking_ref=pin.tracking_ref,
+                    )
+                continue
+            raw = observed.get(name)
+            parsed = git_source(raw) if raw is not None else None
+            if expected is not None and raw is not None:
+                expected_git = git_source(expected[name])
+                if (parsed is None) != (expected_git is None) or (
+                    parsed is not None
+                    and expected_git is not None
+                    and (
+                        parsed[1] != expected_git[1]
+                        or not install_lock.same_repository(parsed[0], expected_git[0])
+                    )
+                ):
+                    raise ToolManagementError(
+                        f"The completed source for {name} differs from the planned request; previous policy retained."
+                    )
+            if parsed is None:
+                result.pop(name, None)
+                continue
+            if artifact is None or not artifact.consistent:
+                if name in explicit:
+                    raise ToolManagementError(
+                        f"Cannot verify the completed source for {name}; previous policy retained."
+                    )
+                continue
+            if (
+                previous is not None
+                and previous.mode == install_lock.TRACK
+                and install_lock.policy_state(previous, artifact) == "current"
+            ):
+                continue
+            result = install_lock.record_installed(
+                result,
+                name,
+                mode=install_lock.TRACK,
+                url=parsed[0][4:],
+                ref=parsed[1],
+                resolved=artifact.resolved,
+            )
+        if result != records:
+            install_lock.save_install_sources(result, environment=prefix)
     except ToolManagementError as exc:
         raise ToolManagementError(f"Packages changed; {exc}") from None
 
 
-def _record_target(args: argparse.Namespace, installation: object, *, pinned: bool) -> None:
-    """Record what the completed install, pin, or unpin resolved."""
-    if args.action in ("pin", "unpin"):
-        catalog = load_source_catalog(Path(args.sources) if args.sources else None)
-        name = _selected_adapters(args.packages, catalog)[0]
-    else:
-        name, _ = _install_intent(args, _catalog_sources(args))
-    artifacts = install_lock.installed_sources(
-        [name], prefix=_environment_of(installation)
-    )
-    artifact = artifacts.get(name)
-    if artifact is None:
-        return  # index and local sources have no Git revision to record
-    if pinned and artifact.resolved != artifact.ref:
+def _print_install_policy(policy: dict[str, Any]) -> None:
+    """Print the recorded install policy next to what the environment ran."""
+    if policy.get("status") == "unreadable":
         print(
-            f"WARNING: {name} installed {install_lock.short_commit(artifact.resolved)} "
-            f"instead of the requested pin {install_lock.short_commit(artifact.ref)}; "
-            "'medre sources show' reports the policy as stale.",
+            "Install policy: unreadable; repair it before changing packages.",
             file=sys.stderr,
         )
-    with install_lock.policy_lock():
-        records = install_lock.load_install_sources(
-            environment=_environment_of(installation)
-        )
-        records = install_lock.record_installed(
-            records,
-            name,
-            mode=install_lock.PINNED if pinned else install_lock.TRACK,
-            url=artifact.url,
-            ref=artifact.ref,
-            resolved=artifact.resolved,
-        )
-        install_lock.save_install_sources(
-            records, environment=_environment_of(installation)
-        )
-
-
-def _record_remove(args: argparse.Namespace, installation: object) -> None:
-    with install_lock.policy_lock():
-        records = install_lock.load_install_sources(
-            environment=_environment_of(installation)
-        )
-        if not records:
-            return
-        requested = {package_name(raw) for raw in installation.requirements()}
-        sources = _catalog_sources(args)
-        for selection in args.packages:
-            if re.fullmatch(_NAME, selection) and package_name(selection) in requested:
-                name = package_name(selection)
-            else:
-                name = selected_source(selection, sources)[0]
-            records = install_lock.remove_install_source(records, name)
-        install_lock.save_install_sources(
-            records, environment=_environment_of(installation)
-        )
-
-
-def _record_reconcile(args: argparse.Namespace, installation: object, catalog: object) -> None:
-    """Reconcile the policy with the evidence for every Git-sourced target.
-
-    The receipt and installed metadata are what actually ran. Records whose
-    resolved commit still matches the evidence stay untouched; a changed
-    resolution refreshes the record's evidence without rewriting its intent,
-    so a contradiction stays visible in 'medre sources show'.
-    """
-    if getattr(args, "core_only", False):
-        return  # core has no install source policy; adapters did not change
-    requested = {package_name(raw): raw for raw in installation.requirements()}
-    selections = tuple(args.packages)
-    if selections:
-        if catalog is None:
-            catalog = load_source_catalog(Path(args.sources) if args.sources else None)
-        targets = list(_selected_adapters(selections, catalog))
-    else:
-        targets = [name for name in requested if name != "medre"]
-    artifacts = install_lock.installed_sources(
-        targets, prefix=_environment_of(installation)
-    )
-    if not artifacts:
         return
-    with install_lock.policy_lock():
-        records = install_lock.load_install_sources(
-            environment=_environment_of(installation)
-        )
-        changed = False
-        for name, artifact in artifacts.items():
-            previous = records.get(name)
-            if previous is not None and previous.resolved == artifact.resolved:
-                continue  # the environment still agrees with the record
-            ref = artifact.ref
-            if (
-                previous is not None
-                and previous.mode == install_lock.PINNED
-                and previous.ref != artifact.ref
-                and not install_lock.is_immutable_ref(artifact.ref)
-            ):
-                # Moving evidence cannot redefine a pin; the contradiction
-                # stays visible instead of being rewritten away.
-                ref = previous.ref
-            records = install_lock.record_installed(
-                records,
-                name,
-                mode=previous.mode if previous is not None else install_lock.TRACK,
-                url=artifact.url,
-                ref=ref,
-                resolved=artifact.resolved,
-            )
-            changed = True
-        if changed:
-            install_lock.save_install_sources(
-                records, environment=_environment_of(installation)
-            )
-
-
-def _print_install_policy(policy: dict[str, object]) -> None:
-    """Print the recorded install policy next to what the environment ran."""
     if policy.get("status") != "recorded":
         return
     sources = policy.get("sources") or {}
@@ -1049,161 +1013,35 @@ def _manage_installation(args: argparse.Namespace) -> None:
                 print(yaml.safe_dump(document, sort_keys=False), end="")
                 return
             sources = load_sources(Path(args.sources) if args.sources else None)
+        from medre.source_overlay import source_state_lock
+
         installation = ToolInstallation.inspect()
-        if switching:
-            from medre.package_sources import plan_source_switch
-
-            plan = plan_source_switch(
+        mutate = not args.dry_run and _source_mutation_supported()
+        with (
+            source_state_lock(installation.prefix) if mutate else nullcontext(())
+        ) as lock_fds:
+            # Inspect again under the lock; planning must never use a receipt
+            # from before another process completed its mutation.
+            fresh = ToolInstallation.inspect()
+            if fresh.prefix.resolve() != installation.prefix.resolve():
+                raise ToolManagementError(
+                    "Tool environment changed during ownership discovery."
+                )
+            installation = fresh
+            _execute_tool_operation(
+                args,
                 installation,
-                catalog,
-                tuple(args.packages),
-                all_packages=args.all_packages,
-                allow_refresh=args.allow_refresh,
-                source=args.source_kind,
-                version=args.version,
-                git_url=args.git_url,
-                ref=args.ref,
-                path=args.path,
-                editable=args.editable,
-                requirement=args.requirement,
-            )
-            print(f"Tool environment: {installation.prefix}")
-            for note in plan.notes:
-                print(note)
-            command = list(plan.command)
-        elif resetting:
-            from medre.self_upgrade import plan_adapter_reset
-
-            plan = plan_adapter_reset(
-                installation,
-                selections=tuple(args.packages),
-                include_core=args.include_core,
-                pinned=install_lock.load_install_sources(
-                    environment=_environment_of(installation)
+                lock_fds=lock_fds,
+                switching=switching,
+                upgrading=upgrading,
+                resetting=resetting,
+                catalog=catalog if switching else None,
+                sources=(
+                    sources
+                    if args.command == "adapters" and not (upgrading or resetting)
+                    else None
                 ),
             )
-            print(f"Tool environment: {installation.prefix}")
-            for note in plan.notes:
-                print(note)
-            if not plan.command:
-                return
-            print("Reset package sources: " + ", ".join(plan.packages))
-            command = list(plan.command)
-        elif upgrading:
-            records = install_lock.load_install_sources(
-                environment=_environment_of(installation)
-            )
-            upgrade_catalog = (
-                load_source_catalog(Path(args.sources) if args.sources else None)
-                if args.packages or args.sync_sources or getattr(args, "to", None)
-                else None
-            )
-            if getattr(args, "to", None) is not None:
-                name, enforced, command = _pin_command(
-                    args, installation, records, upgrade_catalog
-                )
-                print(f"Tool environment: {installation.prefix}")
-                print(f"Update: {name} @ {install_lock.short_commit(enforced)} (stays pinned)")
-            else:
-                from medre.self_upgrade import plan_upgrade
-
-                if args.packages:
-                    _refuse_pinned_updates(args.packages, upgrade_catalog, records)
-                elif not getattr(args, "core_only", False):
-                    _refuse_moving_pins(records, installation)
-                if args.sync_sources:
-                    _refuse_pinned_sync(args, upgrade_catalog, records)
-                plan = plan_upgrade(
-                    installation,
-                    selections=tuple(args.packages),
-                    core_only=getattr(args, "core_only", False),
-                    adapters_only=args.command == "adapters"
-                    or getattr(args, "adapters_only", False),
-                    catalog=upgrade_catalog,
-                    sync_sources=args.sync_sources,
-                )
-                print(f"Tool environment: {installation.prefix}")
-                for note in plan.notes:
-                    print(note)
-                if not plan.command:
-                    return
-                print("Update: " + ", ".join(plan.packages))
-                if not args.packages and not getattr(args, "core_only", False):
-                    _print_pinned_notes(records, installation)
-                command = list(plan.command)
-        else:
-            records = install_lock.load_install_sources(
-                environment=_environment_of(installation)
-            )
-            pin_catalog = load_source_catalog(
-                Path(args.sources) if args.sources else None
-            )
-            if args.action == "pin":
-                name, enforced, command = _pin_command(
-                    args, installation, records, pin_catalog
-                )
-                print(f"Pin: {name} @ {install_lock.short_commit(enforced)}")
-            elif args.action == "unpin":
-                name, command = _unpin_command(args, installation, records, pin_catalog)
-                print(f"Unpin: {name}; reinstalls its tracked source")
-            elif args.action == "install":
-                overrides = None
-                if args.pin is not None:
-                    name, requirement = _install_intent(args, sources)
-                    overrides = {name: requirement}
-                else:
-                    _refuse_pinned_install(args.packages, sources, records)
-                command = installation.change_adapters(
-                    args.packages, sources, remove=False, overrides=overrides
-                )
-            else:
-                command = installation.change_adapters(
-                    args.packages, sources, remove=True
-                )
-        from .command_display import _command_example
-
-        if not (upgrading or resetting or switching):
-            print(f"Tool environment: {installation.prefix}")
-        preview = [redact_source(value) for value in command]
-        redacted = preview != command
-        if redacted:
-            print(
-                "Source URLs are redacted; this preview is not a copyable command.",
-                flush=True,
-            )
-        print(_command_example(*preview), flush=True)
-        if args.dry_run:
-            return
-        if sys.platform == "win32":
-            message = (
-                "No packages changed. Manage this request with uv directly after "
-                "medre.exe exits; the preview contains redacted source URLs."
-                if redacted
-                else "No packages changed. Run the command above after medre.exe exits; Windows can lock its running executable."
-            )
-            print(message, file=sys.stderr)
-            raise SystemExit(2)
-        print(
-            "Stop running bridges before changing packages; restart them after this command completes.",
-            flush=True,
-        )
-        result = subprocess.run(command, check=False)
-        if result.returncode:
-            if resetting and not args.include_core:
-                retry = _command_example(
-                    "medre", "adapters", "reset", *args.packages, "--include-core"
-                )
-                print(
-                    "Adapter reset retained the saved core source. If uv cannot fetch "
-                    "a retired core ref, explicitly restore core to main with "
-                    f"'{retry}'. Preview it first with --dry-run.",
-                    file=sys.stderr,
-                )
-            raise SystemExit(result.returncode if result.returncode > 0 else 1)
-        _record_results(args, installation, None)
-        print(
-            f"{'Upgrade' if upgrading else 'Installation'} complete. Run 'medre adapters' to inspect providers, then 'medre config check --config PATH' before restarting your bridge."
-        )
     except ToolManagementError as exc:
         print(f"Installation error: {redact_source(str(exc))}", file=sys.stderr)
         raise SystemExit(2) from None
@@ -1219,3 +1057,226 @@ def _manage_installation(args: argparse.Namespace) -> None:
             file=sys.stderr,
         )
         raise SystemExit(130) from None
+
+
+def _execute_tool_operation(
+    args: argparse.Namespace,
+    installation: ToolInstallation,
+    *,
+    lock_fds: tuple[int, ...],
+    switching: bool,
+    upgrading: bool,
+    resetting: bool,
+    catalog: SourceCatalog | None,
+    sources: dict[str, str] | None,
+) -> None:
+    records = install_lock.load_install_sources(environment=installation.prefix)
+    managed_receipt = (installation.prefix / "uv-receipt.toml").is_file()
+    desired: list[str] | None = None
+    pins: dict[str, install_lock.InstallSource] = {}
+    explicit: set[str] = set()
+    if switching:
+        assert catalog is not None
+        from medre.package_sources import plan_source_switch
+
+        plan = plan_source_switch(
+            installation,
+            catalog,
+            tuple(args.packages),
+            all_packages=args.all_packages,
+            allow_refresh=args.allow_refresh,
+            source=args.source_kind,
+            version=args.version,
+            git_url=args.git_url,
+            ref=args.ref,
+            path=args.path,
+            editable=args.editable,
+            requirement=args.requirement,
+        )
+        print(f"Tool environment: {installation.prefix}")
+        for note in plan.notes:
+            print(note)
+        command = list(plan.command)
+        desired = list(plan.requirements or ())
+    elif resetting:
+        from medre.self_upgrade import plan_adapter_reset
+
+        plan = plan_adapter_reset(
+            installation,
+            selections=tuple(args.packages),
+            include_core=args.include_core,
+            pinned={
+                name
+                for name, record in records.items()
+                if record.mode == install_lock.PINNED
+            },
+        )
+        print(f"Tool environment: {installation.prefix}")
+        for note in plan.notes:
+            print(note)
+        if not plan.command:
+            return
+        print("Reset package sources: " + ", ".join(plan.packages))
+        command = list(plan.command)
+        desired = list(plan.requirements or ())
+    elif upgrading:
+        upgrade_catalog = (
+            load_source_catalog(Path(args.sources) if args.sources else None)
+            if args.packages or args.sync_sources or getattr(args, "to", None)
+            else None
+        )
+        if getattr(args, "to", None) is not None:
+            assert upgrade_catalog is not None
+            name, enforced, desired = _pin_command(
+                args, installation, records, upgrade_catalog
+            )
+            current = next(
+                raw for raw in installation.requirements() if package_name(raw) == name
+            )
+            pins[name] = _pin_record(
+                next(raw for raw in desired if package_name(raw) == name),
+                _tracking_ref(current, records.get(name)),
+            )
+            explicit.add(name)
+            command = installation.install_request(desired, reinstall=[name])
+            print(f"Tool environment: {installation.prefix}")
+            print(
+                f"Update: {name} @ {install_lock.short_commit(enforced)} (stays pinned)"
+            )
+        else:
+            from medre.self_upgrade import plan_upgrade
+
+            if args.packages and upgrade_catalog is not None:
+                for name in _selected_adapters(args.packages, upgrade_catalog):
+                    if name in records and records[name].mode == install_lock.PINNED:
+                        raise ToolManagementError(
+                            f"{name} is pinned; use update --to REF or unpin first."
+                        )
+            plan = plan_upgrade(
+                installation,
+                selections=tuple(args.packages),
+                core_only=getattr(args, "core_only", False),
+                adapters_only=args.command == "adapters"
+                or getattr(args, "adapters_only", False),
+                catalog=upgrade_catalog,
+                sync_sources=args.sync_sources,
+            )
+            print(f"Tool environment: {installation.prefix}")
+            for note in plan.notes:
+                print(note)
+            if not plan.command:
+                return
+            print("Update: " + ", ".join(plan.packages))
+            if not args.packages and not getattr(args, "core_only", False):
+                _print_pinned_notes(records, installation)
+            command = list(plan.command)
+            desired = list(plan.requirements) if plan.requirements is not None else None
+    else:
+        pin_catalog = load_source_catalog(Path(args.sources) if args.sources else None)
+        if args.action == "pin":
+            name, enforced, desired = _pin_command(
+                args, installation, records, pin_catalog
+            )
+            current = next(
+                raw for raw in installation.requirements() if package_name(raw) == name
+            )
+            pins[name] = _pin_record(
+                next(raw for raw in desired if package_name(raw) == name),
+                _tracking_ref(current, records.get(name)),
+            )
+            explicit.add(name)
+            command = installation.install_request(desired, reinstall=[name])
+            print(f"Pin: {name} @ {install_lock.short_commit(enforced)}")
+        elif args.action == "unpin":
+            name, desired = _unpin_command(args, installation, records, pin_catalog)
+            explicit.add(name)
+            command = installation.install_request(desired, reinstall=[name])
+            print(f"Unpin: {name}; reinstalls its tracked source")
+        elif args.action == "install":
+            assert sources is not None
+            overrides = None
+            if args.pin is not None:
+                name, requirement = _install_intent(args, sources)
+                _, selected = selected_source(args.packages[0], sources)
+                pins[name] = _pin_record(
+                    requirement, _tracking_ref(selected, records.get(name))
+                )
+                explicit.add(name)
+                overrides = {name: requirement}
+            else:
+                for selection in args.packages:
+                    name, _ = selected_source(selection, sources)
+                    if name in records and records[name].mode == install_lock.PINNED:
+                        raise ToolManagementError(
+                            f"{name} is pinned; install with --pin REF or unpin first."
+                        )
+            desired, reinstall = installation.adapter_request(
+                args.packages, sources, overrides=overrides
+            )
+            explicit.update(reinstall)
+            command = installation.install_request(desired, reinstall=reinstall)
+        else:
+            assert sources is not None
+            desired, reinstall = installation.adapter_request(
+                args.packages, sources, remove=True
+            )
+            explicit.update(
+                {package_name(raw) for raw in installation.requirements()}
+                - {package_name(raw) for raw in desired}
+            )
+            command = installation.install_request(desired, reinstall=reinstall)
+    if any(record.mode == install_lock.PINNED for record in records.values()):
+        current_request = installation.requested_requirements()
+        install_lock.validate_pins(
+            records,
+            desired if desired is not None else current_request,
+            explicit=explicit,
+            current=current_request,
+        )
+    from .command_display import _command_example
+
+    if not (upgrading or resetting or switching):
+        print(f"Tool environment: {installation.prefix}")
+    preview = [redact_source(value) for value in command]
+    redacted = preview != command
+    if redacted:
+        print(
+            "Source URLs are redacted; this preview is not a copyable command.",
+            flush=True,
+        )
+    print(_command_example(*preview), flush=True)
+    if args.dry_run:
+        return
+    if not _source_mutation_supported():
+        message = (
+            "No packages changed. Manage this request with uv directly after "
+            "medre.exe exits; the preview contains redacted source URLs."
+            if redacted
+            else "No packages changed. Run the command above after medre.exe exits; Windows can lock its running executable."
+        )
+        print(message, file=sys.stderr)
+        raise SystemExit(2)
+    print(
+        "Stop running bridges before changing packages; restart them after this command completes.",
+        flush=True,
+    )
+    result = subprocess.run(command, check=False, pass_fds=lock_fds)
+    if result.returncode:
+        if resetting and not args.include_core:
+            retry = _command_example(
+                "medre", "adapters", "reset", *args.packages, "--include-core"
+            )
+            print(
+                "Adapter reset retained the saved core source. If uv cannot fetch "
+                "a retired core ref, explicitly restore core to main with "
+                f"'{retry}'. Preview it first with --dry-run.",
+                file=sys.stderr,
+            )
+        raise SystemExit(result.returncode if result.returncode > 0 else 1)
+    if managed_receipt or records:
+        _record_results(
+            installation, records, desired=desired, pins=pins, explicit=explicit
+        )
+    print(
+        f"{'Upgrade' if upgrading else 'Installation'} complete. Run 'medre adapters' to inspect providers, then 'medre config check --config PATH' before restarting your bridge."
+    )

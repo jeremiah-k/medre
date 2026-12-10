@@ -1398,21 +1398,25 @@ def main(argv: list[str] | None = None) -> None:
             )
         if locking and len(args.packages) != 1:
             parser.error("adapters pin/unpin accept exactly one adapter")
-        if args.dry_run and not (managing or upgrading or resetting):
+        if args.dry_run and not (managing or locking or upgrading or resetting):
             parser.error(
-                "--dry-run requires adapters install, remove, upgrade, or reset"
+                "--dry-run requires adapters install, remove, pin, unpin, upgrade, or reset"
             )
         if args.sync_sources and not upgrading:
             parser.error("--sync-sources requires adapters upgrade")
         if upgrading and args.sources and not (args.packages or args.sync_sources):
             parser.error("--sources requires selected adapters or --sync-sources")
-        if args.pin and args.action != "install":
+        if args.pin is not None and args.action != "install":
             parser.error("--pin requires adapters install")
-        if args.pin and len(args.packages) != 1:
+        if args.pin is not None and len(args.packages) != 1:
             parser.error("--pin applies to exactly one adapter")
-        if args.to and args.action not in ("pin", "upgrade", "update"):
+        if args.to is not None and args.action not in ("pin", "upgrade", "update"):
             parser.error("--to requires adapters pin, upgrade, or update")
-        if args.to and upgrading and len(args.packages) != 1:
+        if args.pin == "" or args.to == "":
+            parser.error("Git revision must be non-empty")
+        if args.to is not None and args.sync_sources:
+            parser.error("--to cannot be combined with --sync-sources")
+        if args.to is not None and upgrading and len(args.packages) != 1:
             parser.error("--to moves exactly one adapter")
         if args.sources and args.action not in (
             "sources",

@@ -156,19 +156,22 @@ def _installation_identity() -> str:
     return os.path.normcase(str(Path(sys.prefix).resolve()))
 
 
-def _source_lock_path() -> Path:
+def _source_lock_path(prefix: Path | None = None) -> Path:
     # The installer may replace the environment itself. Keep the lock outside
     # it, independent of MEDRE_HOME, and never unlink a held lock file.
-    prefix = Path(sys.prefix).resolve()
+    prefix = (prefix or Path(sys.prefix)).resolve()
     return prefix.parent / f".{prefix.name}.medre-sources.lock"
 
 
 @contextmanager
-def source_state_lock() -> Iterator[tuple[int, ...]]:
+def source_state_lock(prefix: Path | None = None) -> Iterator[tuple[int, ...]]:
     """Serialize source-state changes for one interpreter on supported hosts."""
     import fcntl
 
-    paths = (_source_lock_path(), overlay_state_path().with_suffix(".lock"))
+    paths = (
+        _source_lock_path(prefix) if prefix is not None else _source_lock_path(),
+        overlay_state_path().with_suffix(".lock"),
+    )
     descriptors: list[int] = []
     try:
         for path in paths:

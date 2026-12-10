@@ -11,6 +11,7 @@ operation.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from datetime import datetime, timezone
@@ -28,6 +29,19 @@ SHA_B = "a732d854bb9b94bdf26cb178d3abbddce8bb21d4"
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("MEDRE_HOME", str(tmp_path))
+    original = il.lockfile_path
+    monkeypatch.setattr(
+        il,
+        "lockfile_path",
+        lambda path=None, *, environment=None: original(
+            path, environment=environment or tmp_path / "env"
+        ),
+    )
+    monkeypatch.setattr(
+        il,
+        "environment_identity",
+        lambda prefix=None: str((prefix or tmp_path / "env").resolve()),
+    )
     return tmp_path
 
 
@@ -47,7 +61,7 @@ def write_policy(path: Path, sources: dict, environment: str | None = None) -> P
 
 def test_missing_policy_is_resolve_on_install(home):
     assert il.load_install_sources() == {}
-    assert il.lockfile_path() == home / "state" / "install-sources.json"
+    assert il.lockfile_path() == home / ".env.medre-install-sources.json"
 
 
 def test_round_trip_preserves_every_recorded_fact(home):
@@ -93,9 +107,12 @@ def test_policy_is_scoped_to_one_tool_environment(home, tmp_path):
         },
         environment=tmp_path / "other-env",
     )
-    stored = json.loads(il.lockfile_path().read_text())
+    stored = json.loads(
+        il.lockfile_path(environment=tmp_path / "other-env").read_text()
+    )
     assert stored["environment"] == str((tmp_path / "other-env").resolve())
-    # Another environment's policy is not this one's, and is never enforced here.
+    # Each environment has its own file, not one overwritable record.
+    il.save_install_sources({}, environment=tmp_path / "this-env")
     assert il.load_install_sources(environment=tmp_path / "this-env") == {}
     records = il.load_install_sources(environment=tmp_path / "other-env")
     assert records["medre-adapter-matrix"].resolved == SHA_A
@@ -118,6 +135,11 @@ def test_policy_is_scoped_to_one_tool_environment(home, tmp_path):
     ],
 )
 def test_untrustworthy_policies_fail_closed(home, monkeypatch, document):
+    monkeypatch.setattr(
+        il,
+        "lockfile_path",
+        lambda path=None, *, environment=None: home / "invalid.json",
+    )
     monkeypatch.setattr(il, "environment_identity", lambda prefix=None: "e")
     path = il.lockfile_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -183,18 +205,19 @@ def test_remove_reverts_to_resolve_on_install(home):
     assert il.lockfile_path().exists()
 
 
-def test_policy_lock_serializes_mutations(home):
-    with il.policy_lock():
-        # A second exclusive lock in the same process would block; the happy
-        # path is that mutations run one at a time and leave the file intact.
+def test_policy_publication_keeps_old_file_on_replace_failure(home, monkeypatch):
+    il.save_install_sources({})
+    previous = il.lockfile_path().read_bytes()
+
+    def fail(*args):
+        raise OSError("injected")
+
+    monkeypatch.setattr(il.os, "replace", fail)
+    with pytest.raises(ToolManagementError):
         il.save_install_sources(
-            {
-                "medre-adapter-matrix": il.InstallSource(
-                    il.TRACK, "https://example.com/matrix.git", "main", SHA_A
-                )
-            }
+            {"x": il.InstallSource(il.TRACK, "https://example.com/x", "main", SHA_A)}
         )
-    assert il.load_install_sources()["medre-adapter-matrix"].resolved == SHA_A
+    assert il.lockfile_path().read_bytes() == previous
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +244,11 @@ def git_repo(tmp_path):
         check=True,
     )
     head = subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=path, check=True, text=True, capture_output=True
+        ["git", "rev-parse", "HEAD"],
+        cwd=path,
+        check=True,
+        text=True,
+        capture_output=True,
     ).stdout.strip()
     subprocess.run(["git", "tag", "v1.0"], cwd=path, check=True)
     return path, head
@@ -263,14 +290,10 @@ def _artifact(ref, resolved):
 
 
 def test_policy_state_reports_agreement_and_contradiction():
-    record = il.InstallSource(
-        il.PINNED, "https://example.com/matrix.git", SHA_A, SHA_A
-    )
+    record = il.InstallSource(il.PINNED, "https://example.com/matrix.git", SHA_A, SHA_A)
     assert il.policy_state(record, _artifact(SHA_A, SHA_A)) == "current"
     assert il.policy_state(record, _artifact(SHA_A, SHA_B)) == "stale"
-    moved = il.InstallSource(
-        il.TRACK, "https://example.com/matrix.git", "main", SHA_A
-    )
+    moved = il.InstallSource(il.TRACK, "https://example.com/matrix.git", "main", SHA_A)
     assert il.policy_state(moved, _artifact("main", SHA_B)) == "stale"
 
 
@@ -343,7 +366,12 @@ def test_agreement_is_unknown_without_a_manifest(tmp_path, monkeypatch):
     assert il.qualified_revisions() == {}
 
 
-def test_receipt_artifacts_carry_url_ref_and_resolved_commit(tmp_path):
+def test_receipt_artifacts_carry_url_ref_and_resolved_commit(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        il,
+        "_metadata_sources",
+        lambda prefix: {"medre-adapter-matrix": _artifact("main", SHA_A)},
+    )
     (tmp_path / "uv-receipt.toml").write_text(
         "[tool]\n"
         "requirements = [\n"
@@ -373,7 +401,7 @@ def test_metadata_artifacts_read_direct_url_information(monkeypatch):
             "vcs_info": {
                 "vcs": "git",
                 "requested_revision": "main",
-                "commit": SHA_A,
+                "commit_id": SHA_A,
             },
         }
     )
@@ -391,3 +419,91 @@ def test_metadata_artifacts_read_direct_url_information(monkeypatch):
     artifacts = il.installed_sources(["medre-adapter-matrix", "indexed-adapter"])
     assert artifacts["medre-adapter-matrix"].resolved == SHA_A
     assert artifacts["medre-adapter-matrix"].ref == "main"
+
+
+def test_policy_rejects_duplicate_members_and_normalized_names(home):
+    path = il.lockfile_path()
+    path.write_text(
+        '{"version": 1, "version": 1, "environment": '
+        + json.dumps(il.environment_identity())
+        + ', "sources": {}}'
+    )
+    with pytest.raises(ToolManagementError, match="Corrupt"):
+        il.load_install_sources()
+    record = {
+        "mode": "track",
+        "url": "https://example.invalid/adapter.git",
+        "ref": "main",
+    }
+    write_policy(
+        path,
+        {"medre-adapter-test": record, "medre_adapter_test": record},
+        environment=il.environment_identity(),
+    )
+    with pytest.raises(ToolManagementError, match="Duplicate normalized"):
+        il.load_install_sources()
+
+
+def test_pin_retains_subdirectory_extras_and_marker():
+    from medre.package_sources import git_source, pinned_requirement
+
+    original = "medre-adapter-test[feature] @ git+https://example.invalid/monorepo.git@feature/line#subdirectory=packages/test ; python_version >= '3.11'"
+    pinned = pinned_requirement("medre-adapter-test", original, ref=SHA_A)
+    assert git_source(pinned) == (
+        "git+https://example.invalid/monorepo.git#subdirectory=packages/test",
+        SHA_A,
+    )
+    assert "[feature]" in pinned and "python_version" in pinned
+    record = il.InstallSource(
+        il.PINNED,
+        "https://example.invalid/monorepo.git#subdirectory=packages/test",
+        SHA_A,
+        SHA_A,
+        tracking_ref="feature/line",
+    )
+    il.validate_pins({"medre-adapter-test": record}, [pinned])
+    with pytest.raises(ToolManagementError, match="would replace or remove"):
+        il.validate_pins(
+            {"medre-adapter-test": record},
+            [pinned.replace("packages/test", "packages/other")],
+        )
+
+
+def test_exact_pin_verification_rejects_missing_or_contradictory_metadata():
+    record = il.InstallSource(il.PINNED, "https://example.com/matrix.git", SHA_A, SHA_A)
+    il.verify_pin("matrix", record, _artifact(SHA_A, SHA_A))
+    for artifact in (
+        None,
+        _artifact(SHA_A, SHA_B),
+        _artifact("main", SHA_A),
+        il.InstalledArtifact(record.url, SHA_A, SHA_A, False),
+    ):
+        with pytest.raises(ToolManagementError, match="Cannot verify"):
+            il.verify_pin("matrix", record, artifact)
+
+
+def test_policy_scope_does_not_depend_on_medre_home(tmp_path, monkeypatch):
+    prefix = tmp_path / "tools/medre"
+    before = il.lockfile_path(environment=prefix)
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path / "other"))
+    assert il.lockfile_path(environment=prefix) == before
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX tool mutation lock")
+def test_shared_source_lock_survives_policy_replacement(tmp_path, monkeypatch):
+    from medre.source_overlay import source_state_lock
+
+    prefix = tmp_path / "tool"
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path / "home"))
+    with source_state_lock(prefix):
+        il.save_install_sources({}, environment=prefix)
+        # Policy publication replaces its inode, never the sibling lock.
+        il.save_install_sources(
+            {"x": il.InstallSource(il.TRACK, "https://example.invalid/x", "main")},
+            environment=prefix,
+        )
+        with pytest.raises(ToolManagementError, match="Another source-state operation"):
+            with source_state_lock(prefix):
+                pytest.fail("another mutation acquired the held lock")
+    with source_state_lock(prefix):
+        assert "x" in il.load_install_sources(environment=prefix)

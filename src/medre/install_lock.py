@@ -2,8 +2,8 @@
 
 Every adapter install and update resolves a requested Git ref to an exact
 commit. This module keeps the operator's per-source policy — mode, requested
-ref, and what the last managed operation resolved — in MEDRE's state
-directory, never in a repository. The policy is intent, not evidence: the uv
+ref, and what the last managed operation resolved — beside the owned tool
+environment, never in a repository. The policy is intent, not evidence: the uv
 receipt and the installed distribution metadata are what actually ran, and
 every reader compares the policy against that evidence instead of trusting
 either side.
@@ -33,15 +33,13 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Collection, Mapping
-from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 
-from medre.config.paths import resolve
 from medre.tool_management import ToolManagementError, package_name, redact_source
 
 __all__ = [
@@ -58,13 +56,11 @@ __all__ = [
     "locate_compatibility_manifest",
     "lockfile_path",
     "manifest_agreement",
-    "policy_lock",
     "qualified_revisions",
     "record_installed",
     "remove_install_source",
     "resolve_ref",
     "save_install_sources",
-    "set_source_mode",
     "short_commit",
 ]
 
@@ -73,7 +69,9 @@ LOCKFILE_FILENAME = "install-sources.json"
 TRACK = "track"
 PINNED = "pinned"
 _MODES = (TRACK, PINNED)
-_RECORD_KEYS = frozenset({"mode", "url", "ref", "resolved", "resolved_at"})
+_RECORD_KEYS = frozenset(
+    {"mode", "url", "ref", "resolved", "resolved_at", "tracking_ref"}
+)
 _COMMIT_RE = re.compile(r"(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})")
 _INSTANT_RE = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
 
@@ -113,7 +111,7 @@ def age_label(resolved_at: str | None, *, now: datetime | None = None) -> str:
 
 def is_immutable_ref(ref: str | None) -> bool:
     """A full commit SHA never moves; branches, tags and HEAD can."""
-    return ref is not None and _COMMIT_RE.fullmatch(ref) is not None
+    return isinstance(ref, str) and _COMMIT_RE.fullmatch(ref) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -139,66 +137,56 @@ class InstallSource:
     ref: str | None
     resolved: str | None = None
     resolved_at: str | None = None
+    tracking_ref: str | None = None
 
     def as_document(self) -> dict[str, Any]:
         """The JSON object stored under the source's distribution name."""
         return {
             "mode": self.mode,
-            "url": self.url,
+            "url": redact_source(self.url),
             "ref": self.ref,
             "resolved": self.resolved,
             "resolved_at": self.resolved_at,
+            "tracking_ref": self.tracking_ref,
         }
 
 
 def environment_identity(prefix: Path | None = None) -> str:
     """Identify the tool environment a policy applies to."""
-    return str((prefix or Path(sys.prefix)).resolve())
+    return os.path.normcase(str((prefix or Path(sys.prefix)).resolve()))
 
 
-def lockfile_path(path: Path | None = None) -> Path:
-    """Resolve the policy file inside MEDRE's operator state directory."""
-    return path if path is not None else resolve().state_dir / LOCKFILE_FILENAME
+def lockfile_path(path: Path | None = None, *, environment: Path | None = None) -> Path:
+    """Keep policy beside the replaceable tool prefix, independent of MEDRE_HOME."""
+    prefix = Path(environment_identity(environment))
+    return (
+        path
+        if path is not None
+        else prefix.parent / f".{prefix.name}.medre-{LOCKFILE_FILENAME}"
+    )
 
 
-@contextmanager
-def policy_lock(path: Path | None = None, *, exclusive: bool = True):
-    """Serialize policy mutations across processes.
-
-    Reads share the file; a load-modify-save mutation holds an exclusive lock
-    so concurrent managed operations cannot interleave and lose a record.
-    Windows source-state mutations are unsupported, so the lock is a no-op
-    where it cannot exist.
-    """
-    target = lockfile_path(path)
-    if sys.platform == "win32" or not exclusive:
-        yield
-        return
-    import fcntl
-
-    target.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(target, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        fcntl.flock(descriptor, fcntl.LOCK_EX)
-        yield
-    finally:
-        fcntl.flock(descriptor, fcntl.LOCK_UN)
-        os.close(descriptor)
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate policy member")
+        result[key] = value
+    return result
 
 
 def load_install_sources(
     path: Path | None = None, *, environment: Path | None = None
 ) -> dict[str, InstallSource]:
-    """Read this environment's policy; a missing or foreign file is no policy.
+    """Read this environment's policy; only a missing file means no policy.
 
     A file that exists but cannot be trusted — unreadable, non-JSON, unknown
     version, unknown keys, or a malformed record — is an error. Silently
     treating it as absent would let an install advance a pinned source, which
-    no operation may do. A file written for another tool environment is not
-    this environment's policy and is reported as absent here; the evidence in
-    the receipt and installed metadata remains the truth either way.
+    no operation may do. A file written for another tool environment is
+    refused rather than treated as absent.
     """
-    target = lockfile_path(path)
+    target = lockfile_path(path, environment=environment)
     try:
         text = target.read_text(encoding="utf-8")
     except FileNotFoundError:
@@ -207,10 +195,8 @@ def load_install_sources(
         raise ToolManagementError(
             f"Cannot read the install source policy file: {target}"
         ) from None
-    if not text.strip():
-        return {}  # the serialized-mutation lock created the file; no policy yet
     try:
-        document = json.loads(text)
+        document = json.loads(text, object_pairs_hook=_unique_object)
     except ValueError:
         raise ToolManagementError(
             f"Corrupt install source policy file: {target}. Repair or delete "
@@ -219,7 +205,9 @@ def load_install_sources(
     if (
         not isinstance(document, dict)
         or document.keys() - {"version", "environment", "sources"}
+        or type(document.get("version")) is not int
         or document.get("version") != LOCKFILE_VERSION
+        or not isinstance(document.get("environment"), str)
         or not isinstance(document.get("sources"), dict)
     ):
         raise ToolManagementError(
@@ -227,7 +215,9 @@ def load_install_sources(
             f"{LOCKFILE_VERSION} with a 'sources' mapping; repair or delete the file."
         )
     if document.get("environment") != environment_identity(environment):
-        return {}
+        raise ToolManagementError(
+            "Install source policy belongs to another environment; no packages changed."
+        )
     sources: dict[str, InstallSource] = {}
     for name, raw in document["sources"].items():
         if (
@@ -241,14 +231,24 @@ def load_install_sources(
         mode = raw.get("mode")
         url, ref = raw.get("url"), raw.get("ref")
         resolved, resolved_at = raw.get("resolved"), raw.get("resolved_at")
+        tracking_ref = raw.get("tracking_ref")
         if (
             mode not in _MODES
             or not isinstance(url, str)
             or not isinstance(ref, (str, type(None)))
             or mode == PINNED
-            and not isinstance(ref, str)
+            and not is_immutable_ref(ref)
             or isinstance(ref, str)
-            and (not ref or any(c.isspace() or ord(c) < 32 for c in ref))
+            and (
+                not ref or any(c.isspace() or ord(c) < 32 for c in ref) or "://" in ref
+            )
+            or tracking_ref is not None
+            and (
+                not isinstance(tracking_ref, str)
+                or not tracking_ref
+                or any(c.isspace() or ord(c) < 32 for c in tracking_ref)
+                or "://" in tracking_ref
+            )
             or resolved is not None
             and (
                 not isinstance(resolved, str) or _COMMIT_RE.fullmatch(resolved) is None
@@ -262,8 +262,13 @@ def load_install_sources(
             raise ToolManagementError(
                 f"Malformed install source record for {name!r} in {target}."
             )
-        sources[package_name(name)] = InstallSource(
-            mode, url, ref, resolved, resolved_at
+        key = package_name(name)
+        if key in sources:
+            raise ToolManagementError(
+                "Duplicate normalized distribution in install source policy."
+            )
+        sources[key] = InstallSource(
+            mode, redact_source(url), ref, resolved, resolved_at, tracking_ref
         )
     return sources
 
@@ -275,7 +280,7 @@ def save_install_sources(
     environment: Path | None = None,
 ) -> Path:
     """Write this environment's policy atomically; a failure preserves the old file."""
-    target = lockfile_path(path)
+    target = lockfile_path(path, environment=environment)
     document = {
         "version": LOCKFILE_VERSION,
         "environment": environment_identity(environment),
@@ -290,9 +295,14 @@ def save_install_sources(
             with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
                 json.dump(document, stream, indent=2)
                 stream.write("\n")
+                stream.flush()
+                os.fsync(stream.fileno())
             os.replace(staged, target)
         except BaseException:
-            os.unlink(staged)
+            try:
+                os.unlink(staged)
+            except OSError:
+                pass
             raise
     except OSError as exc:
         raise ToolManagementError(
@@ -314,30 +324,19 @@ def record_installed(
     url: str,
     ref: str | None,
     resolved: str | None,
+    tracking_ref: str | None = None,
 ) -> dict[str, InstallSource]:
     """Record what one install or update resolved, timestamped now."""
     if mode not in _MODES:
         raise ToolManagementError(f"Unsupported install source mode: {mode!r}")
-    record = InstallSource(mode, redact_source(url), ref, resolved, _now())
+    record = InstallSource(
+        mode, redact_source(url), ref, resolved, _now(), tracking_ref
+    )
+    name = package_name(name)
     return {
         **{key: value for key, value in sources.items() if key != name},
         name: record,
     }
-
-
-def set_source_mode(
-    sources: Mapping[str, InstallSource], name: str, mode: str
-) -> dict[str, InstallSource]:
-    """Switch an existing record between track and pinned."""
-    if mode not in _MODES:
-        raise ToolManagementError(f"Unsupported install source mode: {mode!r}")
-    key = package_name(name)
-    record = sources.get(key)
-    if record is None:
-        raise ToolManagementError(
-            f"No recorded install source for {key}; run 'medre adapters install {key}' first."
-        )
-    return {**sources, key: replace(record, mode=mode)}
 
 
 def remove_install_source(
@@ -361,17 +360,27 @@ def resolve_ref(url: str, ref: str | None) -> str:
     commit so annotated tags pin the commit, not the tag object. Resolution
     failure is an error: a pin that cannot name its commit is not a pin.
     """
-    if is_immutable_ref(ref):
-        return ref
-    if not ref:
+    if ref is not None and is_immutable_ref(ref):
+        return ref.lower()
+    if ref is not None and (
+        not ref or any(c.isspace() or ord(c) < 32 for c in ref) or "://" in ref
+    ):
+        raise ToolManagementError(
+            "Invalid Git revision; supply a branch, tag or full commit."
+        )
+    if ref is None:
         patterns = ["HEAD"]
-    elif "/" in ref:
-        patterns = [ref, f"refs/tags/{ref}^{{}}", f"refs/heads/{ref}"]
+    elif ref.startswith("refs/tags/"):
+        patterns = [ref + "^{}", ref]
+    elif ref.startswith("refs/heads/") or ref == "HEAD":
+        patterns = [ref]
     else:
         patterns = [f"refs/tags/{ref}^{{}}", f"refs/tags/{ref}", f"refs/heads/{ref}"]
+    # A subdirectory belongs to the package request, not Git transport.
+    url = urlunsplit(urlsplit(url)._replace(fragment=""))
     try:
         result = subprocess.run(
-            ["git", "ls-remote", url, *patterns],
+            ["git", "ls-remote", "--", url, *patterns],
             capture_output=True,
             text=True,
             timeout=30,
@@ -379,18 +388,26 @@ def resolve_ref(url: str, ref: str | None) -> str:
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ToolManagementError(
-            f"Cannot resolve Git ref {ref!r} in {redact_source(url)}: {exc}"
+            f"Cannot resolve Git ref {ref!r} in {redact_source(url)} ({type(exc).__name__})."
         ) from None
     if result.returncode:
         raise ToolManagementError(
             f"Cannot resolve Git ref {ref!r} in {redact_source(url)}: "
-            f"{result.stderr.strip() or 'git ls-remote failed'}"
+            "git ls-remote failed; check the repository and credentials."
         )
     commits: dict[str, str] = {}
     for line in result.stdout.splitlines():
         commit, _, name = line.partition("\t")
         if _COMMIT_RE.fullmatch(commit.strip()) and name.strip():
             commits[name.strip()] = commit.strip()
+    if (
+        len(patterns) == 3
+        and patterns[-1] in commits
+        and any(pattern in commits for pattern in patterns[:2])
+    ):
+        raise ToolManagementError(
+            "Git ref is ambiguous between a branch and tag; use refs/heads/ or refs/tags/."
+        )
     for pattern in patterns:
         if pattern in commits:
             return commits[pattern]
@@ -413,6 +430,7 @@ class InstalledArtifact:
     url: str
     ref: str | None
     resolved: str | None
+    consistent: bool = True
 
 
 def installed_sources(
@@ -420,78 +438,159 @@ def installed_sources(
 ) -> dict[str, InstalledArtifact]:
     """Map requested distributions to the Git sources actually installed.
 
-    A uv tool installation records the requested revision and the resolved
-    commit in its receipt's Git requirement, so *prefix* is the tool
-    environment whose receipt is re-read from disk. Other in-place
-    installations expose the same facts through installed
-    ``direct_url.json`` metadata. Distributions without a Git artifact are
-    omitted rather than guessed.
+    For a tool environment, corroborate the receipt request and any commit
+    fragment against freshly read distribution metadata. A receipt alone
+    cannot prove what is installed. Without a prefix, inspect the current
+    interpreter metadata. Non-Git installations have no Git artifact.
     """
     wanted = {package_name(name) for name in names}
-    artifacts = (
-        _receipt_sources(prefix) if prefix is not None else _metadata_sources()
-    )
-    return {name: artifact for name, artifact in artifacts.items() if name in wanted}
+    metadata = _metadata_sources(prefix)
+    if prefix is None:
+        return {name: artifact for name, artifact in metadata.items() if name in wanted}
+    receipt = _receipt_sources(prefix)
+    artifacts = {}
+    for name in wanted & receipt.keys():
+        requested = receipt[name]
+        observed = metadata.get(name)
+        if observed is None:
+            artifacts[name] = InstalledArtifact(
+                requested.url, requested.ref, None, False
+            )
+            continue
+        artifacts[name] = InstalledArtifact(
+            observed.url,
+            requested.ref,
+            observed.resolved,
+            same_repository(requested.url, observed.url)
+            and requested.ref == observed.ref
+            and (
+                requested.resolved is None
+                or requested.resolved.lower() == (observed.resolved or "").lower()
+            ),
+        )
+    return artifacts
+
+
+def same_repository(left: str, right: str) -> bool:
+    # Display redaction is never used to construct a request. Compare only
+    # the repository/subdirectory identity, excluding URL credentials.
+    return redact_source(left) == redact_source(right)
 
 
 def _receipt_sources(prefix: Path) -> dict[str, InstalledArtifact]:
     from medre.tool_management import ToolInstallation
+    from medre.package_sources import git_source
 
     installation = ToolInstallation.from_receipt(prefix)
+    requests = {package_name(raw): raw for raw in installation.requested_requirements()}
     artifacts: dict[str, InstalledArtifact] = {}
     for raw in installation.receipt["requirements"]:
         if not isinstance(raw, dict) or not isinstance(raw.get("git"), str):
             continue
-        try:
-            url = urlsplit(raw["git"])
-        except ValueError:
+        name = package_name(raw["name"])
+        parsed = git_source(requests[name])
+        if parsed is None:
             continue
-        query = parse_qs(url.query, keep_blank_values=True)
-        ref = next(
-            (query[key][0] for key in ("rev", "branch", "tag") if query.get(key)),
-            None,
-        )
-        if not isinstance(raw.get("name"), str):
-            continue
-        artifacts[package_name(raw["name"])] = InstalledArtifact(
-            urlunsplit((url.scheme, url.netloc, url.path, "", "")),
-            ref or None,
-            url.fragment if _COMMIT_RE.fullmatch(url.fragment or "") else None,
+        fragment = urlsplit(raw["git"]).fragment
+        artifacts[name] = InstalledArtifact(
+            parsed[0][4:], parsed[1], fragment if is_immutable_ref(fragment) else None
         )
     return artifacts
 
 
-def _metadata_sources() -> dict[str, InstalledArtifact]:
+def _metadata_sources(prefix: Path | None = None) -> dict[str, InstalledArtifact]:
     import importlib.metadata
+    from urllib.parse import quote
 
+    paths = (
+        None
+        if prefix is None
+        else [
+            str(p)
+            for p in (
+                *prefix.glob("lib/python*/site-packages"),
+                prefix / "Lib/site-packages",
+            )
+            if p.is_dir()
+        ]
+    )
     artifacts: dict[str, InstalledArtifact] = {}
-    for distribution in importlib.metadata.distributions():
-        name = distribution.metadata["Name"]
-        if not isinstance(name, str):
-            continue
+    distributions = (
+        importlib.metadata.distributions()
+        if paths is None
+        else importlib.metadata.distributions(path=paths)
+    )
+    for distribution in distributions:
         try:
-            raw = distribution.read_text("direct_url.json")
-        except Exception:  # metadata discovery is best effort
-            continue
-        if not raw:
-            continue
-        try:
-            direct = json.loads(raw)
+            name = package_name(distribution.metadata["Name"])
+            direct = json.loads(distribution.read_text("direct_url.json") or "null")
+            if not isinstance(direct, dict):
+                continue
             vcs = direct.get("vcs_info") or {}
             url = direct.get("url")
             ref = vcs.get("requested_revision")
-            commit = vcs.get("commit")
-        except (ValueError, AttributeError):
+            commit = vcs.get("commit_id")
+            if (
+                vcs.get("vcs") != "git"
+                or not isinstance(url, str)
+                or not is_immutable_ref(commit)
+            ):
+                continue
+            subdirectory = direct.get("subdirectory")
+            if isinstance(subdirectory, str) and subdirectory:
+                url += "#subdirectory=" + quote(subdirectory, safe="/")
+            artifacts[name] = InstalledArtifact(
+                url, ref if isinstance(ref, str) else None, commit
+            )
+        except (OSError, ValueError, TypeError, AttributeError, KeyError):
             continue
-        if (
-            isinstance(url, str)
-            and url
-            and (ref is None or isinstance(ref, str))
-            and isinstance(commit, str)
-            and _COMMIT_RE.fullmatch(commit)
-        ):
-            artifacts[package_name(name)] = InstalledArtifact(url, ref, commit)
     return artifacts
+
+
+def validate_pins(
+    records: Mapping[str, InstallSource],
+    requirements: Collection[str],
+    *,
+    explicit: Collection[str] = (),
+    current: Collection[str] = (),
+) -> None:
+    """Validate the complete planned request before any managed mutation."""
+    from medre.package_sources import git_source
+
+    desired = {package_name(raw): raw for raw in requirements}
+    previously_requested = {package_name(raw) for raw in current}
+    for name, record in records.items():
+        if (
+            record.mode != PINNED
+            or name in explicit
+            or (name not in desired and name not in previously_requested)
+        ):
+            continue
+        parsed = git_source(desired[name]) if name in desired else None
+        if (
+            parsed is None
+            or parsed[1] != record.ref
+            or not same_repository(parsed[0][4:], record.url)
+        ):
+            raise ToolManagementError(
+                f"{name} is pinned at {record.ref}; this request would replace or remove the pin. Unpin it or explicitly select a new pin first. No packages changed."
+            )
+
+
+def verify_pin(
+    name: str, record: InstallSource, artifact: InstalledArtifact | None
+) -> None:
+    if (
+        artifact is None
+        or not artifact.consistent
+        or not is_immutable_ref(record.ref)
+        or artifact.ref != record.ref
+        or artifact.resolved != record.ref
+        or not same_repository(record.url, artifact.url)
+    ):
+        raise ToolManagementError(
+            f"Cannot verify the requested pin for {name} against the receipt and installed metadata; previous policy retained. Inspect 'medre sources show'."
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -561,7 +660,7 @@ def manifest_agreement(resolved: str | None, distribution: str) -> str | None:
     operation: tracking past the qualified revision is allowed and only
     reported.
     """
-    if resolved is None or _COMMIT_RE.fullmatch(resolved) is None:
+    if resolved is None or not is_immutable_ref(resolved):
         return None
     qualified = qualified_revisions().get(package_name(distribution))
     if qualified is None:
@@ -585,10 +684,17 @@ def policy_state(
         return "unknown"
     if record.mode == PINNED and not is_immutable_ref(record.ref):
         return "stale"  # a pin the request can move is not a pin
+    if not same_repository(record.url, artifact.url) or record.ref != artifact.ref:
+        return "stale"
     if not is_immutable_ref(artifact.resolved):
         return "unknown"
-    ref_agrees = record.ref is None or record.ref == artifact.ref
-    resolved_agrees = record.resolved is None or record.resolved.lower() == (
-        artifact.resolved or ""
-    ).lower()
+    if not artifact.consistent:
+        return "stale"
+    ref_agrees = record.ref == artifact.ref
+    resolved_agrees = (
+        record.resolved is None
+        or record.resolved.lower() == (artifact.resolved or "").lower()
+    )
+    if record.mode == PINNED and artifact.resolved != record.ref:
+        return "stale"
     return "current" if ref_agrees and resolved_agrees else "stale"

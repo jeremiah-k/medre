@@ -174,22 +174,14 @@ def git_source(requirement: str) -> tuple[str, str | None] | None:
     tail = source[match.end() :].strip().removeprefix("@").strip()
     if not tail.startswith("git+"):
         return None
-    try:
-        parsed = urlsplit(tail[4:])
-    except ValueError:
-        return None
-    ref = None
-    path = parsed.path
-    if "@" in path:
-        candidate_path, _, candidate_ref = path.rpartition("@")
-        # The requested ref is the final @-segment of the path; a segment
-        # containing a separator is part of the URL itself.
-        if candidate_ref and "/" not in candidate_ref:
-            path, ref = candidate_path, candidate_ref
-    return "git+" + urlunsplit(parsed._replace(path=path, fragment="")), ref
+    from medre.source_overlay import _split_git_source
+    from urllib.parse import unquote
+
+    base, ref, fragment = _split_git_source(tail)
+    return base + (fragment or ""), unquote(ref) if ref else None
 
 
-def pinned_requirement(name: str, selected: str, *, ref: str) -> str:
+def pinned_requirement(name: str, selected: str, *, ref: str | None) -> str:
     """Build the exact-ref Git requirement that pins one source at ``ref``.
 
     The repository URL is recovered from the requirement itself, falling back
@@ -219,6 +211,7 @@ def pinned_requirement(name: str, selected: str, *, ref: str) -> str:
             "or local source. Record a Git source with 'medre adapters install' first."
         )
     base = name + ("[" + match[2] + "]" if match[2] else "")
+    git_url, separator, fragment = git_url.partition("#")
     requirement = _requirement(
         name,
         base,
@@ -230,6 +223,8 @@ def pinned_requirement(name: str, selected: str, *, ref: str) -> str:
         editable=False,
         requirement=None,
     )
+    if separator:
+        requirement += "#" + fragment
     if marker and split_requirement_marker(requirement)[1] is None:
         requirement += " ; " + marker
     return requirement
@@ -338,6 +333,7 @@ def plan_source_switch(
             "Source catalogs are unchanged; install and --sync-sources deliberately apply catalog choices again.",
             "uv may adjust shared dependencies. Source changes do not roll back stored data.",
         ),
+        tuple(desired.values()),
     )
 
 
@@ -355,24 +351,46 @@ def install_policy_inventory(
     from medre import install_lock
 
     try:
+        if environment is None or not (environment / "uv-receipt.toml").is_file():
+            return {"status": "absent", "sources": {}}
         records = install_lock.load_install_sources(environment=environment)
-    except install_lock.ToolManagementError:
+    except ToolManagementError:
         return {"status": "unreadable", "sources": {}}
     if not records:
         return {"status": "absent", "sources": {}}
-    artifacts = install_lock.installed_sources(records.keys(), prefix=environment)
+    try:
+        requested = {
+            package_name(raw): raw
+            for raw in ToolInstallation.from_receipt(
+                environment
+            ).requested_requirements()
+        }
+        artifacts = install_lock.installed_sources(records.keys(), prefix=environment)
+    except ToolManagementError:
+        requested = None
+        artifacts = {}
     sources: dict[str, dict[str, Any]] = {}
     for name, record in sorted(records.items()):
         artifact = artifacts.get(name)
+        state = install_lock.policy_state(record, artifact)
+        if requested is not None and (
+            name not in requested or git_source(requested[name]) is None
+        ):
+            state = "stale"
         sources[name] = {
             "mode": record.mode,
             "ref": record.ref,
             "resolved": record.resolved,
             "resolved_at": record.resolved_at,
-            "state": install_lock.policy_state(record, artifact),
+            "state": state,
             "installed_ref": artifact.ref if artifact else None,
             "installed_resolved": artifact.resolved if artifact else None,
-            "manifest_match": install_lock.manifest_agreement(record.resolved, name),
+            "manifest_match": install_lock.manifest_agreement(
+                artifact.resolved if artifact else None, name
+            ),
+            "url": redact_source(record.url),
+            "installed_url": redact_source(artifact.url) if artifact else None,
+            "tracking_ref": record.tracking_ref,
         }
     return {"status": "recorded", "sources": sources}
 
@@ -384,14 +402,15 @@ def source_inventory(catalog: SourceCatalog) -> dict[str, Any]:
     receipt_error = None
     try:
         installation = ToolInstallation.inspect()
-        requested = {package_name(raw): raw for raw in installation.requirements()}
         environment = installation.prefix
+        requested = {
+            package_name(raw): raw for raw in installation.requested_requirements()
+        }
     except NotToolInstallation as exc:
         from medre.source_overlay import venv_request
         from medre.tool_management import install_kind
 
         if install_kind() in {"venv", "pipx"}:
-            environment = Path(sys.prefix)
             try:
                 requirements, _ = venv_request()
                 requested = {package_name(raw): raw for raw in requirements}

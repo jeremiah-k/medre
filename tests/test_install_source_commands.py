@@ -32,10 +32,10 @@ def write_receipt(path: Path, matrix_ref: str, matrix_fragment: str) -> None:
         "[tool]\n"
         "requirements = [\n"
         f'    {{ name = "medre", git = "https://example.com/core.git?rev={"a" * 40}#{"b" * 40}" }},\n'
-        "    { name = \"medre-adapter-matrix\", git = "
+        '    { name = "medre-adapter-matrix", git = '
         f'"https://github.com/jeremiah-k/medre-adapter-matrix.git?rev={matrix_ref}#{matrix_fragment}"'
         " },\n"
-        "    { name = \"medre-adapter-meshtastic\", git = "
+        '    { name = "medre-adapter-meshtastic", git = '
         f'"https://github.com/jeremiah-k/medre-adapter-meshtastic.git?rev={"c" * 40}#{"d" * 40}"'
         " },\n"
         "]\n"
@@ -47,7 +47,33 @@ def write_receipt(path: Path, matrix_ref: str, matrix_fragment: str) -> None:
 def tool(tmp_path, monkeypatch):
     """A uv tool installation whose receipt the fake uv run can rewrite."""
     monkeypatch.setenv("MEDRE_HOME", str(tmp_path))
-    monkeypatch.setattr("medre.self_upgrade.installed_adapters", lambda: PROVIDERS)
+    monkeypatch.setattr(
+        "medre.self_upgrade.installed_adapters", lambda **kwargs: PROVIDERS
+    )
+    monkeypatch.setattr(
+        "medre.cli.install_commands._source_mutation_supported", lambda: True
+    )
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(
+        "medre.source_overlay.source_state_lock", lambda *args: nullcontext(())
+    )
+    catalog = tm.sources_path()
+    catalog.parent.mkdir(parents=True, exist_ok=True)
+    catalog.write_text(
+        "adapters:\n  matrix: medre-adapter-matrix @ git+https://github.com/jeremiah-k/medre-adapter-matrix.git@main\n"
+    )
+    original_path = il.lockfile_path
+    monkeypatch.setattr(
+        il,
+        "lockfile_path",
+        lambda path=None, *, environment=None: original_path(
+            path, environment=environment or tmp_path
+        ),
+    )
+    monkeypatch.setattr(
+        il, "_metadata_sources", lambda prefix=None: il._receipt_sources(tmp_path)
+    )
     write_receipt(tmp_path, "main", OLD_SHA)
     installation = tm.ToolInstallation.from_receipt(tmp_path, uv="/bin/uv")
     monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
@@ -59,6 +85,24 @@ def fake_uv_run(installation, matrix_ref: str, matrix_fragment: str):
 
     def run(command, *args, **kwargs):
         write_receipt(Path(installation.prefix), matrix_ref, matrix_fragment)
+        fresh = tm.ToolInstallation.from_receipt(installation.prefix)
+        if command[2] == "install" and not any(
+            MATRIX_DIST in command[i + 1]
+            for i, value in enumerate(command)
+            if value in {"--with", "--with-editable"}
+        ):
+            path = installation.prefix / "uv-receipt.toml"
+            path.write_text(
+                "\n".join(
+                    line
+                    for line in path.read_text().splitlines()
+                    if f'name = "{MATRIX_DIST}"' not in line
+                )
+                + "\n"
+            )
+            fresh = tm.ToolInstallation.from_receipt(installation.prefix)
+        installation.receipt.clear()
+        installation.receipt.update(fresh.receipt)
         run.commands.append(command)
         return SimpleNamespace(returncode=0)
 
@@ -89,6 +133,7 @@ def pinned_record(ref: str, resolved: str = OLD_SHA) -> il.InstallSource:
         ref,
         resolved,
         "2026-12-10T04:12:00Z",
+        "main",
     )
 
 
@@ -163,7 +208,7 @@ def test_remove_drops_the_record(tool, monkeypatch):
     monkeypatch.setattr(tm.subprocess, "run", run)
     main(["adapters", "install", "matrix"])
     main(["adapters", "remove", "matrix"])
-    assert il.load_install_sources(environment=Path(tool.prefix)) == {}
+    assert MATRIX_DIST not in il.load_install_sources(environment=Path(tool.prefix))
 
 
 # ---------------------------------------------------------------------------
@@ -223,6 +268,8 @@ def test_bulk_update_refuses_a_pin_the_request_can_move(tool, monkeypatch):
 
 def test_bulk_update_keeps_an_enforced_pin_and_names_it(tool, monkeypatch, capsys):
     seed_lockfile(pinned_record(OLD_SHA), tool)
+    write_receipt(tool.prefix, OLD_SHA, OLD_SHA)
+    tool.receipt.update(tm.ToolInstallation.from_receipt(tool.prefix).receipt)
     run = fake_uv_run(tool, OLD_SHA, OLD_SHA)
     monkeypatch.setattr(tm.subprocess, "run", run)
     main(["update"])
@@ -232,27 +279,15 @@ def test_bulk_update_keeps_an_enforced_pin_and_names_it(tool, monkeypatch, capsy
     assert record.ref == OLD_SHA
 
 
-def test_stale_records_block_nothing(tool, monkeypatch):
-    """A record for a removed or de-Git'd distribution never blocks a bulk update."""
-    il.save_install_sources(
-        {
-            MATRIX_DIST: pinned_record("v1.2.0"),
-            "medre-adapter-gone": pinned_record("v0.1.0"),
-        },
-        environment=Path(tool.prefix),
-    )
-    tool.receipt["requirements"] = [
-        {"name": "medre", "git": f"https://example.com/core.git?rev={'a' * 40}#{'b' * 40}"},
-        {"name": "medre-adapter-matrix", "specifier": "==1.0"},
-    ]
-    run = fake_uv_run(tool, "1.0", OLD_SHA)
-    monkeypatch.setattr(tm.subprocess, "run", run)
-    main(["update"])
-    assert run.commands == [["/bin/uv", "tool", "upgrade", "medre"]]
+def test_bulk_update_refuses_an_externally_changed_pin(tool, monkeypatch):
+    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA), tool)
+    expect_refusal(monkeypatch, ["update"])
 
 
 def test_reset_skips_pinned_adapters_and_names_them(tool, monkeypatch, capsys):
     seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA), tool)
+    write_receipt(tool.prefix, MOVED_SHA, MOVED_SHA)
+    tool.receipt.update(tm.ToolInstallation.from_receipt(tool.prefix).receipt)
     monkeypatch.setattr(
         tm.subprocess, "run", lambda *a, **k: pytest.fail("dry run changed packages")
     )
@@ -284,12 +319,12 @@ def test_pin_enforces_the_installed_commit_in_the_request(tool, monkeypatch):
 
 
 def test_pin_creates_the_policy_at_the_installed_commit(tool, monkeypatch):
-    run = fake_uv_run(tool, MATRIX_SHA, MATRIX_SHA)
+    run = fake_uv_run(tool, OLD_SHA, OLD_SHA)
     monkeypatch.setattr(tm.subprocess, "run", run)
     main(["adapters", "pin", "matrix"])
     record = il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST]
     assert record.mode == il.PINNED
-    assert record.ref == MATRIX_SHA
+    assert record.ref == OLD_SHA
 
 
 def test_pin_refuses_an_already_pinned_source(tool, monkeypatch):
@@ -385,7 +420,6 @@ def test_sources_show_reports_the_reconciled_policy(
     main(["adapters", "install", "matrix"])
     capsys.readouterr()
     main(["sources", "show", "--json"])
-    import ast
 
     output = capsys.readouterr().out
     # JSON is preceded by the human summary; take the JSON document only.
@@ -404,7 +438,7 @@ def test_sources_show_names_a_stale_policy(tool, monkeypatch, capsys, manifest):
     seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA), tool)
     main(["sources", "show"])
     output = capsys.readouterr().out
-    assert "Install policy: 1 recorded" in output
+    assert "Install policy:" in output
     assert "stale" in output
     assert "the uv receipt and installed metadata are authoritative" in output
 

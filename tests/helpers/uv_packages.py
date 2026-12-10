@@ -16,6 +16,8 @@ def build_wheel(wheel_directory, config_settings=None, metadata_directory=None):
     metadata = "Metadata-Version: 2.3\\nName: " + project["name"] + "\\nVersion: " + version + "\\n"
     for dependency in project.get("dependencies", []):
         metadata += "Requires-Dist: " + dependency + "\\n"
+    for extra in project.get("optional-dependencies", {}):
+        metadata += "Provides-Extra: " + extra + "\\n"
     files = {
         module.name: module.read_text() if module.is_file() else "def main(): pass\\n",
         info + "/METADATA": metadata,
@@ -48,7 +50,7 @@ def run(command, *, env=None, cwd=None):
     return result.stdout
 
 
-def repository(root, name, version, dependencies=(), extra_files=None):
+def repository(root, name, version, dependencies=(), extra_files=None, *, extras=()):
     path = root / name
     path.mkdir(exist_ok=True)
     if not (path / ".git").exists():
@@ -57,9 +59,17 @@ def repository(root, name, version, dependencies=(), extra_files=None):
         run(["git", "config", "user.email", "fixture@example.invalid"], cwd=path)
     requirements = ", ".join(json.dumps(dependency) for dependency in dependencies)
     dependency_list = f"dependencies = [{requirements}]\n" if dependencies else ""
+    extra_table = (
+        (
+            "[project.optional-dependencies]\n"
+            + "".join(f"{extra} = []\n" for extra in extras)
+        )
+        if extras
+        else ""
+    )
     (path / "pyproject.toml").write_text(
         f'[project]\nname = "{name}"\nversion = "{version}"\n'
-        f"{dependency_list}"
+        f"{dependency_list}{extra_table}"
         '[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n'
     )
     (path / "backend.py").write_text(BACKEND)
