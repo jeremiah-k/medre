@@ -1289,9 +1289,10 @@ def _execute_tool_operation(
                             and (parsed := git_source(raw)) is not None
                             and not install_lock.is_immutable_ref(parsed[1])
                         ):
-                            # An exact request without policy can be a prior
-                            # attempt to install this pin. Use the catalog's
-                            # tracking intent in that case.
+                            # A branch request without policy already names
+                            # the revision this source tracked. An exact
+                            # request may instead be an earlier pin attempt,
+                            # so tracking falls back to the catalog source.
                             previous = install_lock.InstallSource(
                                 install_lock.TRACK, parsed[0], parsed[1]
                             )
