@@ -46,9 +46,11 @@ specification or operator guide rather than only in release notes.
 ## Release preparation
 
 Generate release notes from merged PRs and review them for missing migration
-instructions, compatibility changes and qualification limits. Publish the exact
-tag and artifact identities. Fold useful unreleased notes into a versioned
-summary, then clear or archive those individual notes.
+instructions, compatibility changes and qualification limits. Publish the
+exact tag and artifact identities. Work through the
+[release checklist](release-checklist.md) before publishing the tag. Fold
+useful unreleased notes into a versioned summary, then clear or archive those
+individual notes.
 
 The first published release's summary and 293 individual notes are retained in
 [the 0.1.0 archive](../changes/0.1.0.md). They are historical records, not active
