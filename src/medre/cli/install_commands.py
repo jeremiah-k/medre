@@ -742,12 +742,16 @@ def _tracking_ref(
     parsed = git_source(requirement)
     if parsed is None:
         return "main"  # first-party catalog fallback for install --pin
-    if (
-        previous is not None
-        and previous.mode == install_lock.PINNED
-        and install_lock.same_repository(parsed[0][4:], previous.url)
+    if previous is not None and install_lock.same_repository(
+        parsed[0][4:], previous.url
     ):
-        return previous.tracking_ref
+        if previous.mode == install_lock.PINNED:
+            return previous.tracking_ref
+        # A retry that completes a partially published pin sees the exact
+        # commit in the receipt, but tracking resumes at the revision the
+        # previous policy recorded, not at that commit.
+        if parsed[1] is not None and install_lock.is_immutable_ref(parsed[1]):
+            return previous.ref or parsed[1]
     return parsed[1]
 
 
