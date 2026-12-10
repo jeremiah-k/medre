@@ -9,10 +9,9 @@ shows; the offline checks (`make k8s-render`, `make k8s-validate`) need only
 Docker and uv.
 
 The chart requires an explicit `image.tag` or `image.digest` and never falls
-back to the chart's appVersion tag. No published MEDRE image contains the
-`medre probe` command at the time of writing, so select an image built from a
-MEDRE release that includes `medre probe`; images built from earlier releases
-cannot satisfy the probes.
+back to the chart's appVersion tag. MEDRE 0.3.5 is the first published image
+tag that contains the `medre probe` command; select that tag or a tag from a
+later release. Images built from earlier releases cannot satisfy the probes.
 
 ## When Kubernetes fits
 
@@ -54,10 +53,10 @@ chart offline without a cluster.
 `alice-values.yaml`:
 
 ```yaml
-# The tag placeholder stands for a released image tag or digest whose image
-# contains the `medre probe` command. The chart rejects an empty pin.
+# A released image tag whose image contains the `medre probe` command;
+# 0.3.5 is the first such tag. The chart rejects an empty pin.
 image:
-  tag: "replace-me"
+  tag: "0.3.5"
 
 config:
   create: true
@@ -308,9 +307,9 @@ alice-medre-0 --namespace medre-alice --ignore-not-found` succeeds and
          type: RuntimeDefault
      containers:
        - name: maintenance
-         # Pin a released image tag or digest from the same source as the
-         # bridge image; replace the placeholder before applying.
-         image: ghcr.io/jeremiah-k/medre:replace-me
+         # Released image tag from the same source as the bridge image;
+         # 0.3.5 is the first tag whose image contains `medre probe`.
+         image: ghcr.io/jeremiah-k/medre:0.3.5
          command: ["sleep", "86400"]
          env:
            - name: MEDRE_HOME

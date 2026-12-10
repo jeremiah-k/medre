@@ -7,8 +7,8 @@ replicaCount: 1
 
 image:
   # Required: at least one of tag or digest. The chart never falls back to
-  # the appVersion tag. The first image containing `medre probe` has not
-  # been published yet, so no default tag exists here.
+  # the appVersion tag. MEDRE 0.3.5 is the first published image tag that
+  # contains `medre probe`; earlier tags cannot satisfy the probes.
   repository: ghcr.io/jeremiah-k/medre
   tag: ""
   digest: ""
