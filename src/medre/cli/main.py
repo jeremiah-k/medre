@@ -1124,6 +1124,12 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
         help="Copy database to .bak-<timestamp> before deleting",
     )
     storage_reset_p.add_argument(
+        "--stopped",
+        action="store_true",
+        default=False,
+        help="Assert the runtime and every other database user are stopped",
+    )
+    storage_reset_p.add_argument(
         "--yes",
         action="store_true",
         default=False,
@@ -1840,6 +1846,7 @@ def main(argv: list[str] | None = None) -> None:
                 _storage_reset(
                     path,
                     backup=args.backup,
+                    stopped=args.stopped,
                     yes=args.yes,
                 )
             )

@@ -1666,8 +1666,11 @@ medre storage backup [--storage-path PATH] DESTINATION
     adapter stores need the stopped-state snapshot workflow.
 
 medre storage reset [--storage-path PATH]
-    Storage management (destructive). Deletes the database; accepts
-    --backup and --yes.
+    Storage management (destructive). Deletes the database with its
+    WAL/SHM sidecars; requires --stopped and --yes and refuses while
+    another writer holds the database's write lock. Accepts --backup to
+    write a verified online SQLite snapshot (.bak-<timestamp>.db) before
+    deleting.
 
 medre adapter matrix auth login [--adapter-id ID] [--reset-cross-signing]
     Matrix credential and E2EE identity setup (no runtime). Authenticates with

@@ -2133,8 +2133,13 @@ performed.
 
 No data from the old database is carried forward. The reset is total.
 
-`medre storage reset --storage-path <path> --yes` resets the stopped store.
-Adding `--backup` first writes a verified online SQLite snapshot with a
+`medre storage reset --storage-path <path> --stopped --yes` resets the
+stopped store. `--stopped` carries the operator's explicit assertion that
+MEDRE and every other database user are stopped, the same assertion the
+stopped-state maintenance command requires; without it the reset refuses.
+The reset also refuses while another writer still holds the database's
+write lock, so the deletion cannot race a running MEDRE process. Adding
+`--backup` first writes a verified online SQLite snapshot with a
 `.bak-<timestamp>.db` suffix — the same verified snapshot
 `medre storage backup` creates, containing committed WAL content and passing
 integrity checks before publication — before deleting the original file set;

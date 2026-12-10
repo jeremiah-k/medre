@@ -665,6 +665,59 @@ def test_cli_storage_reset_refuses_without_yes(tmp_path: Path) -> None:
     assert db_path.exists()  # file not deleted
 
 
+def test_cli_storage_reset_requires_stopped_assertion(tmp_path: Path) -> None:
+    """`medre storage reset --yes` without --stopped refuses and says what
+    to do instead."""
+    db_path = _seed_fresh_db(tmp_path)
+    code, stdout, stderr = _run_cli_exit(
+        "storage",
+        "reset",
+        "--storage-path",
+        str(db_path),
+        "--yes",
+    )
+    assert code == 2  # EXIT_CONFIG
+    assert "--stopped" in stderr
+    assert "medre storage backup" in stderr
+    assert db_path.exists()  # file not deleted
+
+
+def test_cli_storage_reset_refuses_while_in_use(tmp_path: Path) -> None:
+    """`medre storage reset` refuses while a writer holds the write lock."""
+    db_path = _seed_fresh_db(tmp_path)
+    blocker = sqlite3.connect(str(db_path), timeout=0, isolation_level=None)
+    try:
+        blocker.execute("BEGIN IMMEDIATE")
+        code, stdout, stderr = _run_cli_exit(
+            "storage",
+            "reset",
+            "--storage-path",
+            str(db_path),
+            "--stopped",
+            "--yes",
+        )
+        assert code == EXIT_BUILD
+        assert stdout == ""
+        assert "in use" in stderr
+        assert "medre storage backup" in stderr
+        assert db_path.exists()  # file not deleted
+    finally:
+        blocker.execute("ROLLBACK")
+        blocker.close()
+
+    # Without the concurrent writer the reset proceeds.
+    code, stdout, stderr = _run_cli_exit(
+        "storage",
+        "reset",
+        "--storage-path",
+        str(db_path),
+        "--stopped",
+        "--yes",
+    )
+    assert code == 0, stderr
+    assert not db_path.exists()
+
+
 def test_cli_storage_reset_missing_db_with_yes(tmp_path: Path) -> None:
     """`medre storage reset --yes` reports missing database paths."""
     missing = tmp_path / "missing.db"
@@ -673,6 +726,7 @@ def test_cli_storage_reset_missing_db_with_yes(tmp_path: Path) -> None:
         "reset",
         "--storage-path",
         str(missing),
+        "--stopped",
         "--yes",
     )
     assert code == EXIT_BUILD
@@ -696,6 +750,7 @@ def test_cli_storage_reset_cannot_read_header(
         "reset",
         "--storage-path",
         str(db_path),
+        "--stopped",
         "--yes",
     )
     assert code == EXIT_BUILD
@@ -713,6 +768,7 @@ def test_cli_storage_reset_with_backup(tmp_path: Path) -> None:
         "--storage-path",
         str(db_path),
         "--backup",
+        "--stopped",
         "--yes",
     )
     assert code == 0
@@ -739,6 +795,7 @@ def test_cli_storage_reset_with_backup_snapshot(tmp_path: Path) -> None:
         "--storage-path",
         str(db_path),
         "--backup",
+        "--stopped",
         "--yes",
     )
     assert code == 0, stderr
@@ -778,6 +835,7 @@ def test_cli_storage_reset_permission_error_on_delete(
         "reset",
         "--storage-path",
         str(db_path),
+        "--stopped",
         "--yes",
     )
     assert code == EXIT_BUILD
@@ -801,6 +859,7 @@ def test_cli_storage_reset_oserror_on_delete(
         "reset",
         "--storage-path",
         str(db_path),
+        "--stopped",
         "--yes",
     )
     assert code == EXIT_BUILD
@@ -817,6 +876,7 @@ def test_cli_storage_reset_refuses_non_sqlite(tmp_path: Path) -> None:
         "reset",
         "--storage-path",
         str(fake_file),
+        "--stopped",
         "--yes",
     )
     assert code == EXIT_BUILD

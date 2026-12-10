@@ -245,15 +245,22 @@ an incompatible schema.
    the state, reset without making another archive:
 
    ```bash
-   medre storage reset --storage-path /path/to/medre.sqlite --yes
+   medre storage reset --storage-path /path/to/medre.sqlite --stopped --yes
    ```
 
+   `--stopped` carries the operator's explicit assertion that MEDRE and every
+   other database user are stopped — the same assertion the stopped-state
+   maintenance command requires — and the reset refuses without it. The
+   reset also refuses while another writer still holds the database's write
+   lock, so a running MEDRE process or any concurrent SQLite writer cannot
+   be racing the deletion: stop the writer and run the command again.
+
    If you want an additional timestamped copy beside the active database, use
-   `--backup --yes` instead. That copy is a verified online SQLite snapshot
-   (the same verified snapshot `medre storage backup` writes), retains
-   message content, and is written before anything is deleted: protect and
-   remove it separately when no longer needed. Do not run the reset while
-   another process is writing. Avoid hand-deleting SQLite files.
+   `--backup --stopped --yes` instead. That copy is a verified online SQLite
+   snapshot (the same verified snapshot `medre storage backup` writes),
+   retains message content, and is written before anything is deleted:
+   protect and remove it separately when no longer needed. Avoid
+   hand-deleting SQLite files.
 
 4. **Start MEDRE against the new empty store** with
    `medre run --config bridge.yaml`. Confirm its new schema using

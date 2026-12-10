@@ -208,18 +208,36 @@ def _storage_backup(storage_path: str, destination: str) -> None:
     print("Integrity: ok")
 
 
-async def _storage_reset(storage_path: str, *, backup: bool, yes: bool) -> None:
+async def _storage_reset(
+    storage_path: str, *, backup: bool, stopped: bool, yes: bool
+) -> None:
     """Delete the storage database file, optionally creating a backup first.
 
-    Refuses to proceed without the ``--yes`` confirmation flag.
-    Validates the SQLite magic header before deletion to guard against
-    accidentally removing non-database files. With ``--backup`` the
-    pre-deletion copy is a verified online SQLite snapshot containing
-    committed WAL content, not a raw file copy.
+    Refuses to proceed without the ``--yes`` confirmation flag and without
+    the ``--stopped`` operator assertion that MEDRE and every other database
+    user are stopped — the same explicit assertion the stopped-state
+    maintenance command requires. An active concurrent writer is refused
+    outright: the reset reserves the database's write lock before it touches
+    any file, so it cannot race a running MEDRE process. Validates the
+    SQLite magic header before deletion to guard against accidentally
+    removing non-database files. With ``--backup`` the pre-deletion copy is
+    a verified online SQLite snapshot containing committed WAL content, not
+    a raw file copy.
     """
+    import sqlite3
+
     if not yes:
         print(
             "Error: destructive operation requires --yes to confirm.",
+            file=sys.stderr,
+        )
+        sys.exit(EXIT_CONFIG)
+    if not stopped:
+        print(
+            "Error: storage reset requires --stopped to assert that MEDRE and"
+            " every other database user are stopped. Stop the runtime first,"
+            " then run the reset again; run `medre storage backup` first if"
+            " you want to preserve state.",
             file=sys.stderr,
         )
         sys.exit(EXIT_CONFIG)
@@ -245,42 +263,77 @@ async def _storage_reset(storage_path: str, *, backup: bool, yes: bool) -> None:
         )
         sys.exit(EXIT_BUILD)
 
-    # Backup (if requested), then delete main DB and WAL/SHM sidecars.
+    # Reserve the writer lock without waiting, the way the stopped-state
+    # snapshot capture does. Failure means a concurrent writer holds the
+    # write reservation: deleting the files underneath it would send its
+    # committed writes into unlinked inodes.
     try:
-        if backup:
-            from medre.maintenance.online_backup import (
-                OnlineBackupError,
-                create_online_backup,
-            )
-
-            ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-            backup_path = resolved.with_suffix(f".bak-{ts}.db")
-            try:
-                create_online_backup(resolved, backup_path)
-            except OnlineBackupError as exc:
-                print(f"Error: {exc}", file=sys.stderr)
-                sys.exit(EXIT_BUILD)
-            print(f"Backup: {backup_path}")
-            print("Integrity: ok")
-
-        os.remove(resolved)
-        print(f"Deleted: {resolved}")
-        for suffix in ("-wal", "-shm"):
-            sidecar = resolved.with_name(resolved.name + suffix)
-            if sidecar.exists():
-                sidecar.unlink()
-                print(f"Deleted: {sidecar}")
-        print("Storage reset complete.")
-    except PermissionError:
+        guard = sqlite3.connect(str(resolved), timeout=0, isolation_level=None)
+    except sqlite3.Error as exc:
+        print(f"Storage error: {exc}", file=sys.stderr)
+        sys.exit(EXIT_BUILD)
+    try:
+        guard.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError:
+        guard.close()
         print(
-            f"Error: permission denied accessing {resolved}. "
-            f"Check filesystem permissions.",
+            f"Error: database is in use by another writer: {resolved}. Stop"
+            " MEDRE and every other process using this database, then run the"
+            " reset again. To preserve state, run `medre storage backup`"
+            " first.",
             file=sys.stderr,
         )
         sys.exit(EXIT_BUILD)
-    except OSError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+    except sqlite3.Error as exc:
+        guard.close()
+        print(f"Storage error: {exc}", file=sys.stderr)
         sys.exit(EXIT_BUILD)
+
+    # Backup (if requested), then delete main DB and WAL/SHM sidecars while
+    # the write reservation is held, so no writer can start between the
+    # check and the deletion.
+    try:
+        try:
+            if backup:
+                from medre.maintenance.online_backup import (
+                    OnlineBackupError,
+                    create_online_backup,
+                )
+
+                ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                backup_path = resolved.with_suffix(f".bak-{ts}.db")
+                try:
+                    create_online_backup(resolved, backup_path)
+                except OnlineBackupError as exc:
+                    print(f"Error: {exc}", file=sys.stderr)
+                    sys.exit(EXIT_BUILD)
+                print(f"Backup: {backup_path}")
+                print("Integrity: ok")
+
+            os.remove(resolved)
+            print(f"Deleted: {resolved}")
+            for suffix in ("-wal", "-shm"):
+                sidecar = resolved.with_name(resolved.name + suffix)
+                if sidecar.exists():
+                    sidecar.unlink()
+                    print(f"Deleted: {sidecar}")
+            print("Storage reset complete.")
+        except PermissionError:
+            print(
+                f"Error: permission denied accessing {resolved}. "
+                f"Check filesystem permissions.",
+                file=sys.stderr,
+            )
+            sys.exit(EXIT_BUILD)
+        except OSError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(EXIT_BUILD)
+    finally:
+        try:
+            guard.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        guard.close()
 
 
 async def _storage_collect(
