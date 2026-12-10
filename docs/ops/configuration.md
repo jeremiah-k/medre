@@ -1647,6 +1647,13 @@ medre storage ceiling verify [--storage-path PATH] [--limit N] [--event EVENT_ID
     page to pass. Exits 1 when the current page fails. See
     content-ceiling-audit.md.
 
+medre storage sweep-telemetry [--storage-path PATH] --yes
+    Storage management. Removes pressure windows and terminal-generation
+    route retry bounds older than the documented 30-day retention window,
+    in transactions that serialize with any running writer (safe online).
+    Prints a content-free JSON report with per-table removal counts.
+    Delivery evidence is never a sweep target.
+
 medre storage reset [--storage-path PATH]
     Storage management (destructive). Deletes the database; accepts
     --backup and --yes.

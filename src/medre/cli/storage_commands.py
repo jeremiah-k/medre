@@ -1,6 +1,7 @@
 """Storage CLI commands: inspection, retention control, collection, and reset.
 
 ``medre storage status``              — read-only catalog compatibility assessment.
+``medre storage sweep-telemetry``     — bounded retention sweep for telemetry tables.
 ``medre storage retention status``    — read-only retention policy status.
 ``medre storage retention activate``  — open a new relay-only activation epoch.
 ``medre storage reset``               — destructive reset with optional backup.
@@ -253,6 +254,40 @@ async def _storage_reset(storage_path: str, *, backup: bool, yes: bool) -> None:
     except OSError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         sys.exit(EXIT_BUILD)
+
+
+def _storage_sweep_telemetry(storage_path: str, *, yes: bool) -> None:
+    """Remove telemetry rows older than the documented retention window.
+
+    The maintenance sweep deletes expired pressure windows and the retry
+    bounds of terminal outbox generations in transactions that serialize
+    with any running writer. Delivery evidence is never a sweep target.
+    """
+    from medre.maintenance.telemetry_retention import (
+        TelemetrySweepError,
+        sweep_telemetry,
+    )
+
+    from .json import to_json
+
+    if not yes:
+        print(
+            "Error: telemetry removal requires --yes to confirm.",
+            file=sys.stderr,
+        )
+        sys.exit(EXIT_CONFIG)
+    if not Path(storage_path).is_file():
+        print("Error: existing SQLite database required", file=sys.stderr)
+        sys.exit(EXIT_BUILD)
+    if not _has_sqlite_header(storage_path):
+        print("Error: existing SQLite database required", file=sys.stderr)
+        sys.exit(EXIT_BUILD)
+    try:
+        result = sweep_telemetry(storage_path, now=datetime.now(timezone.utc))
+    except TelemetrySweepError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(EXIT_BUILD)
+    print(to_json(result))
 
 
 async def _storage_collect(

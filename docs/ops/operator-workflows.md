@@ -327,6 +327,44 @@ predecessor can be migrated at a normal writable open; a compatible database
 needs no reset. Storage changes follow the
 [versioning policy](../dev/versioning-policy.md).
 
+## Telemetry Retention
+
+Two storage tables hold operational telemetry rather than delivery evidence
+and are bounded by a documented 30-day retention window:
+
+- `inbound_pressure_observations` aggregates pre-admission pressure facts,
+  one row per (60-second window, source, outcome). The pressure write path
+  sweeps windows older than 30 days automatically — at most once per
+  aggregation window, inside the same serialized write executor as the
+  upserts — so a bridge receiving pressure events bounds its own table
+  without operator action. A store that receives no new pressure writes
+  stops growing on its own; the maintenance sweep below applies the same
+  bound when you want the removal to happen anyway.
+- `delivery_route_retry_bounds` stores the content-free retry-policy facts
+  captured at outbox creation. Both readers of those bounds operate on
+  claimed, non-terminal generations, and replay allocates fresh bounds, so
+  a terminal generation's bounds are never read again once its admission
+  is older than 30 days. The maintenance sweep removes exactly those rows.
+
+Run the sweep explicitly with:
+
+```bash
+medre storage sweep-telemetry --storage-path /path/to/medre.sqlite --yes
+```
+
+The sweep runs online: each table's removal commits in its own transaction
+that serializes with any running MEDRE writer, so scheduling it (for
+example from a cron or systemd timer) does not require stopping the bridge.
+It prints a content-free JSON report with the per-table removal counts and
+the cutoffs, and refuses without `--yes`. On a busy writer it can fail with
+a busy-lock message; retry when the writer is idle.
+
+The sweep never deletes delivery evidence. Receipts, delivery observations,
+outbox rows, native references, canonical events, the bounds of
+non-terminal generations, and the pressure outage-gap records are outside
+its reach. Full pressure audits (`inspect pressure` without a limit) cover
+the retained 30 days; older aggregates are no longer in the store.
+
 ## Inspect Outstanding Delivery Work
 
 When delivery seems stuck, start with the read-only work-status summary

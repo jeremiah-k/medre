@@ -1466,8 +1466,8 @@ Databases at the exact three-value predecessor layout upgrade through the
 allowlisted additive migration (guarded table rebuild, rows
 preserved, idempotent). Rows are upserted from the runtime gate's batched
 pressure counters and the producer sink's coalesced reports (one
-count-carrying upsert per key per flush). Writes are append-only upserts
-per §5 — no row is ever deleted — and growth is rate-bounded: at most one
+count-carrying upsert per key per flush). Writes are upserts onto the
+current window's aggregate row, and growth is rate-bounded: at most one
 row per `(window, source, outcome)` per minute when that outcome occurs.
 The SQLite signed-integer ceiling saturates extreme aggregate counts rather
 than corrupting later pressure writes. `first_seen_at` and `last_seen_at`
@@ -1477,10 +1477,17 @@ and maximum last-seen value. Readers bound their views (windowed queries;
 the evidence section caps its listing). The table stores counters and
 timestamps only — never payloads, sender identity, or transport-native
 content — and it is operational evidence: rows never become canonical
-events, receipts, or outbox state, and pressure history deliberately spans
-runtime restarts. No outcome in either half claims durable admission. This
-table is required by the strict schema catalog. Initialization MUST
-reject a database that omits it before executing any schema DDL.
+events, receipts, or outbox state, and pressure history spans runtime
+restarts within the documented retention window. Windows whose start is
+older than `PRESSURE_RETENTION_SECONDS` (30 days) before the current wall
+clock are operational telemetry and are removed: the pressure write path
+sweeps them at most once per aggregation window inside the same
+serialized write executor, and the `medre storage sweep-telemetry`
+maintenance command applies the same bound to stores that receive no new
+pressure writes (§16.1). No outcome in either half claims durable
+admission. This table is required by the strict schema catalog.
+Initialization MUST reject a database that omits it before executing any
+schema DDL.
 
 ### 4.15.1 inbound_pressure_outage_gaps
 
@@ -2008,7 +2015,8 @@ and the named rebuild steps in
   `radio_attempt_evidence_summaries`, `delivery_observation_scopes`,
   `delivery_observation_scope_versions` (with three mutation triggers),
   `delivery_route_retry_bounds` (content-free admission-time route retry
-  bounds; never purged), and `inbound_pressure_outage_gaps`.
+  bounds; swept after the documented retention window once their outbox
+  generation is terminal), and `inbound_pressure_outage_gaps`.
 - Recognized missing indexes: `idx_outbox_deadline_cleanup_order`,
   `idx_diagnostics_identity`, `idx_events_admission_order`,
   `idx_outbox_snapshot_owner_unique`, and
@@ -2330,22 +2338,24 @@ contract](storage-column-classification.md).
 
 ### 16.1 Ownership Summary
 
-| Table / category                | Creator                                                                            | Mutator                                                           | Deleter                                       | Retention                        |
-| ------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------- | -------------------------------- |
-| `canonical_events`              | Pipeline ingress (after normalization and `ConversationGraphAuthority` assignment) | None (append-only)                                                | None                                          | Forever                          |
-| `event_relations`               | `append()` (inline), `store_relation()` (post-hoc)                                 | None (append-only)                                                | None                                          | Forever                          |
-| `conversation_membership`       | `ConversationProjectionService` from immutable event/relation/native-ref facts     | `ConversationProjectionService` (derived idempotent repair)       | None; rebuilt in place                        | Rebuildable current projection   |
-| `conversation_projection_state` | `ConversationProjectionService` during startup                                     | `ConversationProjectionService` during rebuild and clean shutdown | None                                          | Singleton operational marker     |
-| `native_message_refs`           | Core pipeline/runtime from adapter-reported native facts                           | None (idempotent insert)                                          | None                                          | Forever                          |
-| `delivery_receipts`             | Pipeline delivery stage, RetryWorker, replay engine                                | None (append-only)                                                | None                                          | Forever                          |
-| `delivery_observations`         | Core runtime from adapter-reported post-handoff transport facts                    | None (append-only)                                                | None                                          | Forever                          |
-| `delivery_outbox`               | Pipeline planner (create), delivery workers (claim/transition)                     | Delivery workers (non-terminal status transitions only)           | None (terminal rows become immutable history) | Forever                          |
-| `durable_ingress_work`          | Durable admission (create), ingress worker (claim/transition)                      | Ingress worker (`pending`/`processing`/`completed`/`failed`)      | None                                          | Forever                          |
-| `adapter_checkpoints`           | Cursor-owning adapters through runtime-bound storage callbacks                     | Cursor-owning adapters                                            | None                                          | Forever                          |
-| `delivery_handoff_settlements`  | Guarded receipt-less terminal settlement                                           | None (immutable receipt watermark)                                | None                                          | Forever                          |
-| `radio_attempt_progress`        | Owned radio checkpoint API after full outbox claim validation                      | CAS part transitions and restart-to-unknown only                  | None                                          | Forever                          |
-| `plugin_state`                  | Schema-reserved (no current API exposed; planned — not implemented)                | Not exposed                                                       | None                                          | Reserved / future plugin-defined |
-| `_medre_schema_meta`            | `initialize()` (on fresh DB)                                                       | `initialize()` (version row)                                      | None                                          | Forever                          |
+| Table / category                | Creator                                                                            | Mutator                                                           | Deleter                                              | Retention                                                                    |
+| ------------------------------- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `canonical_events`              | Pipeline ingress (after normalization and `ConversationGraphAuthority` assignment) | None (append-only)                                                | None                                                 | Forever                                                                      |
+| `event_relations`               | `append()` (inline), `store_relation()` (post-hoc)                                 | None (append-only)                                                | None                                                 | Forever                                                                      |
+| `conversation_membership`       | `ConversationProjectionService` from immutable event/relation/native-ref facts     | `ConversationProjectionService` (derived idempotent repair)       | None; rebuilt in place                               | Rebuildable current projection                                               |
+| `conversation_projection_state` | `ConversationProjectionService` during startup                                     | `ConversationProjectionService` during rebuild and clean shutdown | None                                                 | Singleton operational marker                                                 |
+| `native_message_refs`           | Core pipeline/runtime from adapter-reported native facts                           | None (idempotent insert)                                          | None                                                 | Forever                                                                      |
+| `delivery_receipts`             | Pipeline delivery stage, RetryWorker, replay engine                                | None (append-only)                                                | None                                                 | Forever                                                                      |
+| `delivery_observations`         | Core runtime from adapter-reported post-handoff transport facts                    | None (append-only)                                                | None                                                 | Forever                                                                      |
+| `delivery_outbox`               | Pipeline planner (create), delivery workers (claim/transition)                     | Delivery workers (non-terminal status transitions only)           | None (terminal rows become immutable history)        | Forever                                                                      |
+| `durable_ingress_work`          | Durable admission (create), ingress worker (claim/transition)                      | Ingress worker (`pending`/`processing`/`completed`/`failed`)      | None                                                 | Forever                                                                      |
+| `delivery_route_retry_bounds`   | Pipeline planner (outbox creation transaction)                                     | None (immutable admission fact)                                   | Telemetry retention sweep                            | Terminal generations: swept after 30 days; non-terminal generations: forever |
+| `inbound_pressure_observations` | Runtime admission gate and producer pressure sink (upsert)                         | None (window aggregates upserted, never rewritten)                | Pressure write-path sweep; telemetry retention sweep | Swept: windows older than 30 days                                            |
+| `adapter_checkpoints`           | Cursor-owning adapters through runtime-bound storage callbacks                     | Cursor-owning adapters                                            | None                                                 | Forever                                                                      |
+| `delivery_handoff_settlements`  | Guarded receipt-less terminal settlement                                           | None (immutable receipt watermark)                                | None                                                 | Forever                                                                      |
+| `radio_attempt_progress`        | Owned radio checkpoint API after full outbox claim validation                      | CAS part transitions and restart-to-unknown only                  | None                                                 | Forever                                                                      |
+| `plugin_state`                  | Schema-reserved (no current API exposed; planned — not implemented)                | Not exposed                                                       | None                                                 | Reserved / future plugin-defined                                             |
+| `_medre_schema_meta`            | `initialize()` (on fresh DB)                                                       | `initialize()` (version row)                                      | None                                                 | Forever                                                                      |
 
 ### 16.2 Ownership Rules
 
@@ -2408,6 +2418,16 @@ normalized target_channel, outbox_id, attempt_number)` identity and
     pipeline/runtime code records those facts through storage methods such as
     `append`, `store_native_ref`, and `append_receipt`. Adapters do not own lifecycle
     persistence, do not append receipts directly, and do not mutate storage rows.
+
+13. **Telemetry tables are retention-bounded operational evidence.**
+    `inbound_pressure_observations` and `delivery_route_retry_bounds` never
+    become canonical events, receipts, or outbox state, and no delivery
+    decision reads them once their window or generation is terminal and
+    older than the documented 30-day retention window. The pressure write
+    path sweeps expired windows at most once per aggregation window, and
+    `medre storage sweep-telemetry` applies the same bounds to both tables.
+    Bounds of non-terminal generations are live reconciliation facts and
+    are never swept; no delivery-evidence table is ever a sweep target.
 
 ### 16.3 Spec-Planned Tables
 

@@ -8,10 +8,11 @@ Authority surface:
     increments the row for the current fixed window (or adds a batched
     ``count`` at once when the runtime flushes aggregated in-memory
     counters).  Counters and timestamps only — never payloads, sender
-    identity, or transport-native content.  Writes are append-only
-    upserts (no deletes, per the storage module's append-only invariant);
-    growth is rate-bounded to one row per key per minute whenever that
-    outcome occurs, including healthy producer-side `scheduled` staging.
+    identity, or transport-native content.  Writes are upserts onto the
+    current window; rows older than the documented retention window
+    (``PRESSURE_RETENTION_SECONDS``) are removed by a sweep that runs in
+    the same serialized write executor at most once per aggregation
+    window, so growth is bounded by retention, not by history.
   - list_inbound_pressure_observations: **list** (read-only), ordered by
     window; ``limit`` bounds the result in SQL to the newest windows.
   - record_inbound_pressure_outage_gap: **idempotent append-only insert**.
@@ -30,7 +31,8 @@ messages are produced.  Neither half ever claims durable admission.
 
 Observations are operational evidence, not delivery evidence: they never
 become canonical events, receipts, or outbox state, and they survive
-runtime restarts by design — pressure history spans generations.
+runtime restarts within the documented retention window — pressure
+history spans generations for as long as retention keeps it.
 """
 
 from __future__ import annotations
@@ -41,6 +43,14 @@ from typing import TYPE_CHECKING, Any
 #: multiples of this value (``ts - ts % WINDOW``), so aggregates are
 #: deterministic and comparable across restarts.
 PRESSURE_WINDOW_SECONDS: int = 60
+
+#: Retention window for aggregate pressure rows, in seconds.  Windows whose
+#: start is older than this many seconds before the current wall clock are
+#: operational telemetry, not delivery evidence: no delivery decision ever
+#: reads them, so the write-path sweep removes them (see
+#: ``_PressureMixin._sweep_expired_pressure_windows``) instead of growing
+#: the table forever.
+PRESSURE_RETENTION_SECONDS: int = 30 * 24 * 3600
 
 #: Closed pressure outcome vocabulary: the three admission-gate outcomes
 #: recorded by the runtime gate plus the three producer-side outcomes
@@ -84,6 +94,12 @@ def pressure_window_start(unix_seconds: int) -> int:
 class _PressureMixin:
     """Pre-admission pressure aggregate methods for ``SQLiteStorage``."""
 
+    #: Wall-clock window of the last retention sweep performed by this
+    #: handle. ``None`` (inherited default) makes the first write sweep
+    #: once; instance assignment then rate-limits the sweep to one run per
+    #: aggregation window per handle.
+    _swept_pressure_window: int | None = None
+
     if TYPE_CHECKING:
 
         async def _write(self, sql: str, params: tuple[Any, ...] = ()) -> None: ...
@@ -91,6 +107,25 @@ class _PressureMixin:
         async def _read_all(
             self, sql: str, params: tuple[Any, ...] = ()
         ) -> list[dict[str, Any]]: ...
+
+    async def _sweep_expired_pressure_windows(self, now_seconds: int) -> None:
+        """Remove aggregate rows older than the documented retention window.
+
+        Runs at most once per aggregation window per storage handle, inside
+        the same serialized write executor as the upserts themselves, so
+        the sweep never bypasses or contends with the single-writer
+        ordering. The range delete is index-bounded by the table's leading
+        ``window_start`` key.
+        """
+        current_window = pressure_window_start(now_seconds)
+        if self._swept_pressure_window == current_window:
+            return
+        cutoff = pressure_window_start(now_seconds - PRESSURE_RETENTION_SECONDS)
+        await self._write(
+            "DELETE FROM inbound_pressure_observations WHERE window_start < ?",
+            (cutoff,),
+        )
+        self._swept_pressure_window = current_window
 
     async def record_inbound_pressure(
         self,
@@ -112,10 +147,10 @@ class _PressureMixin:
         (the runtime flushes aggregated in-memory counters this way).
         ``unix_seconds`` and ``last_unix_seconds`` bound that batch's actual
         observation times and must remain inside one fixed window.  The
-        write is an append-only upsert onto the current window's aggregate
-        row: no row is ever deleted (storage append-only invariant), and
-        growth is rate-bounded to one row per key per window while
-        pressure occurs.
+        write is an upsert onto the current window's aggregate row; windows
+        older than the documented retention window are removed by the
+        rate-limited sweep that runs in the same write executor, so growth
+        is bounded by retention rather than by history.
         """
         if outcome not in _VALID_OUTCOMES:
             raise ValueError(
@@ -131,6 +166,11 @@ class _PressureMixin:
                 f"count must be a positive integer within SQLite range, got {count!r}"
             )
         from datetime import datetime, timezone
+
+        # Retention sweep: bounded, rate-limited to one run per window, and
+        # executed by the same write executor as the upsert that follows.
+        wall_seconds = int(datetime.now(timezone.utc).timestamp())
+        await self._sweep_expired_pressure_windows(wall_seconds)
 
         if unix_seconds is None:
             unix_seconds = int(datetime.now(timezone.utc).timestamp())

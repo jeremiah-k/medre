@@ -1,0 +1,330 @@
+"""Telemetry retention: bounded pressure windows and terminal bounds sweeps.
+
+Covers the write-path retention sweep for ``inbound_pressure_observations``
+and the ``medre storage sweep-telemetry`` maintenance sweep that bounds
+both telemetry tables. The sweep deletes only expired pressure windows and
+the bounds of terminal outbox generations; recent or non-terminal bounds
+and every delivery-evidence table are untouched.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import io
+import json
+import sqlite3
+import time
+from contextlib import closing, redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from medre.cli import main
+from medre.cli.exit_codes import EXIT_BUILD, EXIT_CONFIG
+from medre.core.storage.sqlite.storage import SQLiteStorage
+from medre.maintenance.telemetry_retention import (
+    ROUTE_RETRY_BOUNDS_RETENTION_SECONDS,
+    sweep_telemetry,
+)
+
+pytestmark = pytest.mark.usefixtures("isolated_config_env")
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _run_cli_exit(*args: str) -> tuple[int, str, str]:
+    """Run CLI expecting a SystemExit, returns (exit_code, stdout, stderr)."""
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    code: int = 0
+    try:
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            main(list(args))
+    except SystemExit as e:
+        code = e.code if isinstance(e.code, int) else 1
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
+async def _open_storage(tmp_path: Path) -> SQLiteStorage:
+    storage = SQLiteStorage(str(tmp_path / "telemetry.db"))
+    await storage.initialize()
+    return storage
+
+
+def _seed_delivery_state(db_path: Path, *, now: datetime) -> set[str]:
+    """Insert terminal and non-terminal outbox generations with bounds.
+
+    Returns the outbox ids, which double as role labels: ``old_terminal``,
+    ``recent_terminal``, and ``old_nonterminal``.
+    """
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute(
+            "INSERT INTO canonical_events (event_id, event_kind, schema_version,"
+            " timestamp, source_adapter, source_transport_id, created_at)"
+            " VALUES ('evt', 'message.created', 1, 't', 'source', 'sender', 't')"
+        )
+        rows = {
+            "old_terminal": (
+                "sent",
+                (
+                    now - timedelta(seconds=ROUTE_RETRY_BOUNDS_RETENTION_SECONDS * 2)
+                ).isoformat(),
+            ),
+            "recent_terminal": ("dead_lettered", now.isoformat()),
+            "old_nonterminal": (
+                "retry_wait",
+                (
+                    now - timedelta(seconds=ROUTE_RETRY_BOUNDS_RETENTION_SECONDS * 2)
+                ).isoformat(),
+            ),
+        }
+        for outbox_id, (status, created_at) in rows.items():
+            conn.execute(
+                "INSERT INTO delivery_outbox (outbox_id, event_id,"
+                " delivery_plan_id, target_adapter, status, created_at,"
+                " updated_at) VALUES (?, 'evt', ?, 'radio', ?, ?, ?)",
+                (outbox_id, f"plan-{outbox_id}", status, created_at, created_at),
+            )
+            conn.execute(
+                "INSERT INTO delivery_route_retry_bounds (outbox_id,"
+                " max_attempts, backoff_base, max_delay_seconds, jitter)"
+                " VALUES (?, 3, 1.0, 30.0, 1)",
+                (outbox_id,),
+            )
+        conn.commit()
+    return set(rows)
+
+
+def _remaining_bounds(db_path: Path) -> set[str]:
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        return {
+            row[0]
+            for row in conn.execute(
+                "SELECT outbox_id FROM delivery_route_retry_bounds"
+            ).fetchall()
+        }
+
+
+# ---------------------------------------------------------------------------
+# Write-path pressure retention
+# ---------------------------------------------------------------------------
+
+
+async def test_pressure_write_path_sweeps_expired_windows(
+    tmp_path: Path,
+) -> None:
+    """Windows older than the retention window are removed by the next
+    write; recent windows persist and keep aggregating."""
+    storage = await _open_storage(tmp_path)
+    now = int(time.time())
+    expired = now - 40 * 24 * 3600
+    try:
+        await storage.record_inbound_pressure("a", "rejected", unix_seconds=expired)
+        await storage.record_inbound_pressure("a", "rejected")
+        rows = await storage.list_inbound_pressure_observations()
+        # The sweep rate-limits itself to one run per window per handle:
+        # the backfilled expired row is still present until the handle's
+        # next window sweep.
+        assert [r["count"] for r in rows] == [1, 1]
+    finally:
+        await storage.close()
+
+    reopened = await _open_storage(tmp_path)
+    try:
+        await reopened.record_inbound_pressure("a", "rejected")
+        rows = await reopened.list_inbound_pressure_observations()
+        assert len(rows) == 1
+        assert rows[0]["count"] == 2
+        assert rows[0]["outcome"] == "rejected"
+    finally:
+        await reopened.close()
+
+
+# ---------------------------------------------------------------------------
+# Maintenance sweep
+# ---------------------------------------------------------------------------
+
+
+def test_sweep_bounds_pressure_and_terminal_bounds(tmp_path: Path) -> None:
+    """The sweep removes expired pressure windows and terminal-generation
+    bounds, keeps recent-terminal and non-terminal bounds, and leaves
+    delivery evidence untouched."""
+    now = datetime.now(timezone.utc)
+
+    async def _seed() -> None:
+        storage = SQLiteStorage(str(tmp_path / "sweep.db"))
+        await storage.initialize()
+        try:
+            expired = int((now - timedelta(seconds=40 * 24 * 3600)).timestamp())
+            await storage.record_inbound_pressure(
+                "matrix", "rejected", unix_seconds=expired
+            )
+            await storage.record_inbound_pressure("matrix", "deferred")
+        finally:
+            await storage.close()
+
+    asyncio.run(_seed())
+    db_path = tmp_path / "sweep.db"
+    _seed_delivery_state(db_path, now=now)
+
+    evidence_counts = {
+        "canonical_events": "SELECT COUNT(*) FROM canonical_events",
+        "delivery_outbox": "SELECT COUNT(*) FROM delivery_outbox",
+    }
+
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        counts_before = {
+            table: conn.execute(sql).fetchone()[0]
+            for table, sql in evidence_counts.items()
+        }
+
+    result = sweep_telemetry(str(db_path), now=now)
+
+    assert result["format"] == "medre-telemetry-sweep"
+    assert result["pressure_rows_removed"] == 1
+    assert result["route_retry_bounds_removed"] == 1
+    assert result["retention_seconds"] == {
+        "inbound_pressure_observations": 30 * 24 * 3600,
+        "delivery_route_retry_bounds": ROUTE_RETRY_BOUNDS_RETENTION_SECONDS,
+    }
+
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        windows = [
+            row[0]
+            for row in conn.execute(
+                "SELECT window_start FROM inbound_pressure_observations"
+            ).fetchall()
+        ]
+    cutoff_window = int(
+        (
+            (now - timedelta(seconds=ROUTE_RETRY_BOUNDS_RETENTION_SECONDS)).replace(
+                microsecond=0
+            )
+        ).timestamp()
+    )
+    assert all(window >= cutoff_window - 60 for window in windows)
+
+    # Terminal bounds: only the recent generation survives; the
+    # non-terminal generation keeps its bounds at any age.
+    assert _remaining_bounds(db_path) == {
+        "recent_terminal",
+        "old_nonterminal",
+    }
+
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        counts_after = {
+            table: conn.execute(sql).fetchone()[0]
+            for table, sql in evidence_counts.items()
+        }
+    assert counts_after == counts_before
+
+
+def test_sweep_on_store_without_telemetry_tables(tmp_path: Path) -> None:
+    """A predecessor catalog without the tables sweeps to zero, not an
+    error."""
+    db_path = tmp_path / "minimal.db"
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute("CREATE TABLE other (id INTEGER PRIMARY KEY)")
+        conn.commit()
+    result = sweep_telemetry(str(db_path), now=datetime.now(timezone.utc))
+    assert result["pressure_rows_removed"] == 0
+    assert result["route_retry_bounds_removed"] == 0
+
+
+def test_sweep_removes_only_expired_pressure_rows(tmp_path: Path) -> None:
+    """Repeated sweeps are idempotent and report zero after the first."""
+    now = datetime.now(timezone.utc)
+
+    async def _seed() -> None:
+        storage = SQLiteStorage(str(tmp_path / "idem.db"))
+        await storage.initialize()
+        try:
+            await storage.record_inbound_pressure(
+                "radio",
+                "timed_out",
+                unix_seconds=int((now - timedelta(seconds=40 * 24 * 3600)).timestamp()),
+            )
+            await storage.record_inbound_pressure("radio", "timed_out")
+        finally:
+            await storage.close()
+
+    asyncio.run(_seed())
+    db_path = str(tmp_path / "idem.db")
+    first = sweep_telemetry(db_path, now=now)
+    assert first["pressure_rows_removed"] == 1
+    second = sweep_telemetry(db_path, now=now)
+    assert second["pressure_rows_removed"] == 0
+    assert second["route_retry_bounds_removed"] == 0
+
+
+# ---------------------------------------------------------------------------
+# CLI surface
+# ---------------------------------------------------------------------------
+
+
+def test_cli_sweep_telemetry_requires_yes(tmp_path: Path) -> None:
+    """`medre storage sweep-telemetry` without --yes exits with config
+    error and removes nothing."""
+
+    async def _seed() -> Path:
+        storage = SQLiteStorage(str(tmp_path / "cli.db"))
+        await storage.initialize()
+        await storage.close()
+        return tmp_path / "cli.db"
+
+    db_path = asyncio.run(_seed())
+    code, stdout, stderr = _run_cli_exit(
+        "storage", "sweep-telemetry", "--storage-path", str(db_path)
+    )
+    assert code == EXIT_CONFIG
+    assert "--yes" in stderr
+    assert stdout == ""
+
+
+def test_cli_sweep_telemetry_reports_counts(tmp_path: Path) -> None:
+    """`medre storage sweep-telemetry --yes` prints the content-free
+    report."""
+    now = datetime.now(timezone.utc)
+
+    async def _seed() -> None:
+        storage = SQLiteStorage(str(tmp_path / "cli2.db"))
+        await storage.initialize()
+        try:
+            await storage.record_inbound_pressure(
+                "radio",
+                "overflow",
+                unix_seconds=int((now - timedelta(seconds=40 * 24 * 3600)).timestamp()),
+            )
+        finally:
+            await storage.close()
+
+    asyncio.run(_seed())
+    db_path = tmp_path / "cli2.db"
+    _seed_delivery_state(db_path, now=now)
+    code, stdout, stderr = _run_cli_exit(
+        "storage", "sweep-telemetry", "--storage-path", str(db_path), "--yes"
+    )
+    assert code == 0, stderr
+    report = json.loads(stdout)
+    assert report["format"] == "medre-telemetry-sweep"
+    assert report["pressure_rows_removed"] == 1
+    assert report["route_retry_bounds_removed"] == 1
+    assert _remaining_bounds(db_path) == {"recent_terminal", "old_nonterminal"}
+
+
+def test_cli_sweep_telemetry_refuses_missing_db(tmp_path: Path) -> None:
+    """`medre storage sweep-telemetry --yes` reports a missing database."""
+    code, stdout, stderr = _run_cli_exit(
+        "storage",
+        "sweep-telemetry",
+        "--storage-path",
+        str(tmp_path / "missing.db"),
+        "--yes",
+    )
+    assert code == EXIT_BUILD
+    assert stdout == ""
+    assert "existing sqlite database required" in stderr.lower()

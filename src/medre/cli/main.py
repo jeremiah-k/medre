@@ -1068,6 +1068,27 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
         help="Path to SQLite database (default: standard database path)",
     )
 
+    storage_sweep_p = storage_sub.add_parser(
+        "sweep-telemetry",
+        help=(
+            "Remove telemetry rows older than the documented retention "
+            "window (requires --yes)"
+        ),
+    )
+    storage_sweep_p.add_argument(
+        "--storage-path",
+        required=False,
+        default=None,
+        metavar="PATH",
+        help="Path to SQLite database (default: standard database path)",
+    )
+    storage_sweep_p.add_argument(
+        "--yes",
+        action="store_true",
+        default=False,
+        help="Confirm telemetry removal",
+    )
+
     storage_reset_p = storage_sub.add_parser(
         "reset", help="Delete storage database (destructive)"
     )
@@ -1700,11 +1721,15 @@ def main(argv: list[str] | None = None) -> None:
             _storage_retention_activate,
             _storage_retention_status,
             _storage_status,
+            _storage_sweep_telemetry,
         )
 
         if args.storage_command == "status":
             path = args.storage_path or str(resolve_paths().database_path)
             asyncio.run(_storage_status(path))
+        elif args.storage_command == "sweep-telemetry":
+            path = args.storage_path or str(resolve_paths().database_path)
+            _storage_sweep_telemetry(path, yes=args.yes)
         elif args.storage_command == "collect":
             path = args.storage_path or str(resolve_paths().database_path)
             asyncio.run(
