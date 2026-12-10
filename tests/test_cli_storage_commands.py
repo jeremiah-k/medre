@@ -1004,3 +1004,53 @@ def test_reset_backup_failure_preserves_database(tmp_path, monkeypatch):
         assert conn.execute("PRAGMA quick_check").fetchone() == ("ok",)
     finally:
         conn.close()
+
+
+def test_cli_storage_reset_backup_preserves_committed_wal_rows(
+    tmp_path: Path,
+) -> None:
+    """The reset snapshot carries committed WAL content, not just a valid file."""
+    db_path = _create_old_shape_db(tmp_path)
+    live = sqlite3.connect(str(db_path))
+    try:
+        live.execute("PRAGMA journal_mode=WAL")
+        live.execute(
+            "INSERT INTO canonical_events (event_id, event_kind, schema_version, "
+            "timestamp, source_adapter, source_transport_id, created_at) "
+            "VALUES ('e1', 'message', 1, 't', 'matrix', 'm1', 't')"
+        )
+        live.commit()
+        # The open connection keeps the committed frames in the source WAL.
+        assert (tmp_path / "old.db-wal").stat().st_size > 0
+
+        code, stdout, stderr = _run_cli_exit(
+            "storage",
+            "reset",
+            "--storage-path",
+            str(db_path),
+            "--backup",
+            "--stopped",
+            "--yes",
+        )
+        assert code == 0, stderr
+    finally:
+        live.close()
+
+    assert not db_path.exists()
+    backups = list(tmp_path.glob("old.bak-*.db"))
+    assert len(backups) == 1
+    check = sqlite3.connect(str(backups[0]))
+    try:
+        assert check.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        assert check.execute("SELECT event_id FROM canonical_events").fetchall() == [
+            ("e1",)
+        ]
+        assert (
+            check.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name='delivery_outbox'"
+            ).fetchone()
+            is not None
+        )
+    finally:
+        check.close()

@@ -264,3 +264,86 @@ def test_backup_refuses_destination_with_orphan_sidecar(tmp_path, suffix):
         create_online_backup(source, target)
     assert not target.exists()
     assert sidecar.read_bytes() == b"old evidence"
+
+
+def test_backup_cleans_up_a_staged_copy_when_verification_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure after the copy exists removes the staged file and its sidecars."""
+    from medre.maintenance import online_backup
+
+    source = tmp_path / "source.db"
+    db = sqlite3.connect(source)
+    db.execute("CREATE TABLE sample (id INTEGER)")
+    db.execute("INSERT INTO sample VALUES (1)")
+    db.commit()
+    db.close()
+    before = source.read_bytes()
+
+    def _refuse_verification(_path: Path) -> None:
+        raise OnlineBackupError("injected verification failure")
+
+    monkeypatch.setattr(online_backup, "_verify_sqlite_file", _refuse_verification)
+
+    target = tmp_path / "backup.db"
+    with pytest.raises(OnlineBackupError, match="injected verification failure"):
+        create_online_backup(source, target)
+
+    assert not target.exists()
+    assert [p.name for p in tmp_path.iterdir()] == ["source.db"]
+    assert source.read_bytes() == before
+
+
+def test_backup_refuses_a_source_locked_by_another_writer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An exclusively locked source is refused promptly instead of stalling."""
+    from medre.maintenance import online_backup
+
+    source = tmp_path / "source.db"
+    db = sqlite3.connect(source)
+    db.execute("CREATE TABLE sample (id INTEGER)")
+    db.commit()
+    db.close()
+
+    holder = sqlite3.connect(source, isolation_level=None)
+    try:
+        holder.execute("BEGIN EXCLUSIVE")
+        monkeypatch.setattr(online_backup, "_SOURCE_BUSY_TIMEOUT_SECONDS", 0.2)
+        target = tmp_path / "backup.db"
+        with pytest.raises(OnlineBackupError, match="not readable right now"):
+            create_online_backup(source, target)
+        assert not target.exists()
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+
+
+def test_publication_is_reported_even_when_staged_cleanup_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused staged-name removal never turns a published backup into a failure."""
+    source = tmp_path / "source.db"
+    db = sqlite3.connect(source)
+    db.execute("CREATE TABLE sample (id INTEGER)")
+    db.execute("INSERT INTO sample VALUES (7)")
+    db.commit()
+    db.close()
+
+    real_unlink = Path.unlink
+
+    def _refuse_staged_removal(self: Path, missing_ok: bool = False) -> None:
+        if self.name.startswith(".backup.db.medre-backup-"):
+            raise OSError("cleanup refused")
+        real_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _refuse_staged_removal)
+
+    target = tmp_path / "backup.db"
+    assert create_online_backup(source, target) == target.resolve()
+
+    check = sqlite3.connect(str(target))
+    try:
+        assert check.execute("SELECT id FROM sample").fetchall() == [(7,)]
+    finally:
+        check.close()
