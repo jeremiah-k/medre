@@ -2146,12 +2146,13 @@ first writes a verified SQLite backup of the core database with a
 `.bak-<timestamp>.db` suffix — the same copy `medre storage backup`
 creates, containing committed WAL content and passing integrity checks
 before publication — before deleting the original file set; the original
-WAL/SHM sidecars are deleted with the database. That backup is
-database-consistent, not a stopped-installation snapshot: native identity
+WAL/SHM/rollback-journal sidecars are deleted with the database. That
+backup is database-consistent, not a stopped-installation snapshot: native identity
 material, credentials, and transport-owned stores still require the
 stopped-state capture workflow. The reset refuses a SQLite file that
-carries no MEDRE schema stamp: magic bytes alone do not establish that the
-file is MEDRE storage. The command does
+carries no MEDRE schema stamp or whose incompatible catalog lacks
+recognizable canonical and delivery authority tables: magic bytes alone
+do not establish MEDRE ownership. The command does
 not start the runtime or create a new database (that happens on the next
 `medre run` or `medre smoke`).
 

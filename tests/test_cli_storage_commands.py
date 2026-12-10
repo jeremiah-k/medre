@@ -754,8 +754,17 @@ def test_cli_storage_reset_reports_partial_sidecar_deletion(
     """A sidecar deletion failure after the database is gone reports the
     partial outcome and names the recovery copy."""
     db_path = _create_old_shape_db(tmp_path)
-    (tmp_path / "old.db-wal").write_bytes(b"stale-wal")
+    # Inject the sidecar after SQLite has closed any platform-specific
+    # handles. A stale WAL created before the guard opens can be removed by
+    # SQLite itself, especially on Windows.
+    original_remove = os.remove
 
+    def remove_and_leave_sidecar(path):
+        original_remove(path)
+        if Path(path) == db_path:
+            (tmp_path / "old.db-wal").write_bytes(b"stale-wal")
+
+    monkeypatch.setattr(os, "remove", remove_and_leave_sidecar)
     original_unlink = Path.unlink
 
     def _refuse_sidecars(self: Path, missing_ok: bool = False) -> None:
@@ -950,3 +959,48 @@ def test_cli_storage_reset_refuses_non_sqlite(tmp_path: Path) -> None:
     assert code == EXIT_BUILD
     assert "magic bytes" in stderr.lower() or "not appear to contain" in stderr.lower()
     assert fake_file.exists()  # file must NOT be deleted
+
+
+def test_reset_refuses_stamp_without_medre_catalog(tmp_path):
+    path = tmp_path / "foreign.db"
+    from contextlib import closing
+
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript(
+            "CREATE TABLE _medre_schema_meta (key TEXT PRIMARY KEY, value TEXT); INSERT INTO _medre_schema_meta VALUES ('schema_version', '1'); CREATE TABLE unrelated (id INTEGER);"
+        )
+    code, _, err = _run_cli_exit(
+        "storage", "reset", "--storage-path", str(path), "--stopped", "--yes"
+    )
+    assert code == EXIT_BUILD
+    assert "unrecognized MEDRE catalog" in err
+    assert path.exists()
+
+
+def test_reset_backup_failure_preserves_database(tmp_path, monkeypatch):
+    from medre.maintenance import online_backup
+
+    db_path = _seed_fresh_db(tmp_path)
+
+    def fail_backup(*args):
+        raise online_backup.OnlineBackupError("injected backup failure")
+
+    monkeypatch.setattr(online_backup, "create_online_backup", fail_backup)
+    code, stdout, stderr = _run_cli_exit(
+        "storage",
+        "reset",
+        "--storage-path",
+        str(db_path),
+        "--stopped",
+        "--yes",
+        "--backup",
+    )
+    assert code == EXIT_BUILD
+    assert "injected backup failure" in stderr
+    assert "Deleted:" not in stdout
+    assert db_path.is_file()
+    conn = sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)
+    try:
+        assert conn.execute("PRAGMA quick_check").fetchone() == ("ok",)
+    finally:
+        conn.close()

@@ -24,6 +24,7 @@ from medre.core.storage.sqlite.catalog_assessment import (
     CatalogAssessment,
     CatalogCompatibility,
     assess_storage_catalog,
+    assess_catalog,
 )
 
 from .exit_codes import EXIT_BUILD, EXIT_CONFIG
@@ -222,13 +223,13 @@ async def _storage_reset(
     that MEDRE and every other database user are stopped. The command
     cannot verify that premise: the write reservation it takes before
     touching any file catches a writer that holds the lock at that moment,
-    and on POSIX is held across the deletion so no new writer can start in
-    between; it cannot establish that idle or read-only users have
-    stopped, and on Windows it is released immediately before the unlink
+    and on POSIX is held across deletion of the original file set. It
+    cannot establish that idle or read-only users have stopped, and on Windows it is released immediately before the unlink
     because that host cannot delete open files. Validates the SQLite
     header and the catalog assessment before deletion: an unrelated SQLite
-    database without a MEDRE schema stamp is refused, while an incompatible
-    but stamped MEDRE catalog remains the reset's recovery target. With
+    database without a MEDRE schema stamp or recognizable MEDRE catalog
+    is refused; an incompatible but identifiable MEDRE catalog remains
+    the reset's recovery target. With
     ``--backup`` the pre-deletion copy is a verified online SQLite snapshot
     containing committed WAL content — a database-consistent backup, not a
     stopped-installation snapshot — not a raw file copy.
@@ -272,43 +273,14 @@ async def _storage_reset(
         )
         sys.exit(EXIT_BUILD)
 
-    # Magic bytes only prove SQLite. The catalog assessment distinguishes an
-    # incompatible MEDRE database — the reset's recovery target, which
-    # carries the schema_version stamp — from an unrelated SQLite database
-    # this command must not delete. Empty new databases are MEDRE-adjacent
-    # by absence: no schema objects at all.
-    try:
-        assessment = assess_storage_catalog(str(resolved))
-    except Exception as exc:
-        print(f"Storage error: {exc}", file=sys.stderr)
-        sys.exit(EXIT_BUILD)
-    if assessment.classification is CatalogCompatibility.UNAVAILABLE:
-        print(
-            f"Error: the storage assessment could not read {resolved}"
-            f" ({assessment.detail}); refusing to delete a file whose"
-            " ownership cannot be established. Inspect it with"
-            " `medre storage status` first.",
-            file=sys.stderr,
-        )
-        sys.exit(EXIT_BUILD)
-    if (
-        assessment.classification is CatalogCompatibility.UNSUPPORTED
-        and assessment.stored_version is None
-    ):
-        print(
-            f"Error: {resolved} carries no MEDRE schema stamp"
-            f" ({assessment.detail}); it does not appear to be MEDRE"
-            " storage. Refusing to delete an unrelated SQLite database.",
-            file=sys.stderr,
-        )
-        sys.exit(EXIT_BUILD)
-
     # Reserve the writer lock without waiting, the way the stopped-state
     # snapshot capture does. Failure means a concurrent writer holds the
     # write reservation: deleting the files underneath it would send its
     # committed writes into unlinked inodes.
     try:
-        guard = sqlite3.connect(str(resolved), timeout=0, isolation_level=None)
+        guard = sqlite3.connect(
+            f"{resolved.as_uri()}?mode=rw", uri=True, timeout=0, isolation_level=None
+        )
     except sqlite3.Error as exc:
         print(f"Storage error: {exc}", file=sys.stderr)
         sys.exit(EXIT_BUILD)
@@ -329,9 +301,9 @@ async def _storage_reset(
         print(f"Storage error: {exc}", file=sys.stderr)
         sys.exit(EXIT_BUILD)
 
-    # Backup (if requested), then delete main DB and WAL/SHM sidecars while
-    # the write reservation is held, so no writer can start between the
-    # check and the deletion. Windows cannot unlink a file another handle
+    # Backup (if requested), then delete the original database file set
+    # while the reservation is held. This does not prevent another process
+    # creating a new database pathname. Windows cannot unlink a file another handle
     # keeps open, so there the reservation is released immediately before
     # deletion; the --stopped assertion and the refusal check above carry
     # the safety contract on that host.
@@ -351,6 +323,38 @@ async def _storage_reset(
 
     try:
         try:
+            # Inspect the same catalog snapshot protected by the writer
+            # reservation, not a separate connection that could go stale.
+            assessment = assess_catalog(guard, path=str(resolved))
+            if assessment.classification is CatalogCompatibility.UNAVAILABLE:
+                raise OSError("storage assessment unavailable; refusing deletion")
+            if assessment.classification not in {
+                CatalogCompatibility.CURRENT,
+                CatalogCompatibility.SUPPORTED_UPGRADE,
+            }:
+                if assessment.stored_version is None:
+                    raise OSError(
+                        "database carries no MEDRE schema stamp; refusing deletion"
+                    )
+
+                # A stamp by itself is not sufficient for an unknown catalog.
+                # Recognize the canonical and delivery authority tables before
+                # permitting an explicit destructive recovery operation.
+                def columns(table: str) -> set[str]:
+                    return {
+                        str(row[1])
+                        for row in guard.execute(f"PRAGMA table_info({table})")
+                    }
+
+                if not {"event_id", "event_kind", "source_adapter"} <= columns(
+                    "canonical_events"
+                ) or not any(
+                    {"event_id", "target_adapter"} <= columns(table)
+                    for table in ("delivery_receipts", "delivery_outbox")
+                ):
+                    raise OSError(
+                        "unrecognized MEDRE catalog; preserve the database and inspect it before manual recovery"
+                    )
             if backup:
                 from medre.maintenance.online_backup import (
                     OnlineBackupError,
@@ -372,9 +376,9 @@ async def _storage_reset(
             os.remove(resolved)
             print(f"Deleted: {resolved}")
             sidecar_failures: list[str] = []
-            for suffix in ("-wal", "-shm"):
+            for suffix in ("-wal", "-shm", "-journal"):
                 sidecar = resolved.with_name(resolved.name + suffix)
-                if sidecar.exists():
+                if sidecar.exists() or sidecar.is_symlink():
                     try:
                         sidecar.unlink()
                         print(f"Deleted: {sidecar}")

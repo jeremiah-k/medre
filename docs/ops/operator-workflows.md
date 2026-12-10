@@ -254,8 +254,9 @@ an incompatible schema.
    assertion is the operator's exclusion premise: the command cannot verify
    it. The reset additionally refuses while another writer holds the
    database's write lock at that moment and, on POSIX, holds the
-   reservation through the deletion so no new writer can start in between;
-   the check catches active writers only — it cannot prove idle or
+   reservation through deletion of the original file set; it does not
+   prevent another process from creating a new database at that pathname.
+   The check catches active writers only — it cannot prove idle or
    read-only users have stopped, and on Windows the reservation is
    released before the files are removed.
 
