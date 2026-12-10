@@ -84,9 +84,12 @@ by package updates.
 
 `adapters reset [SELECTION ...]` MUST restore only selected installed first-party
 adapters to built-in main sources. Without selections it MUST select all installed
-first-party adapters. It MUST remove only the `integration` extra and preserve
-other selected-adapter extras. Saved catalogs MUST remain unchanged; reset MUST
-NOT consult them. Unknown and community selections MUST fail before execution.
+first-party adapters except adapters pinned to an exact revision, and it MUST name
+the pinned adapters it skipped. Explicitly selecting a pinned adapter MUST fail
+before execution and direct the operator to unpin it or move the pin instead. It
+MUST remove only the `integration` extra and preserve other selected-adapter
+extras. Saved catalogs MUST remain unchanged; reset MUST NOT consult them. Unknown
+and community selections MUST fail before execution.
 
 `--include-core` MUST be accepted only with `adapters reset`. It MUST explicitly
 replace the saved core requirement with MEDRE's built-in main source, preserving
