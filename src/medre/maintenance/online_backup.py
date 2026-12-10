@@ -12,6 +12,10 @@ never overwritten or replaced, and a failed copy removes its staged file.
 This covers the core database only. Native identity material, adapter
 ledgers, and transport-owned stores are outside its scope; a complete
 stopped installation still requires the stopped-state snapshot workflow.
+
+Reading a WAL-mode source makes SQLite create its ``-shm`` and ``-wal``
+sidecars when they are absent, as a stopped database's are. The backup never
+deletes source sidecars, because another process may still own them.
 """
 
 from __future__ import annotations

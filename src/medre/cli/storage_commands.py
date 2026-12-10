@@ -196,7 +196,8 @@ def _storage_backup(storage_path: str, destination: str) -> None:
     overwritten. This is a database-consistent backup of the core database
     only — not a stopped-installation snapshot; native identities,
     credentials, and transport-owned stores need the stopped-state capture
-    workflow.
+    workflow. Reading a WAL-mode source can create its `-shm` and `-wal`
+    sidecars next to the source; the command never deletes source sidecars.
     """
     from medre.maintenance.online_backup import OnlineBackupError, create_online_backup
 

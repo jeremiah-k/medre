@@ -224,6 +224,10 @@ an incompatible schema.
    sqlite3 -readonly /private/medre-reset-backup/medre.sqlite 'PRAGMA integrity_check;'
    ```
 
+   Reading a WAL-mode source makes SQLite create its `-wal` and `-shm`
+   sidecars when they are absent, as a stopped database's are. The command
+   never deletes source sidecars.
+
    The equivalent manual copy, when you would rather not run the command:
 
    ```bash
