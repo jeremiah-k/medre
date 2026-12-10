@@ -57,17 +57,18 @@ def _verify_sqlite_file(path: Path) -> None:
 
 
 def _publish_exclusive(staged: Path, destination: Path) -> None:
-    """Move the staged file onto an absent destination without clobbering.
+    """Link the staged file onto an absent destination without clobbering.
 
     POSIX publishes through a hard link so an existing destination is
     refused atomically; Windows ``os.rename`` refuses every existing
-    destination on its own.
+    destination on its own. The staged name is removed by the caller's
+    cleanup rather than here, so a failure after publication can never be
+    reported as a failed backup.
     """
     if os.name == "nt":
         os.rename(staged, destination)
         return
     os.link(staged, destination)
-    os.unlink(staged)
 
 
 def _require_available_destination(source: Path, target: Path) -> None:
