@@ -291,7 +291,24 @@ async def _storage_reset(
 
     # Backup (if requested), then delete main DB and WAL/SHM sidecars while
     # the write reservation is held, so no writer can start between the
-    # check and the deletion.
+    # check and the deletion. Windows cannot unlink a file another handle
+    # keeps open, so there the reservation is released immediately before
+    # deletion; the --stopped assertion and the refusal check above carry
+    # the safety contract on that host.
+    release_guard_before_deletion = os.name == "nt"
+    guard_released = False
+
+    def _release_guard() -> None:
+        nonlocal guard_released
+        if guard_released:
+            return
+        guard_released = True
+        try:
+            guard.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        guard.close()
+
     try:
         try:
             if backup:
@@ -310,6 +327,8 @@ async def _storage_reset(
                 print(f"Backup: {backup_path}")
                 print("Integrity: ok")
 
+            if release_guard_before_deletion:
+                _release_guard()
             os.remove(resolved)
             print(f"Deleted: {resolved}")
             for suffix in ("-wal", "-shm"):
@@ -329,11 +348,7 @@ async def _storage_reset(
             print(f"Error: {exc}", file=sys.stderr)
             sys.exit(EXIT_BUILD)
     finally:
-        try:
-            guard.execute("ROLLBACK")
-        except sqlite3.Error:
-            pass
-        guard.close()
+        _release_guard()
 
 
 async def _storage_collect(
