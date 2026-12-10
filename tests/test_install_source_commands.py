@@ -595,7 +595,8 @@ def test_abbreviated_to_keeps_pin_commands_off_the_provider_path(monkeypatch):
     for arguments in (
         ["adapters", "--to", "main", "pin", "matrix"],
         ["adapters", "--t", "main", "pin", "matrix"],
+        ["adapters", "--", "pin", "matrix"],
     ):
         with pytest.raises(SystemExit):
             cli_main.main(arguments)
-    assert seen == [False, False]
+    assert seen == [False, False, False]

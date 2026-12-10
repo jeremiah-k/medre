@@ -1340,6 +1340,9 @@ def main(argv: list[str] | None = None) -> None:
         tail = iter(arguments[1:])
         value_options = ("--sources", "--config", "--pin", "--to")
         for value in tail:
+            if value == "--":
+                adapter_action = next(tail, None)
+                break
             if value in value_options or (
                 value.startswith("--")
                 and any(option.startswith(value) for option in value_options)
