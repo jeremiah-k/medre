@@ -381,16 +381,17 @@ abandoned unpublished development shapes.
 ### Normalized JSON shape assertions
 
 Smoke, drill, evidence, trace, and recover commands produce structured JSON
-output. Tests assert the normalized JSON shape using shared assertion
-helpers from `tests/helpers/assertions.py`.
+output. Tests assert the normalized shape inline, field by field, so a shape
+change surfaces as a test failure instead of a silent consumer; see
+`tests/test_smoke_cli.py` for the smoke report fields. Bridge and delivery
+tests share focused helpers in `tests/helpers/assertions.py` for receipt
+status, receipt target sets, and accounting counters:
 
 ```python
-from tests.helpers.assertions import assert_report_shape
+from tests.helpers.assertions import snap_value
 
-def test_smoke_report_json_shape(smoke_report):
-    assert_report_shape(smoke_report)
-    assert smoke_report["status"] == "passed"
-    assert smoke_report["evidence_level"] == "fake_bridge"
+def test_loop_prevented_once(accounting):
+    assert snap_value(accounting, "loop_prevented") == 1
 ```
 
 ### CLI test style
