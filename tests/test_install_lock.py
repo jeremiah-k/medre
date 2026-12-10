@@ -507,3 +507,21 @@ def test_shared_source_lock_survives_policy_replacement(tmp_path, monkeypatch):
                 pytest.fail("another mutation acquired the held lock")
     with source_state_lock(prefix):
         assert "x" in il.load_install_sources(environment=prefix)
+
+
+def test_locator_falls_back_to_its_own_checkout_manifest(monkeypatch):
+    """An editable install locates the manifest beside its source checkout."""
+    import importlib.resources as resources
+
+    class Missing:
+        def joinpath(self, *parts):
+            return self
+
+        def is_file(self):
+            return False
+
+    monkeypatch.setattr(resources, "files", lambda package: Missing())
+    path = il.locate_compatibility_manifest()
+    assert path is not None
+    assert Path(path).is_file()
+    assert Path(path).name == "adapter-compatibility.json"
