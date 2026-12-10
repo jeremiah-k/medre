@@ -26,6 +26,11 @@ __all__ = ["OnlineBackupError", "create_online_backup"]
 _SQLITE_MAGIC = b"SQLite format 3\x00"
 _SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
 
+#: How long the source must answer a read before the copy starts. SQLite's
+#: backup API retries a busy or locked source without a bound, so a process
+#: holding an exclusive lock would otherwise stall the command indefinitely.
+_SOURCE_BUSY_TIMEOUT_SECONDS = 5.0
+
 
 class OnlineBackupError(RuntimeError):
     """Refusal or failure raised while creating an online backup."""
@@ -69,6 +74,28 @@ def _publish_exclusive(staged: Path, destination: Path) -> None:
         os.rename(staged, destination)
         return
     os.link(staged, destination)
+
+
+def _open_readable_source(source: Path) -> sqlite3.Connection:
+    """Open the source read-only and prove that it answers right now.
+
+    The backup API retries a busy or locked source without a bound, so this
+    probe turns "another process holds an exclusive lock" into a prompt
+    refusal instead of an indefinite wait. A writer that takes the lock after
+    the probe still makes the copy wait.
+    """
+    reader = sqlite3.connect(
+        f"{source.as_uri()}?mode=ro", uri=True, timeout=_SOURCE_BUSY_TIMEOUT_SECONDS
+    )
+    try:
+        reader.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+    except sqlite3.Error as exc:
+        reader.close()
+        raise OnlineBackupError(
+            f"source database is not readable right now ({exc}); stop the "
+            "writer holding it and retry"
+        ) from exc
+    return reader
 
 
 def _require_available_destination(source: Path, target: Path) -> None:
@@ -124,7 +151,7 @@ def create_online_backup(
         )
         staged = Path(staged_name)
         os.close(descriptor)
-        reader = sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)
+        reader = _open_readable_source(source)
         try:
             writer = sqlite3.connect(str(staged))
             try:
