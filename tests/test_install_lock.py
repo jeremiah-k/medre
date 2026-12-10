@@ -1,17 +1,20 @@
 # medre-test-tier: compatibility
-"""The install source lockfile records what adapter sources resolved to.
+"""The install source policy records what adapter sources resolve to.
 
-A missing lockfile means resolve-on-next-install; an untrustworthy one is an
-error, never a guess. Stored URLs carry no credentials, and the manifest
-agreement is information only — it never blocks an operation.
+The policy is intent; the receipt and installed metadata are evidence. A
+missing file means resolve-on-next-install; an untrustworthy one is an error,
+never a guess. Stored URLs carry no credentials, pins resolve to full
+commits, and manifest agreement is information only — it never blocks an
+operation.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -20,7 +23,6 @@ from medre.tool_management import ToolManagementError
 
 SHA_A = "42697444c6cda37c180a86b7bf8a6566236a0cb3"
 SHA_B = "a732d854bb9b94bdf26cb178d3abbddce8bb21d4"
-LOCKFILE = {"version": 1, "sources": {}}
 
 
 @pytest.fixture
@@ -29,9 +31,12 @@ def home(tmp_path, monkeypatch):
     return tmp_path
 
 
-def write_lockfile(path: Path, sources: dict) -> Path:
+def write_policy(path: Path, sources: dict, environment: str | None = None) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"version": 1, "sources": sources}))
+    document = {"version": 1, "sources": sources}
+    if environment is not None:
+        document["environment"] = environment
+    path.write_text(json.dumps(document))
     return path
 
 
@@ -40,7 +45,7 @@ def write_lockfile(path: Path, sources: dict) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def test_missing_lockfile_is_resolve_on_install(home):
+def test_missing_policy_is_resolve_on_install(home):
     assert il.load_install_sources() == {}
     assert il.lockfile_path() == home / "state" / "install-sources.json"
 
@@ -66,10 +71,8 @@ def test_round_trip_preserves_every_recorded_fact(home):
     )
     document = json.loads(il.lockfile_path().read_text())
     assert document["version"] == 1
-    assert set(document["sources"]) == {
-        "medre-adapter-lxmf",
-        "medre-adapter-matrix",
-    }
+    assert document["environment"] == il.environment_identity()
+    assert set(document["sources"]) == {"medre-adapter-lxmf", "medre-adapter-matrix"}
     records = il.load_install_sources()
     assert records["medre-adapter-matrix"] == il.InstallSource(
         il.TRACK,
@@ -81,6 +84,23 @@ def test_round_trip_preserves_every_recorded_fact(home):
     assert records["medre-adapter-lxmf"].mode == il.PINNED
 
 
+def test_policy_is_scoped_to_one_tool_environment(home, tmp_path):
+    il.save_install_sources(
+        {
+            "medre-adapter-matrix": il.InstallSource(
+                il.TRACK, "https://example.com/matrix.git", "main", SHA_A
+            )
+        },
+        environment=tmp_path / "other-env",
+    )
+    stored = json.loads(il.lockfile_path().read_text())
+    assert stored["environment"] == str((tmp_path / "other-env").resolve())
+    # Another environment's policy is not this one's, and is never enforced here.
+    assert il.load_install_sources(environment=tmp_path / "this-env") == {}
+    records = il.load_install_sources(environment=tmp_path / "other-env")
+    assert records["medre-adapter-matrix"].resolved == SHA_A
+
+
 @pytest.mark.parametrize(
     "document",
     [
@@ -89,14 +109,16 @@ def test_round_trip_preserves_every_recorded_fact(home):
         '{"sources": {}}',
         '{"version": 1}',
         '{"version": 1, "sources": [], "extra": 1}',
-        '{"version": 1, "sources": {"matrix": {"mode": "yolo", "url": "u", "ref": "main"}}}',
-        '{"version": 1, "sources": {"matrix": {"mode": "track", "url": "u", "ref": "main", "resolved": "abc"}}}',
-        '{"version": 1, "sources": {"matrix": {"mode": "track", "url": "u", "ref": "main", "resolved_at": "yesterday"}}}',
-        '{"version": 1, "sources": {"matrix": {"mode": "pinned", "url": "u", "ref": null}}}',
-        '{"version": 1, "sources": {"matrix": 7}}',
+        '{"version": 1, "environment": "e", "sources": {"matrix": {"mode": "yolo", "url": "u", "ref": "main"}}}',
+        '{"version": 1, "environment": "e", "sources": {"matrix": {"mode": "track", "url": "u", "ref": "", "resolved": "abc"}}}',
+        '{"version": 1, "environment": "e", "sources": {"matrix": {"mode": "track", "url": "u", "ref": "main", "resolved": "abc"}}}',
+        '{"version": 1, "environment": "e", "sources": {"matrix": {"mode": "track", "url": "u", "ref": "main", "resolved_at": "yesterday"}}}',
+        '{"version": 1, "environment": "e", "sources": {"matrix": {"mode": "pinned", "url": "u", "ref": null}}}',
+        '{"version": 1, "environment": "e", "sources": {"matrix": 7}}',
     ],
 )
-def test_untrustworthy_lockfiles_fail_closed(home, document):
+def test_untrustworthy_policies_fail_closed(home, monkeypatch, document):
+    monkeypatch.setattr(il, "environment_identity", lambda prefix=None: "e")
     path = il.lockfile_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(document)
@@ -104,7 +126,7 @@ def test_untrustworthy_lockfiles_fail_closed(home, document):
         il.load_install_sources()
 
 
-def test_unreadable_lockfile_is_an_error_not_a_guess(home, monkeypatch):
+def test_unreadable_policy_is_an_error_not_a_guess(home):
     path = il.lockfile_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"\xff\xfe not utf-8")
@@ -113,9 +135,10 @@ def test_unreadable_lockfile_is_an_error_not_a_guess(home, monkeypatch):
 
 
 def test_record_keys_are_normalized(home):
-    write_lockfile(
+    write_policy(
         il.lockfile_path(),
         {"Medre_Adapter.Matrix": {"mode": "track", "url": "u", "ref": "main"}},
+        environment=il.environment_identity(),
     )
     assert list(il.load_install_sources()) == ["medre-adapter-matrix"]
 
@@ -146,28 +169,6 @@ def test_record_installed_redacts_credentials_and_stamps_the_instant(home):
     assert "secret" not in stored and "hidden" not in stored
 
 
-def test_mode_transitions_keep_the_recorded_revision(home):
-    records = il.record_installed(
-        {},
-        "medre-adapter-matrix",
-        mode=il.TRACK,
-        url="https://example.com/matrix.git",
-        ref="main",
-        resolved=SHA_A,
-    )
-    records = il.set_source_mode(records, "medre-adapter-matrix", il.PINNED)
-    assert records["medre-adapter-matrix"].mode == il.PINNED
-    assert records["medre-adapter-matrix"].ref == "main"
-    assert records["medre-adapter-matrix"].resolved == SHA_A
-    records = il.set_source_mode(records, "medre-adapter-matrix", il.TRACK)
-    assert records["medre-adapter-matrix"].mode == il.TRACK
-
-
-def test_mode_transitions_require_a_record(home):
-    with pytest.raises(ToolManagementError, match="No recorded install source"):
-        il.set_source_mode({}, "medre-adapter-matrix", il.PINNED)
-
-
 def test_remove_reverts_to_resolve_on_install(home):
     records = il.record_installed(
         {},
@@ -182,58 +183,123 @@ def test_remove_reverts_to_resolve_on_install(home):
     assert il.lockfile_path().exists()
 
 
-# ---------------------------------------------------------------------------
-# Installed Git artifacts
-# ---------------------------------------------------------------------------
-
-
-def test_receipt_artifacts_carry_url_ref_and_resolved_commit(tmp_path):
-    (tmp_path / "uv-receipt.toml").write_text(
-        "[tool]\n"
-        "requirements = [\n"
-        f'    {{ name = "medre", git = "https://example.com/core.git?rev=main#{"a" * 40}" }},\n'
-        f'    {{ name = "medre-adapter-matrix", git = "https://example.com/matrix.git?rev=main#{SHA_A}" }},\n'
-        '    { name = "indexed-adapter", specifier = "==1.2" },\n'
-        "]\n"
-        'entrypoints = [ { name = "medre", from = "medre" } ]\n'
-    )
-    artifacts = il.installed_sources(
-        ["medre-adapter-matrix", "indexed-adapter"], prefix=tmp_path
-    )
-    assert set(artifacts) == {"medre-adapter-matrix"}
-    artifact = artifacts["medre-adapter-matrix"]
-    assert artifact.url == "https://example.com/matrix.git"
-    assert artifact.ref == "main"
-    assert artifact.resolved == SHA_A
-
-
-def test_metadata_artifacts_read_direct_url_information(monkeypatch):
-    import importlib.metadata
-
-    direct = json.dumps(
-        {
-            "url": "https://example.com/matrix.git",
-            "vcs_info": {
-                "vcs": "git",
-                "requested_revision": "main",
-                "commit": SHA_A,
-            },
-        }
-    )
-
-    def distributions():
-        yield SimpleNamespace(
-            metadata={"Name": "medre-adapter-matrix"},
-            read_text=lambda name: direct if name == "direct_url.json" else None,
+def test_policy_lock_serializes_mutations(home):
+    with il.policy_lock():
+        # A second exclusive lock in the same process would block; the happy
+        # path is that mutations run one at a time and leave the file intact.
+        il.save_install_sources(
+            {
+                "medre-adapter-matrix": il.InstallSource(
+                    il.TRACK, "https://example.com/matrix.git", "main", SHA_A
+                )
+            }
         )
-        yield SimpleNamespace(
-            metadata={"Name": "indexed-adapter"}, read_text=lambda name: None
-        )
+    assert il.load_install_sources()["medre-adapter-matrix"].resolved == SHA_A
 
-    monkeypatch.setattr(importlib.metadata, "distributions", distributions)
-    artifacts = il.installed_sources(["medre-adapter-matrix", "indexed-adapter"])
-    assert artifacts["medre-adapter-matrix"].resolved == SHA_A
-    assert artifacts["medre-adapter-matrix"].ref == "main"
+
+# ---------------------------------------------------------------------------
+# Git ref resolution
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def git_repo(tmp_path):
+    if shutil.which("git") is None:
+        pytest.skip("Ref resolution requires Git")
+    path = tmp_path / "medre-adapter-matrix"
+    path.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=path, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "fixture@example.invalid"], cwd=path, check=True
+    )
+    subprocess.run(["git", "config", "user.name", "fixture"], cwd=path, check=True)
+    (path / "pyproject.toml").write_text('[project]\nname = "x"\nversion = "1"\n')
+    subprocess.run(["git", "add", "."], cwd=path, check=True)
+    subprocess.run(
+        ["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "one"],
+        cwd=path,
+        check=True,
+    )
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=path, check=True, text=True, capture_output=True
+    ).stdout.strip()
+    subprocess.run(["git", "tag", "v1.0"], cwd=path, check=True)
+    return path, head
+
+
+def test_resolve_ref_passes_full_commits_through(git_repo):
+    path, head = git_repo
+    assert il.resolve_ref(path.as_uri(), head) == head
+
+
+def test_resolve_ref_resolves_a_branch_to_its_head(git_repo):
+    path, head = git_repo
+    assert il.resolve_ref(path.as_uri(), "main") == head
+
+
+def test_resolve_ref_resolves_a_tag_to_its_commit(git_repo):
+    path, head = git_repo
+    assert il.resolve_ref(path.as_uri(), "v1.0") == head
+
+
+def test_resolve_ref_resolves_the_default_branch(git_repo):
+    path, head = git_repo
+    assert il.resolve_ref(path.as_uri(), None) == head
+
+
+def test_resolve_ref_fails_closed_for_unknown_refs(git_repo):
+    path, _ = git_repo
+    with pytest.raises(ToolManagementError, match="does not resolve"):
+        il.resolve_ref(path.as_uri(), "v9.9")
+
+
+# ---------------------------------------------------------------------------
+# Reconciliation and agreement
+# ---------------------------------------------------------------------------
+
+
+def _artifact(ref, resolved):
+    return il.InstalledArtifact("https://example.com/matrix.git", ref, resolved)
+
+
+def test_policy_state_reports_agreement_and_contradiction():
+    record = il.InstallSource(
+        il.PINNED, "https://example.com/matrix.git", SHA_A, SHA_A
+    )
+    assert il.policy_state(record, _artifact(SHA_A, SHA_A)) == "current"
+    assert il.policy_state(record, _artifact(SHA_A, SHA_B)) == "stale"
+    moved = il.InstallSource(
+        il.TRACK, "https://example.com/matrix.git", "main", SHA_A
+    )
+    assert il.policy_state(moved, _artifact("main", SHA_B)) == "stale"
+
+
+def test_policy_state_is_unknown_without_something_to_compare():
+    record = il.InstallSource(il.TRACK, "https://example.com/matrix.git", "main", SHA_A)
+    assert il.policy_state(record, None) == "unknown"
+    assert il.policy_state(None, _artifact("main", SHA_A)) == "unknown"
+    assert il.policy_state(record, _artifact("main", None)) == "unknown"
+
+
+def test_a_pin_recorded_as_a_moving_ref_is_stale():
+    record = il.InstallSource(il.PINNED, "https://example.com/matrix.git", "v1", "1")
+    assert il.policy_state(record, _artifact("v1", "1")) == "stale"
+
+
+def test_immutable_refs_are_full_commits():
+    assert il.is_immutable_ref(SHA_A)
+    assert not il.is_immutable_ref("main")
+    assert not il.is_immutable_ref("v1.2.0")
+    assert not il.is_immutable_ref(None)
+
+
+def test_age_label_reports_elapsed_time():
+    now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=timezone.utc)
+    assert il.age_label(None) == "unknown"
+    assert il.age_label("2026-12-10T11:30:00Z", now=now) == "30m"
+    assert il.age_label("2026-12-09T12:00:00Z", now=now) == "1d"
+    assert il.age_label("2026-12-10T10:00:00Z", now=now) == "2h"
+    assert il.age_label("garbage", now=now) == "unknown"
 
 
 # ---------------------------------------------------------------------------
@@ -260,9 +326,9 @@ def manifest(tmp_path, monkeypatch):
     return path
 
 
-def test_agreement_reports_match_and_differ_but_never_blocks(manifest):
+def test_agreement_reports_match_and_different_but_never_blocks(manifest):
     assert il.manifest_agreement(SHA_A, "medre-adapter-matrix") == "match"
-    assert il.manifest_agreement(SHA_B, "medre-adapter-matrix") == "differ"
+    assert il.manifest_agreement(SHA_B, "medre-adapter-matrix") == "different"
     assert il.manifest_agreement(SHA_A.lower(), "medre-adapter-matrix") == "match"
 
 
@@ -277,17 +343,51 @@ def test_agreement_is_unknown_without_a_manifest(tmp_path, monkeypatch):
     assert il.qualified_revisions() == {}
 
 
-def test_immutable_refs_are_full_commits():
-    assert il.is_immutable_ref(SHA_A)
-    assert not il.is_immutable_ref("main")
-    assert not il.is_immutable_ref("v1.2.0")
-    assert not il.is_immutable_ref(None)
+def test_receipt_artifacts_carry_url_ref_and_resolved_commit(tmp_path):
+    (tmp_path / "uv-receipt.toml").write_text(
+        "[tool]\n"
+        "requirements = [\n"
+        f'    {{ name = "medre", git = "https://example.com/core.git?rev=main#{"a" * 40}" }},\n'
+        f'    {{ name = "medre-adapter-matrix", git = "https://example.com/matrix.git?rev=main#{SHA_A}" }},\n'
+        '    { name = "indexed-adapter", specifier = "==1.2" },\n'
+        "]\n"
+        'entrypoints = [ { name = "medre", from = "medre" } ]\n'
+    )
+    artifacts = il.installed_sources(
+        ["medre-adapter-matrix", "indexed-adapter"], prefix=tmp_path
+    )
+    assert set(artifacts) == {"medre-adapter-matrix"}
+    artifact = artifacts["medre-adapter-matrix"]
+    assert artifact.url == "https://example.com/matrix.git"
+    assert artifact.ref == "main"
+    assert artifact.resolved == SHA_A
 
 
-def test_age_label_reports_elapsed_time():
-    now = datetime(2026, 12, 10, 12, 0, 0, tzinfo=timezone.utc)
-    assert il.age_label(None) == "unknown"
-    assert il.age_label("2026-12-10T11:30:00Z", now=now) == "30m"
-    assert il.age_label("2026-12-09T12:00:00Z", now=now) == "1d"
-    assert il.age_label("2026-12-10T10:00:00Z", now=now) == "2h"
-    assert il.age_label("garbage", now=now) == "unknown"
+def test_metadata_artifacts_read_direct_url_information(monkeypatch):
+    import importlib.metadata
+    from types import SimpleNamespace
+
+    direct = json.dumps(
+        {
+            "url": "https://example.com/matrix.git",
+            "vcs_info": {
+                "vcs": "git",
+                "requested_revision": "main",
+                "commit": SHA_A,
+            },
+        }
+    )
+
+    def distributions():
+        yield SimpleNamespace(
+            metadata={"Name": "medre-adapter-matrix"},
+            read_text=lambda name: direct if name == "direct_url.json" else None,
+        )
+        yield SimpleNamespace(
+            metadata={"Name": "indexed-adapter"}, read_text=lambda name: None
+        )
+
+    monkeypatch.setattr(importlib.metadata, "distributions", distributions)
+    artifacts = il.installed_sources(["medre-adapter-matrix", "indexed-adapter"])
+    assert artifacts["medre-adapter-matrix"].resolved == SHA_A
+    assert artifacts["medre-adapter-matrix"].ref == "main"

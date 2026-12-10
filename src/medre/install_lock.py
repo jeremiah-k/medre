@@ -1,21 +1,27 @@
-"""Operator-state lockfile recording what adapter install sources resolved to.
+"""Operator-state policy recording what adapter install sources resolve to.
 
 Every adapter install and update resolves a requested Git ref to an exact
-commit. This module records that resolution per source in MEDRE's state
-directory — never in a repository — so the question "what is installed" has
-an answer. Two modes exist:
+commit. This module keeps the operator's per-source policy — mode, requested
+ref, and what the last managed operation resolved — in MEDRE's state
+directory, never in a repository. The policy is intent, not evidence: the uv
+receipt and the installed distribution metadata are what actually ran, and
+every reader compares the policy against that evidence instead of trusting
+either side.
 
-- ``track`` resolves the recorded ``ref`` at install/update time and records
-  what it resolved. This is the default and matches the historical behavior.
-- ``pinned`` installs exactly ``ref`` and never advances without an explicit
-  command.
+Two modes exist:
 
-A missing lockfile means "resolve on the next install": the file is the only
-record of what is installed, and deleting it reverts to resolve-on-install.
-An unreadable or malformed lockfile is an error, never silently ignored — a
-pinned source must not be guessed. The file stores no credentials: source
-URLs are redacted before they are written, so the lockfile itself is safe to
-share in a support bundle.
+- ``track`` (the default) resolves the recorded ref at install/update time.
+  This is the historical behavior, made legible by recording the resolution.
+- ``pinned`` installs exactly one resolved commit. MEDRE resolves a branch or
+  tag once, writes the full commit into the uv request, and verifies the
+  installed commit afterwards — the enforcement lives in the installer
+  request, not only in the policy file.
+
+The policy is scoped to one tool environment and mutations to it are
+serialized. A missing file means "resolve on the next install": deleting it
+reverts to resolve-on-install. An unreadable or malformed file is an error,
+never silently ignored — a pinned source must not be guessed. URLs are
+redacted before they are written, so the policy file carries no credentials.
 """
 
 from __future__ import annotations
@@ -23,8 +29,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
+import sys
 import tempfile
 from collections.abc import Collection, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from importlib.resources.abc import Traversable
@@ -49,9 +58,11 @@ __all__ = [
     "locate_compatibility_manifest",
     "lockfile_path",
     "manifest_agreement",
+    "policy_lock",
     "qualified_revisions",
     "record_installed",
     "remove_install_source",
+    "resolve_ref",
     "save_install_sources",
     "set_source_mode",
     "short_commit",
@@ -71,7 +82,7 @@ _PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _now() -> str:
-    """One UTC instant in the lockfile's stored format."""
+    """One UTC instant in the policy file's stored format."""
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -100,8 +111,13 @@ def age_label(resolved_at: str | None, *, now: datetime | None = None) -> str:
     return "0m"
 
 
+def is_immutable_ref(ref: str | None) -> bool:
+    """A full commit SHA never moves; branches, tags and HEAD can."""
+    return ref is not None and _COMMIT_RE.fullmatch(ref) is not None
+
+
 # ---------------------------------------------------------------------------
-# Lockfile document
+# Policy file
 # ---------------------------------------------------------------------------
 
 
@@ -110,11 +126,12 @@ class InstallSource:
     """One recorded adapter install source and what it last resolved to.
 
     ``url`` is a display form: credentials are redacted before the record is
-    written, so every reader of the lockfile is automatically credential-free.
-    ``ref`` is the requested revision; ``None`` means the source installs the
-    repository's default branch without naming it. ``resolved`` is the full
-    commit that request last resolved to, ``None`` when the operation completed
-    without an observable commit.
+    written, so every reader of the policy file is automatically
+    credential-free. ``ref`` is the revision this policy enforces — for a
+    pinned source, the exact commit written into the uv request; ``None``
+    means the source installs the repository's default branch without naming
+    it. ``resolved`` is the full commit that request last resolved to,
+    ``None`` when the operation completed without an observable commit.
     """
 
     mode: str
@@ -134,23 +151,52 @@ class InstallSource:
         }
 
 
-def is_immutable_ref(ref: str | None) -> bool:
-    """A full commit SHA never moves; branches and tags can."""
-    return ref is not None and _COMMIT_RE.fullmatch(ref) is not None
+def environment_identity(prefix: Path | None = None) -> str:
+    """Identify the tool environment a policy applies to."""
+    return str((prefix or Path(sys.prefix)).resolve())
 
 
 def lockfile_path(path: Path | None = None) -> Path:
-    """Resolve the lockfile inside MEDRE's operator state directory."""
+    """Resolve the policy file inside MEDRE's operator state directory."""
     return path if path is not None else resolve().state_dir / LOCKFILE_FILENAME
 
 
-def load_install_sources(path: Path | None = None) -> dict[str, InstallSource]:
-    """Read the lockfile; a missing file is an empty record, never a guess.
+@contextmanager
+def policy_lock(path: Path | None = None, *, exclusive: bool = True):
+    """Serialize policy mutations across processes.
+
+    Reads share the file; a load-modify-save mutation holds an exclusive lock
+    so concurrent managed operations cannot interleave and lose a record.
+    Windows source-state mutations are unsupported, so the lock is a no-op
+    where it cannot exist.
+    """
+    target = lockfile_path(path)
+    if sys.platform == "win32" or not exclusive:
+        yield
+        return
+    import fcntl
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(target, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
+
+
+def load_install_sources(
+    path: Path | None = None, *, environment: Path | None = None
+) -> dict[str, InstallSource]:
+    """Read this environment's policy; a missing or foreign file is no policy.
 
     A file that exists but cannot be trusted — unreadable, non-JSON, unknown
     version, unknown keys, or a malformed record — is an error. Silently
     treating it as absent would let an install advance a pinned source, which
-    no operation may do.
+    no operation may do. A file written for another tool environment is not
+    this environment's policy and is reported as absent here; the evidence in
+    the receipt and installed metadata remains the truth either way.
     """
     target = lockfile_path(path)
     try:
@@ -159,25 +205,29 @@ def load_install_sources(path: Path | None = None) -> dict[str, InstallSource]:
         return {}
     except (OSError, UnicodeError):
         raise ToolManagementError(
-            f"Cannot read the install source lockfile: {target}"
+            f"Cannot read the install source policy file: {target}"
         ) from None
+    if not text.strip():
+        return {}  # the serialized-mutation lock created the file; no policy yet
     try:
         document = json.loads(text)
     except ValueError:
         raise ToolManagementError(
-            f"Corrupt install source lockfile: {target}. Repair or delete it; "
-            "a pinned adapter source must never be guessed."
+            f"Corrupt install source policy file: {target}. Repair or delete "
+            "it; a pinned adapter source must never be guessed."
         ) from None
     if (
         not isinstance(document, dict)
-        or document.keys() - {"version", "sources"}
+        or document.keys() - {"version", "environment", "sources"}
         or document.get("version") != LOCKFILE_VERSION
         or not isinstance(document.get("sources"), dict)
     ):
         raise ToolManagementError(
-            f"Unsupported install source lockfile: {target}. Expected version "
+            f"Unsupported install source policy file: {target}. Expected version "
             f"{LOCKFILE_VERSION} with a 'sources' mapping; repair or delete the file."
         )
+    if document.get("environment") != environment_identity(environment):
+        return {}
     sources: dict[str, InstallSource] = {}
     for name, raw in document["sources"].items():
         if (
@@ -195,7 +245,8 @@ def load_install_sources(path: Path | None = None) -> dict[str, InstallSource]:
             mode not in _MODES
             or not isinstance(url, str)
             or not isinstance(ref, (str, type(None)))
-            or mode == PINNED and not isinstance(ref, str)
+            or mode == PINNED
+            and not isinstance(ref, str)
             or isinstance(ref, str)
             and (not ref or any(c.isspace() or ord(c) < 32 for c in ref))
             or resolved is not None
@@ -218,12 +269,16 @@ def load_install_sources(path: Path | None = None) -> dict[str, InstallSource]:
 
 
 def save_install_sources(
-    sources: Mapping[str, InstallSource], path: Path | None = None
+    sources: Mapping[str, InstallSource],
+    path: Path | None = None,
+    *,
+    environment: Path | None = None,
 ) -> Path:
-    """Write the lockfile atomically; the previous file survives a failure."""
+    """Write this environment's policy atomically; a failure preserves the old file."""
     target = lockfile_path(path)
     document = {
         "version": LOCKFILE_VERSION,
+        "environment": environment_identity(environment),
         "sources": {name: sources[name].as_document() for name in sorted(sources)},
     }
     try:
@@ -241,7 +296,7 @@ def save_install_sources(
             raise
     except OSError as exc:
         raise ToolManagementError(
-            f"Cannot write the install source lockfile at {target}: {exc}"
+            f"Cannot write the install source policy file at {target}: {exc}"
         ) from None
     return target
 
@@ -264,13 +319,16 @@ def record_installed(
     if mode not in _MODES:
         raise ToolManagementError(f"Unsupported install source mode: {mode!r}")
     record = InstallSource(mode, redact_source(url), ref, resolved, _now())
-    return {**{key: value for key, value in sources.items() if key != name}, name: record}
+    return {
+        **{key: value for key, value in sources.items() if key != name},
+        name: record,
+    }
 
 
 def set_source_mode(
     sources: Mapping[str, InstallSource], name: str, mode: str
 ) -> dict[str, InstallSource]:
-    """Switch an existing record between track and pinned without reinstalling."""
+    """Switch an existing record between track and pinned."""
     if mode not in _MODES:
         raise ToolManagementError(f"Unsupported install source mode: {mode!r}")
     key = package_name(name)
@@ -291,8 +349,55 @@ def remove_install_source(
 
 
 # ---------------------------------------------------------------------------
-# Installed Git sources, read from disk without importing provider code
+# Git ref resolution and installed artifacts
 # ---------------------------------------------------------------------------
+
+
+def resolve_ref(url: str, ref: str | None) -> str:
+    """Resolve a branch or tag to the full commit a pin must enforce.
+
+    A full SHA passes through unchanged. Anything else is resolved exactly
+    once against the remote with ``git ls-remote`` — a tag prefers its peeled
+    commit so annotated tags pin the commit, not the tag object. Resolution
+    failure is an error: a pin that cannot name its commit is not a pin.
+    """
+    if is_immutable_ref(ref):
+        return ref
+    if not ref:
+        patterns = ["HEAD"]
+    elif "/" in ref:
+        patterns = [ref, f"refs/tags/{ref}^{{}}", f"refs/heads/{ref}"]
+    else:
+        patterns = [f"refs/tags/{ref}^{{}}", f"refs/tags/{ref}", f"refs/heads/{ref}"]
+    try:
+        result = subprocess.run(
+            ["git", "ls-remote", url, *patterns],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ToolManagementError(
+            f"Cannot resolve Git ref {ref!r} in {redact_source(url)}: {exc}"
+        ) from None
+    if result.returncode:
+        raise ToolManagementError(
+            f"Cannot resolve Git ref {ref!r} in {redact_source(url)}: "
+            f"{result.stderr.strip() or 'git ls-remote failed'}"
+        )
+    commits: dict[str, str] = {}
+    for line in result.stdout.splitlines():
+        commit, _, name = line.partition("\t")
+        if _COMMIT_RE.fullmatch(commit.strip()) and name.strip():
+            commits[name.strip()] = commit.strip()
+    for pattern in patterns:
+        if pattern in commits:
+            return commits[pattern]
+    raise ToolManagementError(
+        f"Git ref {ref!r} does not resolve in {redact_source(url)}; "
+        "pin a full commit SHA, an existing tag, or a branch."
+    )
 
 
 @dataclass(frozen=True)
@@ -373,7 +478,9 @@ def _metadata_sources() -> dict[str, InstalledArtifact]:
         try:
             direct = json.loads(raw)
             vcs = direct.get("vcs_info") or {}
-            url, ref, commit = direct.get("url"), vcs.get("requested_revision"), vcs.get("commit")
+            url = direct.get("url")
+            ref = vcs.get("requested_revision")
+            commit = vcs.get("commit")
         except (ValueError, AttributeError):
             continue
         if (
@@ -419,7 +526,7 @@ def qualified_revisions() -> dict[str, str]:
 
     The manifest is information here, not enforcement: a snapshot that is
     missing or unreadable yields an empty mapping, and agreement stays
-    ``None`` (unknown) rather than failing an operation.
+    unknown rather than failing an operation.
     """
     path = locate_compatibility_manifest()
     if path is None:
@@ -445,11 +552,13 @@ def qualified_revisions() -> dict[str, str]:
 
 
 def manifest_agreement(resolved: str | None, distribution: str) -> str | None:
-    """Compare a resolved commit with the manifest: ``match``, ``differ`` or ``None``.
+    """Compare a resolved commit with the manifest: ``match``, ``different`` or ``None``.
 
     ``None`` means the comparison is unknown — no qualified revision for this
-    distribution, or no resolved commit to compare. Agreement never blocks an
-    operation: tracking main past the qualified revision is allowed and only
+    distribution, or no resolved commit to compare. ``different`` states only
+    that the resolved commit differs from the qualified revision; it implies
+    neither direction nor incompatibility. Agreement never blocks an
+    operation: tracking past the qualified revision is allowed and only
     reported.
     """
     if resolved is None or _COMMIT_RE.fullmatch(resolved) is None:
@@ -457,4 +566,29 @@ def manifest_agreement(resolved: str | None, distribution: str) -> str | None:
     qualified = qualified_revisions().get(package_name(distribution))
     if qualified is None:
         return None
-    return "match" if resolved.lower() == qualified.lower() else "differ"
+    return "match" if resolved.lower() == qualified.lower() else "different"
+
+
+def policy_state(
+    record: InstallSource | None, artifact: InstalledArtifact | None
+) -> str:
+    """Reconcile one policy record against the environment's evidence.
+
+    ``current`` means the evidence agrees with the recorded policy.
+    ``stale`` means they contradict — the environment moved past the policy,
+    or the policy no longer describes the request. ``unknown`` means there is
+    nothing to compare: no policy record, no Git artifact, or an incomplete
+    resolution. Neither side is silently trusted; the caller reports the
+    state as-is.
+    """
+    if record is None or artifact is None:
+        return "unknown"
+    if record.mode == PINNED and not is_immutable_ref(record.ref):
+        return "stale"  # a pin the request can move is not a pin
+    if not is_immutable_ref(artifact.resolved):
+        return "unknown"
+    ref_agrees = record.ref is None or record.ref == artifact.ref
+    resolved_agrees = record.resolved is None or record.resolved.lower() == (
+        artifact.resolved or ""
+    ).lower()
+    return "current" if ref_agrees and resolved_agrees else "stale"
