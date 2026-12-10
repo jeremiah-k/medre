@@ -91,6 +91,43 @@ including restore, after confirming it is not owned by a deployment project. Win
 source-state mutations are unsupported. See
 [the operator procedure](../ops/package-management.md#releases-main-or-an-overlay).
 
+## Recorded install sources
+
+`medre adapters install` and `medre adapters update` record what they resolved
+in an operator-state lockfile (`install-sources.json` under the state
+directory; never committed to a repository). The record per Git-sourced
+distribution holds the mode (`track` or `pinned`), a redacted repository URL,
+the requested ref, the resolved full commit, and an UTC timestamp:
+
+```json
+{
+  "version": 1,
+  "sources": {
+    "medre-adapter-matrix": {
+      "mode": "track",
+      "url": "https://github.com/jeremiah-k/medre-adapter-matrix.git",
+      "ref": "main",
+      "resolved": "42697444c6cda37c180a86b7bf8a6566236a0cb3",
+      "resolved_at": "2026-12-10T04:12:00Z"
+    }
+  }
+}
+```
+
+The resolved commit is read from the tool receipt's Git requirement fragment
+(uv tool installations) or from installed `direct_url.json` metadata (other
+in-place installs) without importing provider code. Index and local sources
+have no Git revision and are not recorded. A source whose commit cannot be
+observed records `resolved: null` rather than a guess.
+
+Display redaction runs again at read time, so a record edited by hand cannot
+leak credentials into `medre adapters sources`. Agreement with the
+compatibility manifest is informational: `medre adapters sources` compares
+each resolved commit with the qualified revision and warns when they differ,
+because tracking main past what CI qualified is an allowed choice an operator
+needs to see. The lockfile never gates an install, an update, or a config
+check, and no background process refreshes it.
+
 ## Requested intent and resolved state
 
 Source catalogs configure aliases and explicit synchronization preferences.

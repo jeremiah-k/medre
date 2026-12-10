@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from urllib.parse import parse_qs, urlsplit
 
@@ -138,6 +139,16 @@ def _verify_scoped_sources(installation: ToolInstallation, packages: list[str]) 
             )
 
 
+def selected_adapters(
+    selections: Collection[str], catalog: SourceCatalog
+) -> tuple[str, ...]:
+    """Map upgrade selections to installed adapter distribution names."""
+    providers = installed_adapters()
+    return tuple(
+        sorted({_selection(selection, catalog, providers) for selection in selections})
+    )
+
+
 def plan_upgrade(
     installation: ToolInstallation,
     *,
@@ -219,6 +230,7 @@ def plan_adapter_reset(
     *,
     selections: tuple[str, ...] = (),
     include_core: bool = False,
+    pinned: Collection[str] = (),
 ) -> UpgradePlan:
     """Return installed first-party providers to defaults without consulting overrides.
 
@@ -226,6 +238,8 @@ def plan_adapter_reset(
     extra but retains ordinary features and other requested packages. Core
     keeps its recorded source unless include_core explicitly selects main.
     Community providers have no host-owned default and are never guessed.
+    Pinned sources never change silently: a named pinned adapter is refused,
+    and a bulk reset skips pinned adapters instead of moving them.
     """
     requirements = installation.requirements()
     providers = installed_adapters()
@@ -235,18 +249,40 @@ def plan_adapter_reset(
         raise ToolManagementError(
             "Reset accepts installed adapter aliases or distribution names without extras."
         )
+    pinned_names = {package_name(name) for name in pinned}
     names = (
         sorted({_selection(value, catalog, providers) for value in selections})
         if selections
         else sorted(providers.keys() & defaults.keys())
     )
+    if selections:
+        for name in names:
+            if name in pinned_names:
+                raise ToolManagementError(
+                    f"{name} is pinned at its recorded revision; reset would silently move it. "
+                    "Unpin it first, or set an explicit revision with 'medre adapters update "
+                    f"{name} --to REF'."
+                )
+    else:
+        skipped = sorted(name for name in names if name in pinned_names)
+        names = [name for name in names if name not in pinned_names]
     for name in names:
         if name not in defaults:
             raise ToolManagementError(
                 f"No first-party default source for {name}; use 'medre adapters install' with an explicit source catalog."
             )
     if not names and not include_core:
-        return UpgradePlan((), (), ("No installed first-party adapters to reset.",))
+        return UpgradePlan(
+            (),
+            (),
+            (
+                (
+                    "Installed first-party adapters are pinned; unpin before resetting."
+                    if pinned_names
+                    else "No installed first-party adapters to reset."
+                ),
+            ),
+        )
     desired = {package_name(raw): raw for raw in requirements}
     for name in names:
         source = defaults[name]
@@ -281,4 +317,10 @@ def plan_adapter_reset(
     ]
     if providers.keys() - defaults.keys() and not selections:
         notes.append("Community adapter sources remain unchanged.")
+    if pinned_names and not selections:
+        notes.append(
+            "Pinned adapters keep their recorded revision: "
+            + ", ".join(skipped)
+            + ". Unpin before resetting."
+        )
     return UpgradePlan(tuple(command), tuple(packages), tuple(notes))

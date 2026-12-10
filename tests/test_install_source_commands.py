@@ -1,0 +1,301 @@
+# medre-test-tier: compatibility
+"""Install sources on the CLI: recording, pinning, updating, and reporting.
+
+The default install path is unchanged except that it records what it
+resolved. Pinned sources never move without an explicit command, and no
+credential from a source URL reaches any reported output.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+import yaml
+
+from medre import install_lock as il
+from medre import tool_management as tm
+from medre.cli.main import main
+
+MATRIX_SHA = "42697444c6cda37c180a86b7bf8a6566236a0cb3"
+MOVED_SHA = "02b6ac8201d3ed65aa4e37a6b96d2c934d79c8ff"
+OLD_SHA = "0" * 40
+MATRIX_DIST = "medre-adapter-matrix"
+PROVIDERS = {MATRIX_DIST: {"matrix"}, "medre-adapter-meshtastic": {"meshtastic"}}
+
+
+def write_receipt(path: Path, matrix_ref: str, matrix_fragment: str) -> None:
+    """Write the receipt uv leaves behind after installing core and adapters."""
+    (path / "uv-receipt.toml").write_text(
+        "[tool]\n"
+        "requirements = [\n"
+        f'    {{ name = "medre", git = "https://example.com/core.git?rev={"a" * 40}#{"b" * 40}" }},\n'
+        "    { name = \"medre-adapter-matrix\", git = "
+        f'"https://github.com/jeremiah-k/medre-adapter-matrix.git?rev={matrix_ref}#{matrix_fragment}"'
+        " },\n"
+        "    { name = \"medre-adapter-meshtastic\", git = "
+        f'"https://github.com/jeremiah-k/medre-adapter-meshtastic.git?rev={"c" * 40}#{"d" * 40}"'
+        " },\n"
+        "]\n"
+        'entrypoints = [ { name = "medre", from = "medre" } ]\n'
+    )
+
+
+@pytest.fixture
+def tool(tmp_path, monkeypatch):
+    """A uv tool installation whose receipt the fake uv run can rewrite."""
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path))
+    monkeypatch.setattr("medre.self_upgrade.installed_adapters", lambda: PROVIDERS)
+    write_receipt(tmp_path, "main", OLD_SHA)
+    installation = tm.ToolInstallation.from_receipt(tmp_path, uv="/bin/uv")
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
+    return installation
+
+
+def fake_uv_run(installation, matrix_ref: str, matrix_fragment: str):
+    """A package operation that installs by rewriting the receipt on disk."""
+
+    def run(command, *args, **kwargs):
+        write_receipt(Path(installation.prefix), matrix_ref, matrix_fragment)
+        run.commands.append(command)
+        return SimpleNamespace(returncode=0)
+
+    run.commands = []
+    return run
+
+
+def seed_lockfile(record: il.InstallSource) -> None:
+    il.save_install_sources({MATRIX_DIST: record})
+
+
+def tracked_record(resolved: str = OLD_SHA) -> il.InstallSource:
+    return il.InstallSource(
+        il.TRACK,
+        "https://github.com/jeremiah-k/medre-adapter-matrix.git",
+        "main",
+        resolved,
+        "2026-12-10T04:12:00Z",
+    )
+
+
+def pinned_record(ref: str, resolved: str = OLD_SHA) -> il.InstallSource:
+    return il.InstallSource(
+        il.PINNED,
+        "https://github.com/jeremiah-k/medre-adapter-matrix.git",
+        ref,
+        resolved,
+        "2026-12-10T04:12:00Z",
+    )
+
+
+
+# ---------------------------------------------------------------------------
+# Install
+# ---------------------------------------------------------------------------
+
+
+def test_install_tracks_main_and_records_what_it_resolved(tool, monkeypatch):
+    run = fake_uv_run(tool, "main", MATRIX_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["adapters", "install", "matrix"])
+    record = il.load_install_sources()[MATRIX_DIST]
+    assert record.mode == il.TRACK
+    assert record.ref == "main"
+    assert record.resolved == MATRIX_SHA
+    assert record.url == "https://github.com/jeremiah-k/medre-adapter-matrix.git"
+
+
+def test_dry_run_changes_no_packages_and_records_nothing(tool, monkeypatch):
+    monkeypatch.setattr(
+        tm.subprocess, "run", lambda *a, **k: pytest.fail("dry run changed packages")
+    )
+    main(["adapters", "install", "matrix", "--dry-run"])
+    assert not il.lockfile_path().exists()
+
+
+def test_remove_drops_the_record(tool, monkeypatch):
+    run = fake_uv_run(tool, "main", MATRIX_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["adapters", "install", "matrix"])
+    main(["adapters", "remove", "matrix"])
+    assert il.load_install_sources() == {}
+
+
+# ---------------------------------------------------------------------------
+# Update
+# ---------------------------------------------------------------------------
+
+
+def test_update_advances_a_tracked_source_and_records_it(tool, monkeypatch):
+    seed_lockfile(tracked_record())
+    run = fake_uv_run(tool, "main", MATRIX_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["adapters", "update", "matrix"])
+    record = il.load_install_sources()[MATRIX_DIST]
+    assert record.mode == il.TRACK
+    assert record.ref == "main"
+    assert record.resolved == MATRIX_SHA
+
+
+def test_stale_records_block_nothing(tool, monkeypatch):
+    """A record for a removed or de-Git'd distribution never blocks a bulk update."""
+    il.save_install_sources(
+        {
+            MATRIX_DIST: pinned_record("v1.2.0"),
+            "medre-adapter-gone": pinned_record("v0.1.0"),
+        }
+    )
+    receipt = tool.receipt
+    receipt["requirements"] = [
+        {"name": "medre", "git": f"https://example.com/core.git?rev={'a' * 40}#{'b' * 40}"},
+        {
+            "name": "medre-adapter-matrix",
+            "specifier": "==1.0",
+        },
+    ]
+    run = fake_uv_run(tool, "1.0", OLD_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["update"])
+    assert run.commands == [["/bin/uv", "tool", "upgrade", "medre"]]
+
+
+def test_reset_skips_pinned_adapters_and_names_them(tool, monkeypatch, capsys):
+    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA))
+    monkeypatch.setattr(
+        tm.subprocess, "run", lambda *a, **k: pytest.fail("dry run changed packages")
+    )
+    main(["adapters", "reset", "--dry-run"])
+    output = capsys.readouterr().out
+    assert "Pinned adapters keep their recorded revision" in output
+    assert MATRIX_DIST in output
+
+
+@pytest.fixture
+def manifest(tmp_path, monkeypatch):
+    path = tmp_path / "adapter-compatibility.json"
+    path.write_text(
+        json.dumps(
+            [
+                {
+                    "transport": "matrix",
+                    "repository": "jeremiah-k/medre-adapter-matrix",
+                    "ref": MATRIX_SHA,
+                    "distribution": MATRIX_DIST,
+                }
+            ]
+        )
+    )
+    monkeypatch.setattr(il, "locate_compatibility_manifest", lambda: path)
+    return path
+
+
+def test_sources_print_mode_ref_resolved_age_and_agreement(
+    tool, monkeypatch, capsys, manifest
+):
+    run = fake_uv_run(tool, "main", MATRIX_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["adapters", "install", "matrix"])
+    capsys.readouterr()
+    main(["adapters", "sources"])
+    document = yaml.safe_load(capsys.readouterr().out)
+    installed = document["installed"][MATRIX_DIST]
+    assert installed["mode"] == "track"
+    assert installed["ref"] == "main"
+    assert installed["resolved"] == MATRIX_SHA
+    assert installed["age"] == "0m"
+    assert installed["manifest"] == "match"
+
+
+def test_sources_report_ahead_of_the_manifest_as_a_warning(
+    tool, monkeypatch, capsys, manifest
+):
+    run = fake_uv_run(tool, "main", MOVED_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["adapters", "install", "matrix"])
+    capsys.readouterr()
+    main(["adapters", "sources"])
+    output = capsys.readouterr().out
+    document = yaml.safe_load(output)
+    assert document["installed"][MATRIX_DIST]["manifest"] == "differ"
+    assert "tracking main is allowed" in output
+
+
+def test_sources_without_a_lockfile_keeps_the_catalog_document(tool, capsys):
+    main(["adapters", "sources"])
+    document = yaml.safe_load(capsys.readouterr().out)
+    assert "installed" not in document
+    assert "adapters" in document
+
+
+# ---------------------------------------------------------------------------
+# Credentials
+# ---------------------------------------------------------------------------
+
+FAKE_CONFIG = """\
+runtime:
+  name: test-install-sources
+storage:
+  backend: memory
+adapters:
+  matrix:
+    main:
+      enabled: true
+      adapter_kind: fake
+      homeserver: https://matrix.test
+      user_id: '@bot:test'
+      access_token: tok
+      room_allowlist: ['!room:test']
+      encryption_mode: plaintext
+"""
+
+
+def test_no_source_url_credential_reaches_reported_output(
+    tool, monkeypatch, tmp_path, capsys, manifest
+):
+    """A credential-bearing URL in a record or catalog never reaches any report."""
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path))
+    il.lockfile_path().parent.mkdir(parents=True, exist_ok=True)
+    il.lockfile_path().write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "sources": {
+                    MATRIX_DIST: {
+                        "mode": "track",
+                        "url": "https://user:locksecret@example.com/medre-adapter-matrix.git",
+                        "ref": "main",
+                        "resolved": MATRIX_SHA,
+                        "resolved_at": "2026-12-10T04:12:00Z",
+                    }
+                },
+            }
+        )
+    )
+    catalog = tmp_path / "sources.yaml"
+    catalog.write_text(
+        "adapters:\n"
+        "  matrix: medre-adapter-matrix @ "
+        "git+https://user:catalogsecret@example.com/repo.git@main\n"
+    )
+
+    main(["adapters", "sources", "--sources", str(catalog)])
+    captured = capsys.readouterr()
+    sources_output = captured.out + captured.err
+    assert "locksecret" not in sources_output
+    assert "catalogsecret" not in sources_output
+    assert MATRIX_DIST in sources_output
+
+    from medre.runtime.readiness_report import build_readiness_report
+
+    report = json.dumps(build_readiness_report(None))
+    assert "locksecret" not in report and "catalogsecret" not in report
+
+    config = tmp_path / "config.yaml"
+    config.write_text(FAKE_CONFIG)
+    from tests.helpers.cli import _run_cli_both
+
+    stdout, stderr = _run_cli_both("diagnostics", "--config", str(config))
+    combined = stdout + stderr
+    assert "locksecret" not in combined and "catalogsecret" not in combined

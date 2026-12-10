@@ -102,6 +102,36 @@ MEDRE**. Restart MEDRE after changing installed distributions; adapter
 discovery is process-static. This is ordinary Python packaging, not a MEDRE
 repository-download protocol.
 
+## Recorded install sources
+
+`medre adapters install` and `medre adapters update` resolve each requested Git
+ref to an exact commit. MEDRE records that resolution per source in a lockfile
+under the operator state directory (`$MEDRE_HOME/state/install-sources.json`,
+or `XDG_STATE_HOME/medre/state/` — never inside a repository or a config
+catalog). Each record carries the source's mode, the repository URL, the
+requested ref, the resolved full commit, and when the resolution happened.
+
+- `track` (the default) resolves the recorded ref at install and update time
+  and records what it resolved. This is the historical behavior, made
+  legible: after any install or update, "what is installed" has an answer.
+- `pinned` installs exactly the recorded ref and never advances without an
+  explicit command.
+
+The lockfile is the only record of what is installed. Deleting it reverts to
+resolve-on-install; nothing re-creates records in the background. Source URLs
+are redacted before they are written, so the file carries no credentials, and
+commands never print credentials from a source URL.
+
+`medre adapters sources` prints the configured catalog next to each recorded
+source: mode, ref, resolved commit, age, and whether the resolved commit
+matches `.github/adapter-compatibility.json`. Agreement is a warning, never a
+refusal — tracking main past the qualified revision is explicitly allowed, and
+the warning says exactly that.
+
+A record the lockfile cannot trust — unreadable, corrupt, or malformed — is an
+error, never a guess: a pinned source must not be silently ignored. Reset
+skips pinned adapters instead of silently moving them back to main.
+
 ## Configuration and preflight
 
 Runtime YAML declares **transport types and instances**, not package URLs:
