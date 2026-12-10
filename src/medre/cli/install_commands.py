@@ -401,7 +401,10 @@ def _run_source_state(
             # Only a verified matching replay can complete a pending record.
             _complete_source_state(installation, plan.state, records)
             if args.source_action == "restore":
-                print("Restore complete. Run 'medre sources show' to inspect sources.")
+                print(
+                    "Restore complete. The overlay is no longer active; run "
+                    "'medre sources show' to inspect sources."
+                )
         print("No packages changed.")
         record = plan.state if plan.state is not None else peek_overlay_state()
         if record is not None:
