@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import sys
 import tempfile
 from pathlib import Path
 
@@ -171,6 +172,12 @@ def create_online_backup(
         _verify_sqlite_file(staged)
         with staged.open("r+b") as handle:
             os.fsync(handle.fileno())
+            if sys.platform == "darwin":
+                # fsync can leave contents in a volatile drive cache on macOS,
+                # and the reset path deletes the original once this returns.
+                import fcntl
+
+                fcntl.fcntl(handle.fileno(), fcntl.F_FULLFSYNC)
         _require_available_destination(source, target)
         _publish_exclusive(staged, target)
         published = True
