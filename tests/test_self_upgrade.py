@@ -237,7 +237,7 @@ def test_adapter_check_rejects_selections_with_accurate_guidance(capsys):
         main(["adapters", "check", "matrix"])
     assert exc.value.code == 2
     assert (
-        "only install, remove, upgrade, and reset accept selections"
+        "only install, remove, pin, unpin, upgrade, and reset accept selections"
         in capsys.readouterr().err
     )
 

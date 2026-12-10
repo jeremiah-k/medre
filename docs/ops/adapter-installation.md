@@ -132,6 +132,21 @@ A record the lockfile cannot trust — unreadable, corrupt, or malformed — is 
 error, never a guess: a pinned source must not be silently ignored. Reset
 skips pinned adapters instead of silently moving them back to main.
 
+Pinning is one flag away from any install:
+
+- `medre adapters install NAME --pin REF` installs `NAME` exactly at `REF` (a
+  full commit SHA or a tag) instead of tracking, and records it as pinned.
+- `medre adapters pin NAME [--to REF]` marks a recorded source pinned; with
+  `--to`, it also reinstalls the adapter at that revision. `medre adapters
+  unpin NAME` returns to tracking. Neither runs the package manager without
+  `--to`.
+- `medre adapters update NAME --to REF` moves a pinned source to `REF`
+  explicitly. A plain update refuses for pinned sources; a bulk update refuses
+  while any pinned ref is a branch or tag, and otherwise names the pinned
+  sources it left untouched. `--sync-sources` refuses to apply a catalog
+  source over a pin. Pinning requires a Git source: an index release or local
+  path is already fixed.
+
 ## Configuration and preflight
 
 Runtime YAML declares **transport types and instances**, not package URLs:

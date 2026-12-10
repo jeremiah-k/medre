@@ -387,12 +387,22 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
 
     # adapters
     adapters_p = sub.add_parser(
-        "adapters", help="Inspect, install, or remove adapter packages"
+        "adapters", help="Inspect, install, pin, or remove adapter packages"
     )
     adapters_p.add_argument(
         "action",
         nargs="?",
-        choices=("check", "sources", "install", "remove", "upgrade", "update", "reset"),
+        choices=(
+            "check",
+            "sources",
+            "install",
+            "remove",
+            "upgrade",
+            "update",
+            "reset",
+            "pin",
+            "unpin",
+        ),
         default=None,
     )
     adapters_p.add_argument(
@@ -416,6 +426,18 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
         "--sync-sources",
         action="store_true",
         help="Apply configured sources during adapter upgrades",
+    )
+    adapters_p.add_argument(
+        "--pin",
+        default=None,
+        metavar="REF",
+        help="With install: pin the adapter to an exact Git revision instead of tracking its ref",
+    )
+    adapters_p.add_argument(
+        "--to",
+        default=None,
+        metavar="REF",
+        help="With pin or update: move a pinned adapter to this Git revision",
     )
 
     adapters_p.add_argument(
@@ -1303,12 +1325,21 @@ def main(argv: list[str] | None = None) -> None:
 
         run_probe_cli(arguments[1:])
         return
-    package_actions = {"sources", "install", "remove", "upgrade", "update", "reset"}
+    package_actions = {
+        "sources",
+        "install",
+        "remove",
+        "upgrade",
+        "update",
+        "reset",
+        "pin",
+        "unpin",
+    }
     adapter_action = None
     if arguments and arguments[0] == "adapters":
         tail = iter(arguments[1:])
         for value in tail:
-            if value in {"--sources", "--config"}:
+            if value in {"--sources", "--config", "--pin", "--to"}:
                 next(tail, None)
             elif not value.startswith("-"):
                 adapter_action = value
@@ -1351,6 +1382,7 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.command == "adapters":
         managing = args.action in ("install", "remove")
+        locking = args.action in ("pin", "unpin")
         upgrading = args.action in ("upgrade", "update")
         resetting = args.action == "reset"
         if args.include_core and not resetting:
@@ -1358,11 +1390,14 @@ def main(argv: list[str] | None = None) -> None:
         if args.json and args.action is not None:
             parser.error("--json is supported only for the adapter listing")
         if (managing and not args.packages) or (
-            args.packages and not (managing or upgrading or resetting)
+            args.packages and not (managing or locking or upgrading or resetting)
         ):
             parser.error(
-                "adapters install/remove require a package selection; only install, remove, upgrade, and reset accept selections"
+                "adapters install/remove/pin/unpin require a package selection; "
+                "only install, remove, pin, unpin, upgrade, and reset accept selections"
             )
+        if locking and len(args.packages) != 1:
+            parser.error("adapters pin/unpin accept exactly one adapter")
         if args.dry_run and not (managing or upgrading or resetting):
             parser.error(
                 "--dry-run requires adapters install, remove, upgrade, or reset"
@@ -1371,12 +1406,22 @@ def main(argv: list[str] | None = None) -> None:
             parser.error("--sync-sources requires adapters upgrade")
         if upgrading and args.sources and not (args.packages or args.sync_sources):
             parser.error("--sources requires selected adapters or --sync-sources")
+        if args.pin and args.action != "install":
+            parser.error("--pin requires adapters install")
+        if args.pin and len(args.packages) != 1:
+            parser.error("--pin applies to exactly one adapter")
+        if args.to and args.action not in ("pin", "upgrade", "update"):
+            parser.error("--to requires adapters pin, upgrade, or update")
+        if args.to and upgrading and len(args.packages) != 1:
+            parser.error("--to moves exactly one adapter")
         if args.sources and args.action not in (
             "sources",
             "install",
             "remove",
             "upgrade",
             "update",
+            "pin",
+            "unpin",
         ):
             parser.error("--sources requires an adapter package-management action")
         if args.config and args.action not in (None, "check"):

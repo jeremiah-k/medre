@@ -128,6 +128,20 @@ because tracking main past what CI qualified is an allowed choice an operator
 needs to see. The lockfile never gates an install, an update, or a config
 check, and no background process refreshes it.
 
+Pinning is an explicit choice per source, and it requires a Git source — an
+index release or local path is already fixed, so there is nothing to pin.
+`medre adapters install NAME --pin REF` records the source as `pinned` at
+`REF` (a full commit SHA or a tag) and installs exactly that revision;
+`medre adapters pin NAME --to REF` pins an already tracked source at a
+revision and reinstalls it, and `medre adapters unpin NAME` returns to
+tracking without running the package manager. Only an explicit command moves
+a pinned source afterwards: `medre adapters update NAME --to REF` reinstalls
+at a new revision while staying pinned, a plain update refuses, and a bulk
+update refuses while a pinned ref is a branch or tag, because uv re-resolves
+moving refs. A pinned record keeps its recorded revision even when the
+installed artifact moves outside MEDRE's commands — the display shows both
+facts, so the discrepancy stays visible instead of being rewritten away.
+
 ## Requested intent and resolved state
 
 Source catalogs configure aliases and explicit synchronization preferences.

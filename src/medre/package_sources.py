@@ -160,6 +160,80 @@ def _requirement(
     )
 
 
+def git_source(requirement: str) -> tuple[str, str | None] | None:
+    """Return ``(repository, requested ref)`` for a Git requirement, or ``None``.
+
+    The repository keeps the ``git+`` scheme prefix and carries no requested
+    ref; ``None`` means the requirement is not a Git source.
+    """
+    match = _REQUIREMENT.match(requirement)
+    if match is None:
+        return None
+    source, _ = split_requirement_marker(requirement)
+    tail = source[match.end() :].strip().removeprefix("@").strip()
+    if not tail.startswith("git+"):
+        return None
+    try:
+        parsed = urlsplit(tail[4:])
+    except ValueError:
+        return None
+    ref = None
+    path = parsed.path
+    if "@" in path:
+        candidate_path, _, candidate_ref = path.rpartition("@")
+        # The requested ref is the final @-segment of the path; a segment
+        # containing a separator is part of the URL itself.
+        if candidate_ref and "/" not in candidate_ref:
+            path, ref = candidate_path, candidate_ref
+    return "git+" + urlunsplit(parsed._replace(path=path, fragment="")), ref
+
+
+def pinned_requirement(name: str, selected: str, *, ref: str) -> str:
+    """Build the exact-ref Git requirement that pins one source at ``ref``.
+
+    The repository URL is recovered from the requirement itself, falling back
+    to the first-party default; extras and markers survive the rebuild. A
+    source without a Git repository cannot be pinned: an exact revision is a
+    Git concept, and an index release or local path is already fixed.
+    """
+    match = _REQUIREMENT.match(selected)
+    if match is None:
+        raise ToolManagementError(f"Cannot pin the unrecognised source {selected!r}.")
+    source, marker = split_requirement_marker(selected)
+    tail = source[match.end() :].strip().removeprefix("@").strip()
+    defaults = {package_name(raw): raw for raw in GIT_SOURCES.values()}
+    if tail:
+        parsed_git = git_source(selected)
+        if parsed_git is None:
+            raise ToolManagementError(
+                "Only Git sources can be pinned; this source is an index or "
+                "local requirement."
+            )
+        git_url = parsed_git[0]
+    elif name in defaults:
+        git_url = defaults[name].split(" @ git+", 1)[1].rsplit("@", 1)[0]
+    else:
+        raise ToolManagementError(
+            f"Only Git sources can be pinned; {name} is installed from an index "
+            "or local source. Record a Git source with 'medre adapters install' first."
+        )
+    base = name + ("[" + match[2] + "]" if match[2] else "")
+    requirement = _requirement(
+        name,
+        base,
+        source="git",
+        version=None,
+        git_url=git_url,
+        ref=ref,
+        path=None,
+        editable=False,
+        requirement=None,
+    )
+    if marker and split_requirement_marker(requirement)[1] is None:
+        requirement += " ; " + marker
+    return requirement
+
+
 def plan_source_switch(
     installation: ToolInstallation,
     catalog: SourceCatalog,

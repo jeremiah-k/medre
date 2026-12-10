@@ -90,6 +90,14 @@ def pinned_record(ref: str, resolved: str = OLD_SHA) -> il.InstallSource:
     )
 
 
+def expect_refusal(monkeypatch, arguments) -> None:
+    monkeypatch.setattr(
+        tm.subprocess, "run", lambda *a, **k: pytest.fail("refusal changed packages")
+    )
+    with pytest.raises(SystemExit) as exc:
+        main(arguments)
+    assert exc.value.code == 2
+
 
 # ---------------------------------------------------------------------------
 # Install
@@ -113,6 +121,36 @@ def test_dry_run_changes_no_packages_and_records_nothing(tool, monkeypatch):
     )
     main(["adapters", "install", "matrix", "--dry-run"])
     assert not il.lockfile_path().exists()
+
+
+def test_install_pin_installs_exactly_that_revision(tool, monkeypatch):
+    run = fake_uv_run(tool, MOVED_SHA, MOVED_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["adapters", "install", "matrix", "--pin", MOVED_SHA])
+    record = il.load_install_sources()[MATRIX_DIST]
+    assert record.mode == il.PINNED
+    assert record.ref == MOVED_SHA
+    assert record.resolved == MOVED_SHA
+    assert any(
+        f"git+https://github.com/jeremiah-k/medre-adapter-matrix.git@{MOVED_SHA}"
+        in argument
+        for argument in run.commands[0]
+    )
+
+
+def test_install_pin_extras_are_retained(tool, monkeypatch):
+    run = fake_uv_run(tool, MOVED_SHA, MOVED_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["adapters", "install", "matrix[e2e]", "--pin", MOVED_SHA])
+    assert any(
+        "medre-adapter-matrix[e2e] @ git+" in argument for argument in run.commands[0]
+    )
+
+
+def test_install_never_silently_moves_a_pinned_source(tool, monkeypatch):
+    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA))
+    expect_refusal(monkeypatch, ["adapters", "install", "matrix"])
+    assert il.load_install_sources()[MATRIX_DIST].ref == MOVED_SHA
 
 
 def test_remove_drops_the_record(tool, monkeypatch):
@@ -139,6 +177,32 @@ def test_update_advances_a_tracked_source_and_records_it(tool, monkeypatch):
     assert record.resolved == MATRIX_SHA
 
 
+def test_update_refuses_a_pinned_source_without_a_target(tool, monkeypatch):
+    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA))
+    expect_refusal(monkeypatch, ["adapters", "update", "matrix"])
+    assert il.load_install_sources()[MATRIX_DIST].resolved == MOVED_SHA
+
+
+def test_update_to_moves_a_pinned_source_explicitly(tool, monkeypatch):
+    seed_lockfile(pinned_record(OLD_SHA))
+    run = fake_uv_run(tool, MOVED_SHA, MOVED_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["adapters", "update", "matrix", "--to", MOVED_SHA])
+    record = il.load_install_sources()[MATRIX_DIST]
+    assert record.mode == il.PINNED
+    assert record.ref == MOVED_SHA
+    assert record.resolved == MOVED_SHA
+
+
+def test_update_to_requires_a_pinned_source(tool, monkeypatch):
+    expect_refusal(monkeypatch, ["adapters", "update", "matrix", "--to", MOVED_SHA])
+
+
+def test_bulk_update_refuses_a_pinned_moving_ref(tool, monkeypatch):
+    seed_lockfile(pinned_record("v1.2.0"))
+    expect_refusal(monkeypatch, ["update"])
+
+
 def test_stale_records_block_nothing(tool, monkeypatch):
     """A record for a removed or de-Git'd distribution never blocks a bulk update."""
     il.save_install_sources(
@@ -161,6 +225,20 @@ def test_stale_records_block_nothing(tool, monkeypatch):
     assert run.commands == [["/bin/uv", "tool", "upgrade", "medre"]]
 
 
+def test_bulk_update_keeps_a_pinned_source_and_names_it(
+    tool, monkeypatch, capsys
+):
+    seed_lockfile(pinned_record(OLD_SHA))
+    run = fake_uv_run(tool, "main", MOVED_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["update"])
+    assert "Pinned install sources are not advanced" in capsys.readouterr().out
+    record = il.load_install_sources()[MATRIX_DIST]
+    assert record.mode == il.PINNED
+    assert record.ref == OLD_SHA
+    assert record.resolved == MOVED_SHA
+
+
 def test_reset_skips_pinned_adapters_and_names_them(tool, monkeypatch, capsys):
     seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA))
     monkeypatch.setattr(
@@ -170,6 +248,65 @@ def test_reset_skips_pinned_adapters_and_names_them(tool, monkeypatch, capsys):
     output = capsys.readouterr().out
     assert "Pinned adapters keep their recorded revision" in output
     assert MATRIX_DIST in output
+
+
+# ---------------------------------------------------------------------------
+# Pin and unpin
+# ---------------------------------------------------------------------------
+
+
+def test_pin_flips_the_mode_without_reinstalling(tool, monkeypatch, capsys):
+    seed_lockfile(tracked_record(MATRIX_SHA))
+
+    def changed(*args, **kwargs):
+        raise AssertionError("pin ran the package manager")
+
+    monkeypatch.setattr(tm.subprocess, "run", changed)
+    main(["adapters", "pin", "matrix"])
+    assert "Pinned medre-adapter-matrix at main" in capsys.readouterr().out
+    assert il.load_install_sources()[MATRIX_DIST].mode == il.PINNED
+
+
+def test_pin_refuses_an_already_pinned_source(tool, monkeypatch):
+    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA))
+    expect_refusal(monkeypatch, ["adapters", "pin", "matrix"])
+
+
+def test_pin_requires_a_recorded_source(tool, monkeypatch):
+    expect_refusal(monkeypatch, ["adapters", "pin", "matrix"])
+
+
+def test_unpin_returns_to_tracking(tool, monkeypatch, capsys):
+    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA))
+    monkeypatch.setattr(
+        tm.subprocess,
+        "run",
+        lambda *a, **k: pytest.fail("unpin ran the package manager"),
+    )
+    main(["adapters", "unpin", "matrix"])
+    assert "Unpinned medre-adapter-matrix" in capsys.readouterr().out
+    assert il.load_install_sources()[MATRIX_DIST].mode == il.TRACK
+
+
+def test_unpin_refuses_a_tracked_source(tool, monkeypatch):
+    seed_lockfile(tracked_record(MATRIX_SHA))
+    expect_refusal(monkeypatch, ["adapters", "unpin", "matrix"])
+
+
+def test_pin_to_reinstalls_at_the_explicit_revision(tool, monkeypatch):
+    seed_lockfile(tracked_record(MATRIX_SHA))
+    run = fake_uv_run(tool, MOVED_SHA, MOVED_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["adapters", "pin", "matrix", "--to", MOVED_SHA])
+    record = il.load_install_sources()[MATRIX_DIST]
+    assert record.mode == il.PINNED
+    assert record.ref == MOVED_SHA
+    assert record.resolved == MOVED_SHA
+
+
+# ---------------------------------------------------------------------------
+# Reporting
+# ---------------------------------------------------------------------------
 
 
 @pytest.fixture

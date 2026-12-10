@@ -553,9 +553,18 @@ class ToolInstallation:
         return requirements
 
     def change_adapters(
-        self, selections: list[str], sources: dict[str, str], *, remove: bool = False
+        self,
+        selections: list[str],
+        sources: dict[str, str],
+        *,
+        remove: bool = False,
+        overrides: Mapping[str, str] | None = None,
     ) -> list[str]:
-        """Build uv's complete desired tool request, retaining unrelated packages."""
+        """Build uv's complete desired tool request, retaining unrelated packages.
+
+        ``overrides`` names distributions whose request replaces the catalog
+        resolution, such as a pinned exact-ref requirement.
+        """
         requirements = self.requirements()
         desired = {package_name(r): r for r in requirements[1:]}
         reinstall: set[str] = set()
@@ -575,6 +584,8 @@ class ToolInstallation:
                     )
                 del desired[name]
             else:
+                if overrides is not None and name in overrides:
+                    requirement = overrides[name]
                 desired[name] = requirement
                 reinstall.add(name)
         return self.install_request(
