@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+from collections.abc import Collection, Mapping
 from pathlib import Path
 
 BACKEND = """import pathlib, tomllib, zipfile
@@ -50,7 +51,16 @@ def run(command, *, env=None, cwd=None):
     return result.stdout
 
 
-def repository(root, name, version, dependencies=(), extra_files=None, *, extras=()):
+def repository(
+    root: Path,
+    name: str,
+    version: str,
+    dependencies: Collection[str] = (),
+    extra_files: Mapping[str, str] | None = None,
+    *,
+    extras: Collection[str] = (),
+    subdirectory: str = "",
+) -> str:
     path = root / name
     path.mkdir(exist_ok=True)
     if not (path / ".git").exists():
@@ -67,12 +77,14 @@ def repository(root, name, version, dependencies=(), extra_files=None, *, extras
         if extras
         else ""
     )
-    (path / "pyproject.toml").write_text(
+    project = path / subdirectory
+    project.mkdir(parents=True, exist_ok=True)
+    (project / "pyproject.toml").write_text(
         f'[project]\nname = "{name}"\nversion = "{version}"\n'
         f"{dependency_list}{extra_table}"
         '[build-system]\nrequires = []\nbuild-backend = "backend"\nbackend-path = ["."]\n'
     )
-    (path / "backend.py").write_text(BACKEND)
+    (project / "backend.py").write_text(BACKEND)
     for relative, content in (extra_files or {}).items():
         (path / relative).write_text(content)
     run(["git", "add", "."], cwd=path)
@@ -89,7 +101,8 @@ def repository(root, name, version, dependencies=(), extra_files=None, *, extras
         ],
         cwd=path,
     )
-    return f"{name} @ git+{path.as_uri()}@main"
+    fragment = f"#subdirectory={subdirectory}" if subdirectory else ""
+    return f"{name} @ git+{path.as_uri()}@main{fragment}"
 
 
 def build_simple_index(wheelhouse):

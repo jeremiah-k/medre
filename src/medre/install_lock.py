@@ -18,9 +18,9 @@ Two modes exist:
   request, not only in the policy file.
 
 The policy is scoped to one tool environment and mutations to it are
-serialized. A missing file means "resolve on the next install": deleting it
-reverts to resolve-on-install. An unreadable or malformed file is an error,
-never silently ignored — a pinned source must not be guessed. URLs are
+serialized. Deleting the file removes recorded intent. The uv receipt
+retains its requests, including exact pins. An unreadable or malformed file
+is an error, never silently ignored — a pinned source must not be guessed. URLs are
 redacted before they are written, so the policy file carries no credentials.
 """
 
@@ -84,6 +84,24 @@ def _normalized_ref(value: str | None) -> str | None:
     if value is not None and _COMMIT_RE.fullmatch(value):
         return value.lower()
     return value
+
+
+def same_ref(left: str | None, right: str | None) -> bool:
+    """Compare SHA spellings while keeping branch and tag names case-sensitive."""
+    return _normalized_ref(left) == _normalized_ref(right)
+
+
+def _valid_repository(value: object) -> bool:
+    if not isinstance(value, str) or any(c.isspace() or ord(c) < 32 for c in value):
+        return False
+    try:
+        url = urlsplit(value.removeprefix("git+"))
+        return bool(url.path) and (
+            (url.scheme == "file" and url.path.startswith("/"))
+            or (url.scheme in {"http", "https", "ssh", "git"} and bool(url.hostname))
+        )
+    except ValueError:
+        return False
 
 
 def _now() -> str:
@@ -241,7 +259,7 @@ def load_install_sources(
         tracking_ref = raw.get("tracking_ref")
         if (
             mode not in _MODES
-            or not isinstance(url, str)
+            or not _valid_repository(url)
             or not isinstance(ref, (str, type(None)))
             or mode == PINNED
             and not is_immutable_ref(ref)
@@ -274,6 +292,7 @@ def load_install_sources(
             raise ToolManagementError(
                 "Duplicate normalized distribution in install source policy."
             )
+        assert isinstance(url, str)  # checked by _valid_repository
         sources[key] = InstallSource(
             mode,
             redact_source(url),
@@ -354,7 +373,7 @@ def record_installed(
 def remove_install_source(
     sources: Mapping[str, InstallSource], name: str
 ) -> dict[str, InstallSource]:
-    """Drop one record; the adapter reverts to resolve-on-next-install."""
+    """Drop recorded intent without changing the installer request."""
     key = package_name(name)
     return {key_: value for key_, value in sources.items() if key_ != key}
 
@@ -474,7 +493,7 @@ def installed_sources(
             requested.ref,
             observed.resolved,
             same_repository(requested.url, observed.url)
-            and requested.ref == observed.ref
+            and same_ref(requested.ref, observed.ref)
             and (
                 requested.resolved is None
                 or requested.resolved.lower() == (observed.resolved or "").lower()
@@ -486,7 +505,9 @@ def installed_sources(
 def same_repository(left: str, right: str) -> bool:
     # Display redaction is never used to construct a request. Compare only
     # the repository/subdirectory identity, excluding URL credentials.
-    return redact_source(left) == redact_source(right)
+    return redact_source(left.removeprefix("git+")) == redact_source(
+        right.removeprefix("git+")
+    )
 
 
 def _receipt_sources(prefix: Path) -> dict[str, InstalledArtifact]:
@@ -494,17 +515,20 @@ def _receipt_sources(prefix: Path) -> dict[str, InstalledArtifact]:
     from medre.tool_management import ToolInstallation
 
     installation = ToolInstallation.from_receipt(prefix)
-    requests = {package_name(raw): raw for raw in installation.requested_requirements()}
+    requirements = installation.requested_requirements()
     artifacts: dict[str, InstalledArtifact] = {}
-    for raw in installation.receipt["requirements"]:
-        if not isinstance(raw, dict) or not isinstance(raw.get("git"), str):
-            continue
-        name = package_name(raw["name"])
-        parsed = git_source(requests[name])
+    for raw, requirement in zip(
+        installation.receipt["requirements"], requirements, strict=True
+    ):
+        parsed = git_source(requirement)
         if parsed is None:
             continue
-        fragment = urlsplit(raw["git"]).fragment
-        artifacts[name] = InstalledArtifact(
+        fragment = (
+            urlsplit(raw["git"]).fragment
+            if isinstance(raw, dict) and isinstance(raw.get("git"), str)
+            else None
+        )
+        artifacts[package_name(requirement)] = InstalledArtifact(
             parsed[0][4:], parsed[1], fragment if is_immutable_ref(fragment) else None
         )
     return artifacts
@@ -512,7 +536,8 @@ def _receipt_sources(prefix: Path) -> dict[str, InstalledArtifact]:
 
 def _metadata_sources(prefix: Path | None = None) -> dict[str, InstalledArtifact]:
     import importlib.metadata
-    from urllib.parse import quote
+
+    from medre.tool_management import _subdirectory_fragment
 
     paths = (
         None
@@ -550,7 +575,7 @@ def _metadata_sources(prefix: Path | None = None) -> dict[str, InstalledArtifact
                 continue
             subdirectory = direct.get("subdirectory")
             if isinstance(subdirectory, str) and subdirectory:
-                url += "#subdirectory=" + quote(subdirectory, safe="/")
+                url += _subdirectory_fragment(subdirectory)
             artifacts[name] = InstalledArtifact(
                 url, ref if isinstance(ref, str) else None, commit
             )
@@ -581,7 +606,7 @@ def validate_pins(
         parsed = git_source(desired[name]) if name in desired else None
         if (
             parsed is None
-            or parsed[1] != record.ref
+            or not same_ref(parsed[1], record.ref)
             or not same_repository(parsed[0][4:], record.url)
         ):
             raise ToolManagementError(
@@ -596,8 +621,8 @@ def verify_pin(
         artifact is None
         or not artifact.consistent
         or not is_immutable_ref(record.ref)
-        or artifact.ref != record.ref
-        or artifact.resolved != record.ref
+        or not same_ref(artifact.ref, record.ref)
+        or not same_ref(artifact.resolved, record.ref)
         or not same_repository(record.url, artifact.url)
     ):
         raise ToolManagementError(
@@ -696,17 +721,15 @@ def policy_state(
         return "unknown"
     if record.mode == PINNED and not is_immutable_ref(record.ref):
         return "stale"  # a pin the request can move is not a pin
-    if not same_repository(record.url, artifact.url) or record.ref != artifact.ref:
+    if not same_repository(record.url, artifact.url) or not same_ref(
+        record.ref, artifact.ref
+    ):
         return "stale"
     if not is_immutable_ref(artifact.resolved):
         return "unknown"
     if not artifact.consistent:
         return "stale"
-    ref_agrees = record.ref == artifact.ref
-    resolved_agrees = (
-        record.resolved is None
-        or record.resolved.lower() == (artifact.resolved or "").lower()
-    )
-    if record.mode == PINNED and artifact.resolved != record.ref:
-        return "stale"
-    return "current" if ref_agrees and resolved_agrees else "stale"
+    expected = record.ref if record.mode == PINNED else record.resolved
+    if expected is None:
+        return "unknown"
+    return "current" if same_ref(expected, artifact.resolved) else "stale"

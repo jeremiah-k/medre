@@ -27,6 +27,7 @@ from medre.tool_management import (
     SourceCatalog,
     ToolInstallation,
     ToolManagementError,
+    UnreadableToolReceipt,
     package_name,
     redact_source,
     selected_source,
@@ -123,7 +124,7 @@ def _requirement(
             or any(c.isspace() or ord(c) < 32 for c in git_url)
         ):
             raise ToolManagementError(
-                "Use a credential-free HTTPS, SSH or file Git URL; select its revision with --ref."
+                "Use a credential-free HTTPS, SSH or file Git URL; select its revision with --ref. Configure a Git credential helper for authenticated HTTPS, or manage the original request directly with uv."
             )
         if ref is not None and (
             not ref or any(c.isspace() or ord(c) < 32 for c in ref)
@@ -348,27 +349,41 @@ def install_policy_inventory(
     ``match``, ``different``, or ``unknown``. Neither side is silently
     trusted: a contradiction is shown, not overwritten.
     """
+    if environment is None:
+        return {"status": "absent", "sources": {}}
+    from medre.source_overlay import source_policy_read_lock
+
+    try:
+        with source_policy_read_lock(environment):
+            return _read_install_policy(environment, compare=True)
+    except ToolManagementError:
+        return _read_install_policy(environment, compare=False)
+
+
+def _read_install_policy(environment: Path, *, compare: bool) -> dict[str, Any]:
     from medre import install_lock
 
     try:
-        if environment is None or not (environment / "uv-receipt.toml").is_file():
-            return {"status": "absent", "sources": {}}
         records = install_lock.load_install_sources(environment=environment)
     except ToolManagementError:
         return {"status": "unreadable", "sources": {}}
     if not records:
         return {"status": "absent", "sources": {}}
-    try:
-        requested = {
-            package_name(raw): raw
-            for raw in ToolInstallation.from_receipt(
-                environment
-            ).requested_requirements()
-        }
-        artifacts = install_lock.installed_sources(records.keys(), prefix=environment)
-    except ToolManagementError:
-        requested = None
-        artifacts = {}
+    requested = None
+    artifacts: dict[str, install_lock.InstalledArtifact] = {}
+    if compare:
+        try:
+            requested = {
+                package_name(raw): raw
+                for raw in ToolInstallation.from_receipt(
+                    environment
+                ).requested_requirements()
+            }
+            artifacts = install_lock.installed_sources(
+                records.keys(), prefix=environment
+            )
+        except ToolManagementError:
+            requested = None
     sources: dict[str, dict[str, Any]] = {}
     for name, record in sorted(records.items()):
         artifact = artifacts.get(name)
@@ -406,6 +421,9 @@ def source_inventory(catalog: SourceCatalog) -> dict[str, Any]:
         requested = {
             package_name(raw): raw for raw in installation.requested_requirements()
         }
+    except UnreadableToolReceipt as exc:
+        environment = exc.prefix
+        receipt_error = redact_source(str(exc))
     except NotToolInstallation as exc:
         from medre.source_overlay import venv_request
         from medre.tool_management import install_kind

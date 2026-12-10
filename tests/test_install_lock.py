@@ -1,8 +1,7 @@
-# medre-test-tier: compatibility
 """The install source policy records what adapter sources resolve to.
 
-The policy is intent; the receipt and installed metadata are evidence. A
-missing file means resolve-on-next-install; an untrustworthy one is an error,
+The policy is intent; the receipt and installed metadata are evidence. An
+untrustworthy file is an error,
 never a guess. Stored URLs carry no credentials, pins resolve to full
 commits, and manifest agreement is information only — it never blocks an
 operation.
@@ -59,7 +58,7 @@ def write_policy(path: Path, sources: dict, environment: str | None = None) -> P
 # ---------------------------------------------------------------------------
 
 
-def test_missing_policy_is_resolve_on_install(home):
+def test_missing_policy_has_no_recorded_intent(home):
     assert il.load_install_sources() == {}
     assert il.lockfile_path() == home / ".env.medre-install-sources.json"
 
@@ -118,20 +117,43 @@ def test_policy_is_scoped_to_one_tool_environment(home, tmp_path):
     assert records["medre-adapter-matrix"].resolved == SHA_A
 
 
+def policy_document(*, source: dict | None = None, **changes: object) -> str:
+    record = {
+        "mode": "track",
+        "url": "https://example.invalid/adapter.git",
+        "ref": "main",
+    }
+    if source is not None:
+        record.update(source)
+    return json.dumps(
+        {"version": 1, "environment": "e", "sources": {"matrix": record}, **changes}
+    )
+
+
 @pytest.mark.parametrize(
     "document",
     [
-        "not json {",
-        '{"version": 2, "sources": {}}',
-        '{"sources": {}}',
-        '{"version": 1}',
-        '{"version": 1, "sources": [], "extra": 1}',
-        '{"version": 1, "environment": "e", "sources": {"matrix": {"mode": "yolo", "url": "u", "ref": "main"}}}',
-        '{"version": 1, "environment": "e", "sources": {"matrix": {"mode": "track", "url": "u", "ref": "", "resolved": "abc"}}}',
-        '{"version": 1, "environment": "e", "sources": {"matrix": {"mode": "track", "url": "u", "ref": "main", "resolved": "abc"}}}',
-        '{"version": 1, "environment": "e", "sources": {"matrix": {"mode": "track", "url": "u", "ref": "main", "resolved_at": "yesterday"}}}',
-        '{"version": 1, "environment": "e", "sources": {"matrix": {"mode": "pinned", "url": "u", "ref": null}}}',
-        '{"version": 1, "environment": "e", "sources": {"matrix": 7}}',
+        pytest.param("not json {", id="json"),
+        pytest.param(policy_document(version=2), id="version"),
+        pytest.param('{"environment":"e","sources":{}}', id="missing-version"),
+        pytest.param('{"version":1,"sources":{}}', id="missing-environment"),
+        pytest.param('{"version":1,"environment":"e"}', id="missing-sources"),
+        pytest.param(policy_document(sources=[]), id="sources-type"),
+        pytest.param(policy_document(extra=1), id="unknown-field"),
+        pytest.param(policy_document(source={"mode": "yolo"}), id="mode"),
+        pytest.param(
+            policy_document(source={"ref": "", "resolved": SHA_A}), id="empty-ref"
+        ),
+        pytest.param(policy_document(source={"url": ""}), id="empty-url"),
+        pytest.param(policy_document(source={"url": "https://"}), id="invalid-url"),
+        pytest.param(policy_document(source={"resolved": "abc"}), id="commit"),
+        pytest.param(
+            policy_document(source={"resolved_at": "yesterday"}), id="timestamp"
+        ),
+        pytest.param(
+            policy_document(source={"mode": "pinned", "ref": None}), id="missing-pin"
+        ),
+        pytest.param(policy_document(sources={"matrix": 7}), id="record-type"),
     ],
 )
 def test_untrustworthy_policies_fail_closed(home, monkeypatch, document):
@@ -159,7 +181,13 @@ def test_unreadable_policy_is_an_error_not_a_guess(home):
 def test_record_keys_are_normalized(home):
     write_policy(
         il.lockfile_path(),
-        {"Medre_Adapter.Matrix": {"mode": "track", "url": "u", "ref": "main"}},
+        {
+            "Medre_Adapter.Matrix": {
+                "mode": "track",
+                "url": "https://example.invalid/adapter.git",
+                "ref": "main",
+            }
+        },
         environment=il.environment_identity(),
     )
     assert list(il.load_install_sources()) == ["medre-adapter-matrix"]
@@ -191,7 +219,7 @@ def test_record_installed_redacts_credentials_and_stamps_the_instant(home):
     assert "secret" not in stored and "hidden" not in stored
 
 
-def test_remove_reverts_to_resolve_on_install(home):
+def test_remove_clears_recorded_intent(home):
     records = il.record_installed(
         {},
         "medre-adapter-matrix",
@@ -250,7 +278,7 @@ def git_repo(tmp_path):
         text=True,
         capture_output=True,
     ).stdout.strip()
-    subprocess.run(["git", "tag", "v1.0"], cwd=path, check=True)
+    subprocess.run(["git", "tag", "--no-sign", "v1.0"], cwd=path, check=True)
     return path, head
 
 
@@ -557,3 +585,33 @@ def test_locator_falls_back_to_its_own_checkout_manifest(monkeypatch):
     assert path is not None
     assert Path(path).is_file()
     assert Path(path).name == "adapter-compatibility.json"
+
+
+def test_receipt_string_is_corroborated_by_installed_metadata(tmp_path, monkeypatch):
+    (tmp_path / "uv-receipt.toml").write_text(
+        '[tool]\nrequirements = ["medre", "matrix @ git+https://example.com/matrix.git@main"]\n'
+    )
+    monkeypatch.setattr(
+        il, "_metadata_sources", lambda prefix: {"matrix": _artifact("main", SHA_A)}
+    )
+    assert il.installed_sources(["matrix"], prefix=tmp_path) == {
+        "matrix": _artifact("main", SHA_A)
+    }
+
+
+def test_pin_evidence_compares_commit_case_without_folding_named_refs():
+    record = il.InstallSource(il.PINNED, "https://example.com/matrix.git", SHA_A, SHA_A)
+    artifact = _artifact(SHA_A.upper(), SHA_A.upper())
+    il.verify_pin("matrix", record, artifact)
+    assert il.policy_state(record, artifact) == "current"
+    il.validate_pins(
+        {"matrix": record},
+        [f"matrix @ git+https://example.com/matrix.git@{SHA_A.upper()}"],
+    )
+    assert not il.same_ref("Main", "main")
+
+
+def test_unresolved_tracking_policy_does_not_claim_agreement():
+    record = il.InstallSource(il.TRACK, "https://example.com/matrix.git", "main")
+    assert il.policy_state(record, _artifact("main", SHA_A)) == "unknown"
+    assert il.policy_state(record, _artifact("next", SHA_A)) == "stale"

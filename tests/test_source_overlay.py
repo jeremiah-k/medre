@@ -47,6 +47,15 @@ def catalog_file(tmp_path, body):
 pytestmark = pytest.mark.usefixtures("installed_commits", "managed_tool", "home")
 
 
+@pytest.fixture(autouse=True)
+def mock_policy_reconciliation(monkeypatch):
+    # These planner and journal tests simulate uv without publishing a receipt.
+    # Receipt and policy reconciliation are exercised with real uv separately.
+    monkeypatch.setattr(
+        install_commands, "_record_results", lambda *args, **kwargs: None
+    )
+
+
 def tonight_catalog(tmp_path, meshcore_commit):
     return catalog_file(
         tmp_path,
@@ -144,7 +153,7 @@ def test_old_scoped_paths_still_refuse_and_unguarded_install_replays_main(
     monkeypatch.setattr(
         upgrade,
         "installed_adapters",
-        lambda: {"medre-adapter-meshcore": {"meshcore"}},
+        lambda **kwargs: {"medre-adapter-meshcore": {"meshcore"}},
     )
     with pytest.raises(
         tm.ToolManagementError, match="cannot preserve the mutable source"
@@ -1165,6 +1174,65 @@ def test_restore_replays_a_pending_record_and_discloses_it(
     out = capsys.readouterr().out
     assert "may not have completed" in out
     assert "Restore complete" in out
+
+
+@pytest.mark.parametrize("action", ["overlay", "restore"])
+def test_source_replay_keeps_journal_pending_if_policy_publication_fails(
+    action,
+    installation,
+    tmp_path,
+    monkeypatch,
+    capsys,
+):
+    path = tmp_path / "overlay.yaml"
+    path.write_text(
+        f"adapters:\n  meshcore: medre-adapter-meshcore @ git+{MAIN}/medre-adapter-meshcore.git@{'e' * 40}\n"
+    )
+    catalog = tm.load_source_catalog(path, defaults={})
+    apply = overlay.plan_overlay_apply(installation, catalog, catalog_path=str(path))
+    assert apply.state is not None
+    arguments = ["sources", action]
+    if action == "restore":
+        overlay.save_overlay_state(apply.state)
+        installation.receipt["requirements"] = list(apply.state["request"])
+    else:
+        arguments.append(str(path))
+    monkeypatch.setattr(tm.ToolInstallation, "inspect", lambda: installation)
+
+    def run(command, **kwargs):
+        if "--dry-run" not in command:
+            pending = overlay.load_overlay_state()
+            installation.receipt["requirements"] = list(pending["pending_request"])
+        return subprocess.CompletedProcess(command, 0)
+
+    calls = []
+
+    def reconcile(installation, records, *, desired, **kwargs):
+        calls.append(desired)
+        assert desired == installation.requirements()
+        if len(calls) == 1:
+            raise tm.ToolManagementError(
+                "Packages changed; injected policy write failure"
+            )
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(install_commands, "_record_results", reconcile)
+    with pytest.raises(SystemExit) as exc:
+        main(arguments)
+    assert exc.value.code == 2
+    assert "Packages changed; injected policy write failure" in capsys.readouterr().err
+    pending = overlay.load_overlay_state()
+    assert pending["pending_action"] == action
+    assert pending["restore"] == apply.state["restore"]
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: pytest.fail("retry ran uv"))
+    main(arguments)
+    assert calls[0] == calls[1]
+    completed = overlay.load_overlay_state()
+    assert not completed.get("pending")
+    assert completed["restore"] == (
+        None if action == "restore" else apply.state["restore"]
+    )
 
 
 def test_matches_installed_compares_subdirectory_fragments(monkeypatch):

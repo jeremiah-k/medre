@@ -1,4 +1,3 @@
-# medre-test-tier: compatibility
 """Install sources on the CLI: recording, pinning, updating, and reporting.
 
 Pins are enforced in the uv request as full commits, the policy reconciles
@@ -10,6 +9,7 @@ real uv in tests/test_install_sources_uv.py.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -255,15 +255,22 @@ def test_update_to_moves_a_pinned_source_explicitly(tool, monkeypatch):
     assert record.ref == MOVED_SHA
     assert record.resolved == MOVED_SHA
 
+    assert any(
+        raw.startswith(MATRIX_DIST + " @ git+") and raw.endswith("@" + MOVED_SHA)
+        for raw in run.commands[0]
+    )
+
 
 def test_update_to_requires_a_pinned_source(tool, monkeypatch):
     expect_refusal(monkeypatch, ["adapters", "update", "matrix", "--to", MOVED_SHA])
 
 
-def test_bulk_update_refuses_a_pin_the_request_can_move(tool, monkeypatch):
+def test_bulk_update_refuses_malformed_pin_policy(tool, monkeypatch, capsys):
     seed_lockfile(pinned_record("v1.2.0"), tool)
     write_receipt(Path(tool.prefix), "v1.2.0", OLD_SHA)
     expect_refusal(monkeypatch, ["update"])
+
+    assert "Malformed install source record" in capsys.readouterr().err
 
 
 def test_bulk_update_keeps_an_enforced_pin_and_names_it(tool, monkeypatch, capsys):
@@ -295,6 +302,31 @@ def test_reset_skips_pinned_adapters_and_names_them(tool, monkeypatch, capsys):
     output = capsys.readouterr().out
     assert "Pinned adapters keep their recorded revision" in output
     assert MATRIX_DIST in output
+
+
+def test_reset_refuses_a_mixed_explicit_selection(tool, monkeypatch, capsys):
+    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA), tool)
+    expect_refusal(monkeypatch, ["adapters", "reset", "meshtastic", "matrix"])
+    output = capsys.readouterr()
+    assert "Unpin" in output.err and MATRIX_DIST in output.err
+    assert "tool install" not in output.out
+
+
+def test_reset_can_include_core_when_all_first_party_adapters_are_pinned(
+    tool,
+    monkeypatch,
+    capsys,
+):
+    seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA), tool)
+    write_receipt(tool.prefix, MOVED_SHA, MOVED_SHA)
+    tool.receipt.update(tm.ToolInstallation.from_receipt(tool.prefix).receipt)
+    monkeypatch.setattr(
+        "medre.self_upgrade.installed_adapters",
+        lambda **kwargs: {MATRIX_DIST: {"matrix"}},
+    )
+    main(["adapters", "reset", "--include-core", "--dry-run"])
+    output = capsys.readouterr().out
+    assert MATRIX_DIST in output and "Reset package sources: medre" in output
 
 
 # ---------------------------------------------------------------------------
@@ -341,6 +373,11 @@ def test_pin_to_reinstalls_at_the_explicit_revision(tool, monkeypatch):
     assert record.mode == il.PINNED
     assert record.ref == MOVED_SHA
     assert record.resolved == MOVED_SHA
+
+    assert any(
+        raw.startswith(MATRIX_DIST + " @ git+") and raw.endswith("@" + MOVED_SHA)
+        for raw in run.commands[0]
+    )
 
 
 def test_unpin_restores_the_tracked_request(tool, monkeypatch, capsys):
@@ -600,3 +637,299 @@ def test_abbreviated_to_keeps_pin_commands_off_the_provider_path(monkeypatch):
         with pytest.raises(SystemExit):
             cli_main.main(arguments)
     assert seen == [False, False, False]
+
+
+@pytest.mark.parametrize("previous_ref", ["release/1", None])
+def test_install_pin_restores_prior_same_repository_track_with_bare_catalog(
+    tool,
+    monkeypatch,
+    previous_ref,
+):
+    from dataclasses import replace
+
+    tm.sources_path().write_text("adapters:\n  matrix: medre-adapter-matrix\n")
+    seed_lockfile(replace(tracked_record(), ref=previous_ref), tool)
+    run = fake_uv_run(tool, MOVED_SHA, MOVED_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["adapters", "install", "matrix", "--pin", MOVED_SHA])
+    assert (
+        il.load_install_sources(environment=tool.prefix)[MATRIX_DIST].tracking_ref
+        == previous_ref
+    )
+
+
+def test_first_install_pin_retry_retains_the_catalog_tracking_default(
+    tool, monkeypatch
+):
+    tm.sources_path().write_text("adapters:\n  matrix: medre-adapter-matrix\n")
+    receipt = tool.prefix / "uv-receipt.toml"
+    receipt.write_text(
+        "\n".join(
+            line for line in receipt.read_text().splitlines() if MATRIX_DIST not in line
+        )
+        + "\n"
+    )
+    tool.receipt.update(tm.ToolInstallation.from_receipt(tool.prefix).receipt)
+    run = fake_uv_run(tool, MOVED_SHA, MOVED_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    arguments = ["adapters", "install", "matrix", "--pin", MOVED_SHA]
+
+    def fail(records, **kwargs):
+        raise tm.ToolManagementError("injected policy write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(il, "save_install_sources", fail)
+        with pytest.raises(SystemExit) as exc:
+            main(arguments)
+        assert exc.value.code == 2
+    assert il.load_install_sources(environment=tool.prefix) == {}
+    main(arguments)
+    assert (
+        il.load_install_sources(environment=tool.prefix)[MATRIX_DIST].tracking_ref
+        == "main"
+    )
+
+
+@pytest.mark.parametrize("previous_ref", ["stable/line", None])
+def test_pin_keeps_tracking_intent_after_policy_publication_failure(
+    tool,
+    monkeypatch,
+    previous_ref,
+):
+    import json
+
+    receipt = tool.prefix / "uv-receipt.toml"
+    text = receipt.read_text()
+    if previous_ref is None:
+        text = text.replace("?rev=main#", "#")
+    else:
+        text = text.replace("?rev=main#", f"?rev={previous_ref}#")
+    receipt.write_text(text)
+    tool.receipt.update(tm.ToolInstallation.from_receipt(tool.prefix).receipt)
+    run = fake_uv_run(tool, MOVED_SHA, MOVED_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    real_save = il.save_install_sources
+
+    def fail_once(records, **kwargs):
+        if records[MATRIX_DIST].mode == il.PINNED and len(run.commands) == 1:
+            raise tm.ToolManagementError("injected policy write failure")
+        return real_save(records, **kwargs)
+
+    monkeypatch.setattr(il, "save_install_sources", fail_once)
+    args = ["adapters", "pin", "matrix", "--to", MOVED_SHA]
+    with pytest.raises(SystemExit) as exc:
+        main(args)
+    assert exc.value.code == 2
+    assert (
+        il.load_install_sources(environment=tool.prefix)[MATRIX_DIST].mode == il.TRACK
+    )
+    main(args)
+    record = json.loads(il.lockfile_path(environment=tool.prefix).read_text())[
+        "sources"
+    ][MATRIX_DIST]
+    assert record["tracking_ref"] == previous_ref
+    assert record["ref"] == MOVED_SHA
+
+
+@pytest.mark.parametrize("action", ["pin", "unpin"])
+def test_pin_transitions_refuse_to_refresh_an_unselected_moving_source(
+    tool,
+    monkeypatch,
+    action,
+):
+    ref = MOVED_SHA if action == "unpin" else "main"
+    write_receipt(tool.prefix, ref, MOVED_SHA)
+    if action == "unpin":
+        seed_lockfile(pinned_record(ref, ref), tool)
+    receipt = tool.prefix / "uv-receipt.toml"
+    receipt.write_text(receipt.read_text().replace(f"?rev={'a' * 40}", "?rev=main"))
+    tool.receipt.update(tm.ToolInstallation.from_receipt(tool.prefix).receipt)
+    expect_refusal(monkeypatch, ["adapters", action, "matrix"])
+
+
+def test_remove_retry_clears_policy_after_uv_already_removed_the_request(
+    tool, monkeypatch
+):
+    seed_lockfile(pinned_record(MATRIX_SHA, MATRIX_SHA), tool)
+    write_receipt(tool.prefix, MATRIX_SHA, MATRIX_SHA)
+    tool.receipt.update(tm.ToolInstallation.from_receipt(tool.prefix).receipt)
+    run = fake_uv_run(tool, MATRIX_SHA, MATRIX_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    with monkeypatch.context() as patch:
+
+        def fail(*args, **kwargs):
+            raise tm.ToolManagementError("injected policy write failure")
+
+        patch.setattr(il, "save_install_sources", fail)
+        with pytest.raises(SystemExit) as exc:
+            main(["adapters", "remove", "matrix"])
+        assert exc.value.code == 2
+    main(["adapters", "remove", "matrix"])
+    assert len(run.commands) == 1
+    assert MATRIX_DIST not in il.load_install_sources(environment=tool.prefix)
+
+
+def test_readable_custom_receipt_keeps_native_bulk_upgrade(tool, monkeypatch):
+    seed_lockfile(tracked_record(), tool)
+    tool.receipt["options"] = {"prerelease": "allow"}
+    run = fake_uv_run(tool, "main", MATRIX_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+
+    main(["upgrade"])
+
+    assert run.commands == [["/bin/uv", "tool", "upgrade", "medre"]]
+    assert (
+        il.load_install_sources(environment=tool.prefix)[MATRIX_DIST].resolved
+        == MATRIX_SHA
+    )
+
+
+def test_native_upgrade_with_only_tracking_can_report_untranslatable_custom_request(
+    tool,
+    monkeypatch,
+    capsys,
+):
+    seed_lockfile(tracked_record(), tool)
+    tool.receipt["options"] = {"prerelease": "allow"}
+
+    def run(command, **kwargs):
+        assert command == ["/bin/uv", "tool", "upgrade", "medre"]
+        receipt = tool.prefix / "uv-receipt.toml"
+        receipt.write_text(
+            receipt.read_text().replace(
+                'name = "medre", git', 'name = "medre", future = true, git'
+            )
+        )
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    main(["upgrade"])
+    output = capsys.readouterr()
+    assert "Upgrade complete" in output.out
+    assert "Install policy not reconciled" in output.err
+    assert (
+        il.load_install_sources(environment=tool.prefix)[MATRIX_DIST]
+        == tracked_record()
+    )
+
+
+def test_managed_pin_on_windows_does_not_claim_direct_uv_equivalence(
+    tool,
+    monkeypatch,
+    capsys,
+):
+    monkeypatch.setattr(
+        "medre.cli.install_commands._source_mutation_supported", lambda: False
+    )
+    expect_refusal(monkeypatch, ["adapters", "pin", "matrix", "--to", MOVED_SHA])
+    output = capsys.readouterr()
+    assert "Direct uv execution does not update MEDRE install policy" in output.err
+    assert "Run the command above" not in output.err
+
+
+def test_owned_unreadable_receipt_shows_the_saved_policy_as_unknown(
+    tool, capsys, monkeypatch
+):
+    seed_lockfile(pinned_record(MATRIX_SHA, MATRIX_SHA), tool)
+    monkeypatch.setattr(
+        tm.ToolInstallation,
+        "inspect",
+        lambda: tm.ToolInstallation.from_receipt(tool.prefix),
+    )
+    (tool.prefix / "uv-receipt.toml").write_text("[")
+    main(["sources", "show", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert "Cannot read a valid" in report["receipt_error"]
+    assert report["install_policy"]["sources"][MATRIX_DIST]["state"] == "unknown"
+
+
+def test_source_replay_cannot_complete_if_uv_removes_the_receipt(
+    tool, monkeypatch, capsys
+):
+    from medre import source_overlay
+
+    catalog = tool.prefix / "overlay.yaml"
+    catalog.write_text(
+        f"adapters:\n  matrix: {MATRIX_DIST} @ git+{tracked_record().url}@{MOVED_SHA}\n"
+    )
+
+    def run(command, **kwargs):
+        if "--dry-run" not in command:
+            (tool.prefix / "uv-receipt.toml").unlink()
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    with pytest.raises(SystemExit) as exc:
+        main(["sources", "overlay", str(catalog)])
+    assert exc.value.code == 2
+    assert (
+        "Packages changed; Cannot read a valid MEDRE uv tool receipt"
+        in capsys.readouterr().err
+    )
+    assert source_overlay.load_overlay_state()["pending_action"] == "overlay"
+
+
+def test_explicit_repin_retry_publishes_policy_after_uv_moves_the_pin(
+    tool, monkeypatch
+):
+    write_receipt(tool.prefix, MATRIX_SHA, MATRIX_SHA)
+    tool.receipt.update(tm.ToolInstallation.from_receipt(tool.prefix).receipt)
+    seed_lockfile(pinned_record(MATRIX_SHA, MATRIX_SHA), tool)
+    run = fake_uv_run(tool, MOVED_SHA, MOVED_SHA)
+    monkeypatch.setattr(tm.subprocess, "run", run)
+    args = ["adapters", "update", "matrix", "--to", MOVED_SHA]
+
+    def fail(records, **kwargs):
+        raise tm.ToolManagementError("injected policy write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(il, "save_install_sources", fail)
+        with pytest.raises(SystemExit) as exc:
+            main(args)
+        assert exc.value.code == 2
+    assert (
+        il.load_install_sources(environment=tool.prefix)[MATRIX_DIST].ref == MATRIX_SHA
+    )
+    main(args)
+    assert (
+        il.load_install_sources(environment=tool.prefix)[MATRIX_DIST].ref == MOVED_SHA
+    )
+
+
+def test_pin_refuses_existing_https_credentials_before_contacting_git(
+    tool, monkeypatch, capsys
+):
+    receipt = tool.prefix / "uv-receipt.toml"
+    receipt.write_text(
+        receipt.read_text().replace(
+            "https://github.com", "https://operator:fixture-secret@github.com"
+        )
+    )
+    tool.receipt.update(tm.ToolInstallation.from_receipt(tool.prefix).receipt)
+    expect_refusal(monkeypatch, ["adapters", "pin", "matrix", "--to", "stable"])
+    output = capsys.readouterr()
+    assert (
+        "credential" in output.err and "fixture-secret" not in output.out + output.err
+    )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="managed locking requires POSIX")
+def test_sources_show_marks_policy_unknown_while_a_managed_writer_holds_the_lock(
+    tool, capsys
+):
+    import fcntl
+
+    from medre import source_overlay
+
+    seed_lockfile(tracked_record(), tool)
+    lock_path = source_overlay._source_lock_path(tool.prefix)
+    main(["sources", "show", "--json"])
+    before = json.loads(capsys.readouterr().out)
+    assert before["install_policy"]["sources"][MATRIX_DIST]["state"] == "current"
+    assert not lock_path.exists()
+
+    with lock_path.open("w") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        main(["sources", "show", "--json"])
+        during = json.loads(capsys.readouterr().out)
+        assert during["install_policy"]["sources"][MATRIX_DIST]["state"] == "unknown"

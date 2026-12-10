@@ -160,10 +160,10 @@ def _verify_scoped_sources(installation: ToolInstallation, packages: list[str]) 
 
 
 def selected_adapters(
-    selections: Collection[str], catalog: SourceCatalog
+    selections: Collection[str], catalog: SourceCatalog, *, prefix: Path
 ) -> tuple[str, ...]:
     """Map upgrade selections to installed adapter distribution names."""
-    providers = installed_adapters()
+    providers = installed_adapters(prefix=prefix)
     return tuple(
         sorted({_selection(selection, catalog, providers) for selection in selections})
     )
@@ -192,7 +192,7 @@ def plan_upgrade(
                 "Existing sources and constraints remain authoritative; pinned revisions stay pinned.",
             ),
         )
-    providers = {} if core_only else installed_adapters()
+    providers = {} if core_only else installed_adapters(prefix=installation.prefix)
     catalog = catalog or SourceCatalog(None, {})
     adapter_names = (
         sorted({_selection(selection, catalog, providers) for selection in selections})
@@ -264,7 +264,7 @@ def plan_adapter_reset(
     and a bulk reset skips pinned adapters instead of moving them.
     """
     requirements = installation.requirements()
-    providers = installed_adapters()
+    providers = installed_adapters(prefix=installation.prefix)
     defaults = {package_name(raw): raw for raw in GIT_SOURCES.values()}
     catalog = SourceCatalog(None, GIT_SOURCES)
     if any(_SELECTION.fullmatch(value) is None or "[" in value for value in selections):
@@ -300,7 +300,9 @@ def plan_adapter_reset(
             (),
             (
                 (
-                    "Installed first-party adapters are pinned; unpin before resetting."
+                    "Pinned adapters were skipped: "
+                    + ", ".join(skipped)
+                    + ". Unpin before resetting."
                     if skipped
                     else "No installed first-party adapters to reset."
                 ),

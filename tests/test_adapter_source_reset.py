@@ -16,10 +16,11 @@ from medre.tool_management import GIT_SOURCES, ToolInstallation, ToolManagementE
 @pytest.fixture
 def installation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> ToolInstallation:
     """Model a mixed development installation without importing any provider SDK."""
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path / "home"))
     monkeypatch.setattr(
         upgrade,
         "installed_adapters",
-        lambda: {
+        lambda **kwargs: {
             "medre-adapter-matrix": {"matrix"},
             "medre-adapter-meshtastic": {"meshtastic"},
             "community-radio": {"radio"},
@@ -87,7 +88,9 @@ def test_distribution_selection_and_duplicates_are_deterministic(installation):
 
 def test_no_first_party_providers_is_a_noop(installation, monkeypatch):
     """A community-only installation must not install the first-party defaults."""
-    monkeypatch.setattr(upgrade, "installed_adapters", lambda: {"custom": {"matrix"}})
+    monkeypatch.setattr(
+        upgrade, "installed_adapters", lambda **kwargs: {"custom": {"matrix"}}
+    )
     plan = upgrade.plan_adapter_reset(installation)
     assert plan.command == ()
     with pytest.raises(ToolManagementError, match="No first-party default"):
@@ -169,7 +172,9 @@ def test_explicit_core_reset_without_installed_first_party_adapters(
     installation, monkeypatch
 ):
     """Core recovery remains available in a community-only environment."""
-    monkeypatch.setattr(upgrade, "installed_adapters", lambda: {"custom": {"radio"}})
+    monkeypatch.setattr(
+        upgrade, "installed_adapters", lambda **kwargs: {"custom": {"radio"}}
+    )
     plan = upgrade.plan_adapter_reset(installation, include_core=True)
     assert plan.packages == ("medre",)
     assert "community-radio[crypto]==1.2" in plan.command

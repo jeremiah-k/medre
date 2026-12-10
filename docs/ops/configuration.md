@@ -1449,7 +1449,8 @@ medre adapters remove ALIAS... [--sources PATH] [--dry-run]
 medre adapters reset [ALIAS...] [--dry-run]
     Return selected installed first-party adapters, or all by default, to main.
     Drop the integration extra, retain ordinary extras and unrelated requests.
-    Pinned adapters are skipped.
+    Without selections, list and skip pinned adapters. An explicit selection
+    that includes a pinned adapter fails before resetting any package.
 
 medre dev sync [ALIAS...] [--project PATH] [--editable ALIAS=PATH]
     Sync a standalone checkout's locked core and CI-pinned SDK-free providers.

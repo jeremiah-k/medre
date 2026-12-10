@@ -452,6 +452,16 @@ def _receipt_requirement(value: object) -> str:
     return name
 
 
+class UnreadableToolReceipt(ToolManagementError):
+    """The environment was identified, but its tool receipt could not be read."""
+
+    def __init__(self, prefix: Path) -> None:
+        self.prefix = prefix
+        super().__init__(
+            "Cannot read a valid MEDRE uv tool receipt; repair this installation with uv."
+        )
+
+
 @dataclass(frozen=True)
 class ToolInstallation:
     """Verified uv ownership and the untouched receipt used to plan a change."""
@@ -505,19 +515,25 @@ class ToolInstallation:
             if not isinstance(receipt, dict) or not receipt.get("requirements"):
                 raise ValueError
         except (OSError, ValueError, KeyError, UnicodeError):
-            raise ToolManagementError(
-                "Cannot read a valid MEDRE uv tool receipt; repair this installation with uv."
-            ) from None
+            raise UnreadableToolReceipt(prefix) from None
         return cls(uv, prefix, receipt)
+
+    def has_custom_settings(self) -> bool:
+        """Whether uv must manage settings or constraints outside a replay."""
+        return bool(
+            self.receipt.keys()
+            - {
+                "requirements",
+                "entrypoints",
+                "python",
+                "options",
+            }
+            or self.receipt.get("options")
+        )
 
     def requirements(self) -> list[str]:
         """Preserve every explicit dependency, refusing settings we cannot replay."""
-        if self.receipt.keys() - {
-            "requirements",
-            "entrypoints",
-            "python",
-            "options",
-        } or self.receipt.get("options"):
+        if self.has_custom_settings():
             raise ToolManagementError(
                 "This tool uses custom uv settings or constraints. Scoped updates and source changes require direct uv management; plain 'medre upgrade' preserves these settings."
             )
