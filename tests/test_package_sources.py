@@ -11,6 +11,21 @@ from medre import tool_management as tm
 from medre.cli.main import main
 
 
+@pytest.fixture(autouse=True)
+def _isolate_source_state_lock(monkeypatch):
+    """Keep the POSIX-only source-state lock out of faked-platform cases.
+
+    These tests simulate Linux on every host, including Windows, where the
+    lock's ``fcntl`` import does not exist. The lock itself is covered by
+    tests/test_install_source_commands.py.
+    """
+    from contextlib import nullcontext
+
+    monkeypatch.setattr(
+        "medre.source_overlay.source_state_lock", lambda *args: nullcontext(())
+    )
+
+
 @pytest.fixture
 def installation(tmp_path):
     return tm.ToolInstallation(
