@@ -631,3 +631,42 @@ def test_pressure_cutoff_follows_the_pressure_constant(
             ).fetchall()
         }
     assert remaining == {five_days}
+
+
+def test_sweep_leaves_a_settled_generation_and_its_claim_untouched(
+    tmp_path: Path,
+) -> None:
+    """A generation that settled while a reader still held its claim loses
+    only its bounds: the sweep never rewrites the outbox row, so a swept
+    generation cannot authorize a send."""
+    now = datetime.now(timezone.utc)
+
+    async def _seed() -> Path:
+        storage = SQLiteStorage(str(tmp_path / "claim.db"))
+        await storage.initialize()
+        await storage.close()
+        return tmp_path / "claim.db"
+
+    db_path = asyncio.run(_seed())
+    _seed_delivery_state(db_path, now=now)
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute(
+            "UPDATE delivery_outbox SET worker_id = 'retry-worker',"
+            " locked_at = created_at, lease_until = created_at"
+            " WHERE outbox_id = 'old_terminal'"
+        )
+        conn.commit()
+
+    result = sweep_telemetry(str(db_path), now=now)
+    assert result["route_retry_bounds_removed"] == 1
+
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        row = conn.execute(
+            "SELECT status, worker_id, locked_at, lease_until FROM delivery_outbox"
+            " WHERE outbox_id = 'old_terminal'"
+        ).fetchone()
+        created_at = conn.execute(
+            "SELECT created_at FROM delivery_outbox WHERE outbox_id = 'old_terminal'"
+        ).fetchone()[0]
+    assert row == ("sent", "retry-worker", created_at, created_at)
+    assert "old_terminal" not in _remaining_bounds(db_path)
