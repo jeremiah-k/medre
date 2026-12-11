@@ -366,10 +366,11 @@ and are bounded by a documented 30-day retention window:
   stops growing on its own; the maintenance sweep below applies the same
   bound when you want the removal to happen anyway.
 - `delivery_route_retry_bounds` stores the content-free retry-policy facts
-  captured at outbox creation. Both readers of those bounds operate on
-  claimed, non-terminal generations, and replay allocates fresh bounds, so
-  a terminal generation's bounds are never read again once its admission
-  is older than 30 days. The maintenance sweep removes exactly those rows.
+  captured at outbox creation. The one production reader of those bounds
+  is post-erasure reconciliation, which runs on rows the retry worker has
+  claimed, and replay allocates fresh bounds, so a terminal generation's
+  bounds are never read again once its admission is older than 30 days.
+  The maintenance sweep removes exactly those rows.
   If a generation settles while a reconciliation reader still holds its
   claim, the sweep may remove the bounds before the reader consumes them:
   the stale claim then reconciles without bounds, an ambiguous or

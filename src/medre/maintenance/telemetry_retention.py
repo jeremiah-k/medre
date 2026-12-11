@@ -9,12 +9,12 @@ rather than delivery evidence:
   module applies the same bound to stores that receive no new pressure
   writes.
 - ``delivery_route_retry_bounds`` stores one content-free admission-time
-  retry-policy fact per outbox generation.  Both readers of those bounds
-  operate on claimed, non-terminal generations, and replay allocates
-  fresh bounds for new generations, so rows whose generation reached a
-  terminal status are never read again once their admission is older
-  than ``ROUTE_RETRY_BOUNDS_RETENTION_SECONDS``; those rows are removed
-  here.
+  retry-policy fact per outbox generation.  The one production reader of
+  those bounds is post-erasure reconciliation, which runs on rows the
+  retry worker has claimed, and replay allocates fresh bounds for new
+  generations, so rows whose generation reached a terminal status are
+  never read again once their admission is older than
+  ``ROUTE_RETRY_BOUNDS_RETENTION_SECONDS``; those rows are removed here.
 
 Nothing else is deleted.  Receipts, delivery observations, outbox rows,
 native references, canonical events, and the bounds of non-terminal
