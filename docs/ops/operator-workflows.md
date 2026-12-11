@@ -370,6 +370,12 @@ and are bounded by a documented 30-day retention window:
   claimed, non-terminal generations, and replay allocates fresh bounds, so
   a terminal generation's bounds are never read again once its admission
   is older than 30 days. The maintenance sweep removes exactly those rows.
+  If a generation settles while a reconciliation reader still holds its
+  claim, the sweep may remove the bounds before the reader consumes them:
+  the stale claim then reconciles without bounds, an ambiguous or
+  unfinalized attempt dead-letters instead of scheduling another one, and
+  a write against the settled generation is rejected as superseded — a
+  swept generation never authorizes a send.
 
 Run the sweep explicitly with:
 
