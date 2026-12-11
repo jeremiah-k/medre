@@ -297,6 +297,72 @@ def test_release_tags_cannot_collide_with_dev_namespace(tag):
         tagger.tags("release", tag, False, "dev", "c" * 40)
 
 
+def _write_release_tree(tmp_path, version, app_version=None):
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(f'[project]\nversion = "{version}"\n', encoding="utf-8")
+    chart = tmp_path / "deploy" / "helm" / "medre" / "Chart.yaml"
+    chart.parent.mkdir(parents=True)
+    if app_version is not None:
+        chart.write_text(f'appVersion: "{app_version}"\n', encoding="utf-8")
+    return pyproject, chart
+
+
+def test_release_tag_validation_covers_the_chart_app_version(tmp_path):
+    from scripts.ci.validate_release_version import (
+        read_chart_app_version,
+        validate_chart_app_version,
+    )
+
+    _, chart = _write_release_tree(tmp_path, "0.3.6", "0.3.6")
+    assert read_chart_app_version(chart) == "0.3.6"
+    assert validate_chart_app_version("0.3.6", chart) == "0.3.6"
+
+
+def test_chart_app_version_reads_bare_and_annotated_scalars(tmp_path):
+    from scripts.ci.validate_release_version import read_chart_app_version
+
+    chart = tmp_path / "Chart.yaml"
+    chart.write_text(
+        "apiVersion: v2\nname: medre\nversion: 0.1.0\n"
+        "appVersion: 0.3.6 # released image tag\n",
+        encoding="utf-8",
+    )
+    assert read_chart_app_version(chart) == "0.3.6"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "apiVersion: v2\nname: medre\nversion: 0.1.0\n",
+        'appVersion: "0.3.5"\nappVersion: "0.3.6"\n',
+        "appVersion:\n",
+        'appVersion: ""\n',
+    ],
+)
+def test_chart_app_version_refuses_missing_or_ambiguous_scalars(tmp_path, content):
+    from scripts.ci.validate_release_version import read_chart_app_version
+
+    chart = tmp_path / "Chart.yaml"
+    chart.write_text(content, encoding="utf-8")
+    with pytest.raises(ValueError):
+        read_chart_app_version(chart)
+
+
+def test_release_validation_fails_when_the_chart_lags_the_package(tmp_path):
+    from scripts.ci.validate_release_version import validate_chart_app_version
+
+    _, chart = _write_release_tree(tmp_path, "0.3.6", "0.3.5")
+    with pytest.raises(ValueError, match="appVersion is '0\\.3\\.5'"):
+        validate_chart_app_version("0.3.6", chart)
+
+
+def test_release_validation_refuses_a_missing_chart(tmp_path):
+    from scripts.ci.validate_release_version import validate_chart_app_version
+
+    with pytest.raises(OSError):
+        validate_chart_app_version("0.3.6", tmp_path / "Chart.yaml")
+
+
 def test_publish_policy_uses_workflow_revision_and_trusted_event(tmp_path, monkeypatch):
     # A selected checkout cannot supply publication tags. Only the checkout
     # action's resolved SHA crosses into the policy helper.
