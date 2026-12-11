@@ -377,7 +377,7 @@ Run the sweep explicitly with:
 medre storage sweep-telemetry --storage-path /path/to/medre.sqlite --yes
 ```
 
-The sweep runs online: each table's removal commits in its own transaction
+The sweep runs online: both tables' removals commit in one transaction
 that serializes with any running MEDRE writer, so scheduling it (for
 example from a cron or systemd timer) does not require stopping the bridge.
 It prints a content-free JSON report with the per-table removal counts and

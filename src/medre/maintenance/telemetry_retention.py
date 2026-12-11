@@ -106,10 +106,11 @@ def _sweep_route_retry_bounds(
 def sweep_telemetry(db_path: str, *, now: datetime) -> dict[str, Any]:
     """Run both telemetry retention sweeps and return a content-free report.
 
-    Each table's removal commits in its own ``BEGIN IMMEDIATE``
-    transaction, serializing with any concurrent MEDRE writer the same way
-    runtime writes do.  The report carries only counters, the retention
-    window, and the cutoffs — never identifiers or content.
+    Both tables' removals commit in one ``BEGIN IMMEDIATE`` transaction,
+    serializing with any concurrent MEDRE writer the same way runtime
+    writes do; the whole sweep is atomic.  The report carries only
+    counters, the retention window, and the cutoffs — never identifiers
+    or content.
     """
     cutoff = now - timedelta(seconds=ROUTE_RETRY_BOUNDS_RETENTION_SECONDS)
     conn = sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
