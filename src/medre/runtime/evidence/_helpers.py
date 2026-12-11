@@ -53,7 +53,7 @@ def _get_version() -> str:
     try:
         return importlib.metadata.version("medre")
     except importlib.metadata.PackageNotFoundError:
-        return "0.3.6"
+        return "0.3.7"
 
 
 def _now_utc() -> datetime:
