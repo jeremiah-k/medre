@@ -671,6 +671,20 @@ def test_sweep_leaves_a_settled_generation_and_its_claim_untouched(
     assert row == ("sent", "retry-worker", created_at, created_at)
     assert "old_terminal" not in _remaining_bounds(db_path)
 
+    async def _reserve_attempt() -> int | None:
+        storage = SQLiteStorage(str(db_path))
+        await storage.initialize()
+        try:
+            return await storage.reserve_outbox_attempt(
+                "old_terminal", "retry-worker", 1
+            )
+        finally:
+            await storage.close()
+
+    # The settled generation refuses the stale claim's attempt reservation
+    # even with its bounds gone: a swept generation cannot authorize a send.
+    assert asyncio.run(_reserve_attempt()) is None
+
 
 async def test_pressure_write_survives_a_failed_sweep(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
