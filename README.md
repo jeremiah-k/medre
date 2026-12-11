@@ -17,10 +17,12 @@ Python 3.12 works for the Matrix and Meshtastic example below. See the
 
 ```bash
 uv tool install --python 3.12 medre
+medre adapters install matrix meshtastic
 ```
 
 Run a one-way test route with simulated adapters. The demo runs on your machine
-and needs no accounts or radios.
+and needs no accounts or radios. Install both adapter packages before generating
+the sample: a sample is built from the adapters that are installed.
 
 ```bash
 medre config sample > sample.yaml
@@ -30,16 +32,11 @@ medre smoke --config sample.yaml --storage-path smoke.sqlite3 --json
 
 ## Run a bridge
 
-For a Matrix and Meshtastic bridge, add both adapters to the MEDRE environment.
-
-```bash
-medre adapters install matrix meshtastic
-```
-
-Follow [Getting Started](docs/ops/getting-started.md) to connect your account
-and radio and generate `bridge.yaml`. You can also start from a
-[worked example](examples/configs/README.md). Check the config and preview
-its routes before going live.
+For a Matrix and Meshtastic bridge, follow
+[Getting Started](docs/ops/getting-started.md), which installs the two
+adapters, connects your account and radio, and generates `bridge.yaml`. You
+can also start from a [worked example](examples/configs/README.md). Check the
+config and preview its routes before going live.
 
 ```bash
 medre config check --config bridge.yaml
