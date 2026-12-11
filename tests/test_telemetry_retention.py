@@ -618,8 +618,7 @@ def test_pressure_cutoff_follows_the_pressure_constant(
 
     assert result["pressure_rows_removed"] == 1
     assert (
-        result["retention_seconds"]["inbound_pressure_observations"]
-        == 10 * 24 * 3600
+        result["retention_seconds"]["inbound_pressure_observations"] == 10 * 24 * 3600
     )
     assert result["pressure_cutoff_window_start"] == pressure_window_start(
         int((now - timedelta(seconds=10 * 24 * 3600)).timestamp())
