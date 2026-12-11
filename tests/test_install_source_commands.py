@@ -19,7 +19,7 @@ from medre import install_lock as il
 from medre import tool_management as tm
 from medre.cli.main import main
 
-MATRIX_SHA = "42697444c6cda37c180a86b7bf8a6566236a0cb3"
+MATRIX_SHA = "7b8c3b769a9220ca7eaab76e313f83ab6fc9304d"
 MOVED_SHA = "02b6ac8201d3ed65aa4e37a6b96d2c934d79c8ff"
 OLD_SHA = "0" * 40
 MATRIX_DIST = "medre-adapter-matrix"
