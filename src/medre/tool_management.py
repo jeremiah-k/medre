@@ -452,6 +452,16 @@ def _receipt_requirement(value: object) -> str:
     return name
 
 
+class UnreadableToolReceipt(ToolManagementError):
+    """The environment was identified, but its tool receipt could not be read."""
+
+    def __init__(self, prefix: Path) -> None:
+        self.prefix = prefix
+        super().__init__(
+            "Cannot read a valid MEDRE uv tool receipt; repair this installation with uv."
+        )
+
+
 @dataclass(frozen=True)
 class ToolInstallation:
     """Verified uv ownership and the untouched receipt used to plan a change."""
@@ -505,19 +515,25 @@ class ToolInstallation:
             if not isinstance(receipt, dict) or not receipt.get("requirements"):
                 raise ValueError
         except (OSError, ValueError, KeyError, UnicodeError):
-            raise ToolManagementError(
-                "Cannot read a valid MEDRE uv tool receipt; repair this installation with uv."
-            ) from None
+            raise UnreadableToolReceipt(prefix) from None
         return cls(uv, prefix, receipt)
+
+    def has_custom_settings(self) -> bool:
+        """Whether uv must manage settings or constraints outside a replay."""
+        return bool(
+            self.receipt.keys()
+            - {
+                "requirements",
+                "entrypoints",
+                "python",
+                "options",
+            }
+            or self.receipt.get("options")
+        )
 
     def requirements(self) -> list[str]:
         """Preserve every explicit dependency, refusing settings we cannot replay."""
-        if self.receipt.keys() - {
-            "requirements",
-            "entrypoints",
-            "python",
-            "options",
-        } or self.receipt.get("options"):
+        if self.has_custom_settings():
             raise ToolManagementError(
                 "This tool uses custom uv settings or constraints. Scoped updates and source changes require direct uv management; plain 'medre upgrade' preserves these settings."
             )
@@ -530,6 +546,14 @@ class ToolInstallation:
             raise ToolManagementError(
                 "Additional tool executables require direct uv management."
             )
+        return self.requested_requirements()
+
+    def requested_requirements(self) -> list[str]:
+        """Inspect explicit requests without asserting they can be replayed.
+
+        Custom options can make replay unsafe without making the recorded
+        request unknowable. Mutation planning must use requirements().
+        """
         if (
             not isinstance(self.receipt["requirements"], list)
             or not self.receipt["requirements"]
@@ -552,10 +576,19 @@ class ToolInstallation:
             )
         return requirements
 
-    def change_adapters(
-        self, selections: list[str], sources: dict[str, str], *, remove: bool = False
-    ) -> list[str]:
-        """Build uv's complete desired tool request, retaining unrelated packages."""
+    def adapter_request(
+        self,
+        selections: list[str],
+        sources: dict[str, str],
+        *,
+        remove: bool = False,
+        overrides: Mapping[str, str] | None = None,
+    ) -> tuple[list[str], set[str]]:
+        """Build uv's complete desired tool request, retaining unrelated packages.
+
+        ``overrides`` names distributions whose request replaces the catalog
+        resolution, such as a pinned exact-ref requirement.
+        """
         requirements = self.requirements()
         desired = {package_name(r): r for r in requirements[1:]}
         reinstall: set[str] = set()
@@ -575,11 +608,24 @@ class ToolInstallation:
                     )
                 del desired[name]
             else:
+                if overrides is not None and name in overrides:
+                    requirement = overrides[name]
                 desired[name] = requirement
                 reinstall.add(name)
-        return self.install_request(
-            [requirements[0], *desired.values()], reinstall=reinstall
+        return [requirements[0], *desired.values()], reinstall
+
+    def change_adapters(
+        self,
+        selections: list[str],
+        sources: dict[str, str],
+        *,
+        remove: bool = False,
+        overrides: Mapping[str, str] | None = None,
+    ) -> list[str]:
+        requirements, reinstall = self.adapter_request(
+            selections, sources, remove=remove, overrides=overrides
         )
+        return self.install_request(requirements, reinstall=reinstall)
 
     def install_request(
         self,

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import importlib.metadata
 import re
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from medre.tool_management import (
@@ -26,13 +28,32 @@ class UpgradePlan:
     command: tuple[str, ...]
     packages: tuple[str, ...]
     notes: tuple[str, ...]
+    requirements: tuple[str, ...] | None = None
 
 
-def installed_adapters() -> dict[str, set[str]]:
+def installed_adapters(*, prefix: Path | None = None) -> dict[str, set[str]]:
     """Read provider metadata without importing adapters or optional SDKs."""
     providers: dict[str, set[str]] = {}
     try:
-        for entry in importlib.metadata.entry_points(group="medre.adapters"):
+        entries: Iterable[importlib.metadata.EntryPoint]
+        if prefix is None:
+            entries = importlib.metadata.entry_points(group="medre.adapters")
+        else:
+            paths = [
+                str(p)
+                for p in (
+                    *prefix.glob("lib/python*/site-packages"),
+                    prefix / "Lib/site-packages",
+                )
+                if p.is_dir()
+            ]
+            entries = [
+                entry
+                for dist in importlib.metadata.distributions(path=paths)
+                for entry in dist.entry_points
+                if entry.group == "medre.adapters"
+            ]
+        for entry in entries:
             if entry.dist is None:
                 raise ToolManagementError(
                     "Cannot identify an installed adapter distribution."
@@ -138,6 +159,16 @@ def _verify_scoped_sources(installation: ToolInstallation, packages: list[str]) 
             )
 
 
+def selected_adapters(
+    selections: Collection[str], catalog: SourceCatalog, *, prefix: Path
+) -> tuple[str, ...]:
+    """Map upgrade selections to installed adapter distribution names."""
+    providers = installed_adapters(prefix=prefix)
+    return tuple(
+        sorted({_selection(selection, catalog, providers) for selection in selections})
+    )
+
+
 def plan_upgrade(
     installation: ToolInstallation,
     *,
@@ -161,7 +192,7 @@ def plan_upgrade(
                 "Existing sources and constraints remain authoritative; pinned revisions stay pinned.",
             ),
         )
-    providers = {} if core_only else installed_adapters()
+    providers = {} if core_only else installed_adapters(prefix=installation.prefix)
     catalog = catalog or SourceCatalog(None, {})
     adapter_names = (
         sorted({_selection(selection, catalog, providers) for selection in selections})
@@ -211,7 +242,9 @@ def plan_upgrade(
             command.extend(["--upgrade-package", name])
     else:
         command.append("--upgrade")
-    return UpgradePlan(tuple(command), tuple(packages), tuple(notes))
+    return UpgradePlan(
+        tuple(command), tuple(packages), tuple(notes), tuple(desired.values())
+    )
 
 
 def plan_adapter_reset(
@@ -219,6 +252,7 @@ def plan_adapter_reset(
     *,
     selections: tuple[str, ...] = (),
     include_core: bool = False,
+    pinned: Collection[str] = (),
 ) -> UpgradePlan:
     """Return installed first-party providers to defaults without consulting overrides.
 
@@ -226,27 +260,54 @@ def plan_adapter_reset(
     extra but retains ordinary features and other requested packages. Core
     keeps its recorded source unless include_core explicitly selects main.
     Community providers have no host-owned default and are never guessed.
+    Pinned sources never change silently: a named pinned adapter is refused,
+    and a bulk reset skips pinned adapters instead of moving them.
     """
     requirements = installation.requirements()
-    providers = installed_adapters()
+    providers = installed_adapters(prefix=installation.prefix)
     defaults = {package_name(raw): raw for raw in GIT_SOURCES.values()}
     catalog = SourceCatalog(None, GIT_SOURCES)
     if any(_SELECTION.fullmatch(value) is None or "[" in value for value in selections):
         raise ToolManagementError(
             "Reset accepts installed adapter aliases or distribution names without extras."
         )
+    pinned_names = {package_name(name) for name in pinned}
+    skipped: list[str] = []
     names = (
         sorted({_selection(value, catalog, providers) for value in selections})
         if selections
         else sorted(providers.keys() & defaults.keys())
     )
+    if selections:
+        for name in names:
+            if name in pinned_names:
+                raise ToolManagementError(
+                    f"{name} is pinned at its recorded revision; reset would silently move it. "
+                    "Unpin it first, or set an explicit revision with 'medre adapters update "
+                    f"{name} --to REF'."
+                )
+    else:
+        skipped = sorted(name for name in names if name in pinned_names)
+        names = [name for name in names if name not in pinned_names]
     for name in names:
         if name not in defaults:
             raise ToolManagementError(
                 f"No first-party default source for {name}; use 'medre adapters install' with an explicit source catalog."
             )
     if not names and not include_core:
-        return UpgradePlan((), (), ("No installed first-party adapters to reset.",))
+        return UpgradePlan(
+            (),
+            (),
+            (
+                (
+                    "Pinned adapters were skipped: "
+                    + ", ".join(skipped)
+                    + ". Unpin before resetting."
+                    if skipped
+                    else "No installed first-party adapters to reset."
+                ),
+            ),
+        )
     desired = {package_name(raw): raw for raw in requirements}
     for name in names:
         source = defaults[name]
@@ -281,4 +342,12 @@ def plan_adapter_reset(
     ]
     if providers.keys() - defaults.keys() and not selections:
         notes.append("Community adapter sources remain unchanged.")
-    return UpgradePlan(tuple(command), tuple(packages), tuple(notes))
+    if skipped and not selections:
+        notes.append(
+            "Pinned adapters keep their recorded revision: "
+            + ", ".join(skipped)
+            + ". Unpin before resetting."
+        )
+    return UpgradePlan(
+        tuple(command), tuple(packages), tuple(notes), tuple(desired.values())
+    )

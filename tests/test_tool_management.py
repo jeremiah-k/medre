@@ -16,7 +16,18 @@ from medre.cli.main import main
 
 
 @pytest.fixture
-def tool(tmp_path):
+def tool(tmp_path, monkeypatch):
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path))
+    (tmp_path / "uv-receipt.toml").write_text(
+        "[tool]\n"
+        "requirements = [\n"
+        '    { name = "medre", git = "https://example.com/core.git?rev=stable#abcdef" },\n'
+        '    { name = "community-radio", extras = ["crypto"], specifier = "==1.2" },\n'
+        '    { name = "other-dependency", specifier = ">=2,<3", '
+        "marker = \"python_version >= '3.11'\" },\n"
+        "]\n"
+        'entrypoints = [ { name = "medre", from = "medre" } ]\n'
+    )
     return tm.ToolInstallation(
         "/bin/uv",
         tmp_path,

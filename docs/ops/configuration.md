@@ -1433,8 +1433,15 @@ medre sources switch [core|ALIAS...] [--all] (--from index|git|local | --require
     Use --version, --git-url/--ref or --path/--editable with --from for one package.
     --requirement supplies an explicit named requirement instead of --from.
 
-medre adapters install ALIAS... [--sources PATH] [--dry-run]
+medre adapters install ALIAS... [--sources PATH] [--pin REF] [--dry-run]
     Install adapter packages in the owning uv tool environment.
+    --pin requires one Git source and enforces its exact resolved commit.
+
+medre adapters pin ALIAS [--to REF] [--sources PATH] [--dry-run]
+    Reinstall the installed Git commit, or select an exact pin via --to.
+
+medre adapters unpin ALIAS [--sources PATH] [--dry-run]
+    Reinstall the preceding tracked revision of the same Git source.
 
 medre adapters remove ALIAS... [--sources PATH] [--dry-run]
     Remove explicit adapter package requirements.
@@ -1442,6 +1449,8 @@ medre adapters remove ALIAS... [--sources PATH] [--dry-run]
 medre adapters reset [ALIAS...] [--dry-run]
     Return selected installed first-party adapters, or all by default, to main.
     Drop the integration extra, retain ordinary extras and unrelated requests.
+    Without selections, list and skip pinned adapters. An explicit selection
+    that includes a pinned adapter fails before resetting any package.
 
 medre dev sync [ALIAS...] [--project PATH] [--editable ALIAS=PATH]
     Sync a standalone checkout's locked core and CI-pinned SDK-free providers.
@@ -1460,9 +1469,10 @@ medre upgrade [ALIAS...] [--core-only | --adapters-only] [--sources PATH] [--syn
 medre update [ALIAS...] [--core-only | --adapters-only] [--sources PATH] [--sync-sources] [--dry-run]
     Alias of medre upgrade.
 
-medre adapters upgrade [ALIAS...] [--sources PATH] [--sync-sources] [--dry-run]
+medre adapters upgrade [ALIAS...] [--sources PATH] [--sync-sources | --to REF] [--dry-run]
     Update installed adapters without requesting a core upgrade.
     medre adapters update is the same operation.
+    --to moves one existing pin explicitly. Bulk updates retain exact pins.
 
 medre diagnostics [--config PATH] [--refresh-health] [--format human|json|prometheus]
     Print a pre-flight diagnostics summary. Without --refresh-health, reports

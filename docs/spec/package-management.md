@@ -54,6 +54,12 @@ no-op for adapter-only updates. Package-management dispatch MUST bypass adapter 
 imports so a broken adapter can be updated or removed. Package changes require
 a process restart before adapter discovery reflects them.
 
+Pin and unpin transitions MUST use the scoped-source safeguards. A preview on
+Windows does not execute a managed pin transition. Direct uv execution changes
+the installer request without publishing MEDRE's install policy. An inline
+HTTPS credential in a saved request is not supported for a managed pin
+transition. Use a Git credential helper, or manage the original request with uv.
+
 ## Source catalog
 
 The catalog conforms to [the source schema](../schemas/package-sources.schema.json).
@@ -84,9 +90,12 @@ by package updates.
 
 `adapters reset [SELECTION ...]` MUST restore only selected installed first-party
 adapters to built-in main sources. Without selections it MUST select all installed
-first-party adapters. It MUST remove only the `integration` extra and preserve
-other selected-adapter extras. Saved catalogs MUST remain unchanged; reset MUST
-NOT consult them. Unknown and community selections MUST fail before execution.
+first-party adapters except adapters pinned to an exact revision, and it MUST name
+the pinned adapters it skipped. Explicitly selecting a pinned adapter MUST fail
+before execution and direct the operator to unpin it or move the pin instead. It
+MUST remove only the `integration` extra and preserve other selected-adapter
+extras. Saved catalogs MUST remain unchanged; reset MUST NOT consult them. Unknown
+and community selections MUST fail before execution.
 
 `--include-core` MUST be accepted only with `adapters reset`. It MUST explicitly
 replace the saved core requirement with MEDRE's built-in main source, preserving
@@ -185,9 +194,10 @@ The overlay MUST persist a restore point in MEDRE's state location — an
 installer-independent, versioned file storing requirement strings and the
 detected install kind, installation prefix, editable modes and additions —
 and MUST do so before the installer runs, with the
-restore point marked as not completed. The mark is removed only after the
-installer succeeds, so a failed or interrupted install leaves the previous
-request reachable and the record says the overlay may not have completed;
+restore point marked as not completed. For a uv tool, completion MUST follow
+both a successful install and install policy reconciliation. A failed or
+interrupted operation leaves the previous request reachable and the record
+says the overlay may not have completed;
 it does not guarantee that installed packages are unchanged. A record for
 another installation or an unusable record MUST NOT be replayed or replaced.
 Source-state writers MUST serialize inspection, installation and journal
@@ -196,8 +206,9 @@ inherit both locks so an exited parent cannot admit another source-state
 writer while its installer is still running.
 `restore` MUST work from such a record and MUST disclose that state. A
 record write failure after the installer succeeded MUST exit non-zero, name
-the record path, and state that packages changed. The record MUST NOT store
-a requirement whose URL carries credentials or a query secret; such an
+the record path, and state that packages changed. If policy reconciliation
+fails after uv succeeds, the pending operation remains retryable. The record
+MUST NOT store a requirement whose URL carries credentials or a query secret; such an
 installation MUST refuse instead. An active overlay MUST keep the original
 pre-overlay restore point: re-applying or applying a second file must not
 make the pre-overlay state unreachable, and a replay that already matches

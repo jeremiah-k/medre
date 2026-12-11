@@ -27,6 +27,7 @@ from medre.tool_management import (
     SourceCatalog,
     ToolInstallation,
     ToolManagementError,
+    UnreadableToolReceipt,
     package_name,
     redact_source,
     selected_source,
@@ -123,7 +124,7 @@ def _requirement(
             or any(c.isspace() or ord(c) < 32 for c in git_url)
         ):
             raise ToolManagementError(
-                "Use a credential-free HTTPS, SSH or file Git URL; select its revision with --ref."
+                "Use a credential-free HTTPS, SSH or file Git URL; select its revision with --ref. Configure a Git credential helper for authenticated HTTPS, or manage the original request directly with uv."
             )
         if ref is not None and (
             not ref or any(c.isspace() or ord(c) < 32 for c in ref)
@@ -158,6 +159,76 @@ def _requirement(
     raise ToolManagementError(
         "Choose --from index, git or local, or an explicit --requirement."
     )
+
+
+def git_source(requirement: str) -> tuple[str, str | None] | None:
+    """Return ``(repository, requested ref)`` for a Git requirement, or ``None``.
+
+    The repository keeps the ``git+`` scheme prefix and carries no requested
+    ref; ``None`` means the requirement is not a Git source.
+    """
+    match = _REQUIREMENT.match(requirement)
+    if match is None:
+        return None
+    source, _ = split_requirement_marker(requirement)
+    tail = source[match.end() :].strip().removeprefix("@").strip()
+    if not tail.startswith("git+"):
+        return None
+    from urllib.parse import unquote
+
+    from medre.source_overlay import _split_git_source
+
+    base, ref, fragment = _split_git_source(tail)
+    return base + (fragment or ""), unquote(ref) if ref else None
+
+
+def pinned_requirement(name: str, selected: str, *, ref: str | None) -> str:
+    """Build the exact-ref Git requirement that pins one source at ``ref``.
+
+    The repository URL is recovered from the requirement itself, falling back
+    to the first-party default; extras and markers survive the rebuild. A
+    source without a Git repository cannot be pinned: an exact revision is a
+    Git concept, and an index release or local path is already fixed.
+    """
+    match = _REQUIREMENT.match(selected)
+    if match is None:
+        raise ToolManagementError(f"Cannot pin the unrecognised source {selected!r}.")
+    source, marker = split_requirement_marker(selected)
+    tail = source[match.end() :].strip().removeprefix("@").strip()
+    defaults = {package_name(raw): raw for raw in GIT_SOURCES.values()}
+    if tail:
+        parsed_git = git_source(selected)
+        if parsed_git is None:
+            raise ToolManagementError(
+                "Only Git sources can be pinned; this source is an index or "
+                "local requirement."
+            )
+        git_url = parsed_git[0]
+    elif name in defaults:
+        git_url = defaults[name].split(" @ git+", 1)[1].rsplit("@", 1)[0]
+    else:
+        raise ToolManagementError(
+            f"Only Git sources can be pinned; {name} is installed from an index "
+            "or local source. Record a Git source with 'medre adapters install' first."
+        )
+    base = name + ("[" + match[2] + "]" if match[2] else "")
+    git_url, separator, fragment = git_url.partition("#")
+    requirement = _requirement(
+        name,
+        base,
+        source="git",
+        version=None,
+        git_url=git_url,
+        ref=ref,
+        path=None,
+        editable=False,
+        requirement=None,
+    )
+    if separator:
+        requirement += "#" + fragment
+    if marker and split_requirement_marker(requirement)[1] is None:
+        requirement += " ; " + marker
+    return requirement
 
 
 def plan_source_switch(
@@ -263,16 +334,96 @@ def plan_source_switch(
             "Source catalogs are unchanged; install and --sync-sources deliberately apply catalog choices again.",
             "uv may adjust shared dependencies. Source changes do not roll back stored data.",
         ),
+        tuple(desired.values()),
     )
+
+
+def install_policy_inventory(
+    environment: Path | None,
+) -> dict[str, Any]:
+    """Reconcile the recorded install policy with the environment's evidence.
+
+    The uv receipt and the installed distribution metadata are what actually
+    ran; the policy is intent. Each record reports ``current``, ``stale`` or
+    ``unknown`` against that evidence, plus its manifest agreement —
+    ``match``, ``different``, or ``unknown``. Neither side is silently
+    trusted: a contradiction is shown, not overwritten.
+    """
+    if environment is None:
+        return {"status": "absent", "sources": {}}
+    from medre.source_overlay import source_policy_read_lock
+
+    try:
+        with source_policy_read_lock(environment):
+            return _read_install_policy(environment, compare=True)
+    except ToolManagementError:
+        return _read_install_policy(environment, compare=False)
+
+
+def _read_install_policy(environment: Path, *, compare: bool) -> dict[str, Any]:
+    from medre import install_lock
+
+    try:
+        records = install_lock.load_install_sources(environment=environment)
+    except ToolManagementError:
+        return {"status": "unreadable", "sources": {}}
+    if not records:
+        return {"status": "absent", "sources": {}}
+    requested = None
+    artifacts: dict[str, install_lock.InstalledArtifact] = {}
+    if compare:
+        try:
+            requested = {
+                package_name(raw): raw
+                for raw in ToolInstallation.from_receipt(
+                    environment
+                ).requested_requirements()
+            }
+            artifacts = install_lock.installed_sources(
+                records.keys(), prefix=environment
+            )
+        except ToolManagementError:
+            requested = None
+    sources: dict[str, dict[str, Any]] = {}
+    for name, record in sorted(records.items()):
+        artifact = artifacts.get(name)
+        state = install_lock.policy_state(record, artifact)
+        if requested is not None and (
+            name not in requested or git_source(requested[name]) is None
+        ):
+            state = "stale"
+        sources[name] = {
+            "mode": record.mode,
+            "ref": record.ref,
+            "resolved": record.resolved,
+            "resolved_at": record.resolved_at,
+            "state": state,
+            "installed_ref": artifact.ref if artifact else None,
+            "installed_resolved": artifact.resolved if artifact else None,
+            "manifest_match": install_lock.manifest_agreement(
+                artifact.resolved if artifact else None, name
+            ),
+            "url": redact_source(record.url),
+            "installed_url": redact_source(artifact.url) if artifact else None,
+            "tracking_ref": record.tracking_ref,
+        }
+    return {"status": "recorded", "sources": sources}
 
 
 def source_inventory(catalog: SourceCatalog) -> dict[str, Any]:
     """Read configured, requested and installed sources without importing providers."""
+    environment: Path | None = None
     requested: dict[str, str] = {}
     receipt_error = None
     try:
         installation = ToolInstallation.inspect()
-        requested = {package_name(raw): raw for raw in installation.requirements()}
+        environment = installation.prefix
+        requested = {
+            package_name(raw): raw for raw in installation.requested_requirements()
+        }
+    except UnreadableToolReceipt as exc:
+        environment = exc.prefix
+        receipt_error = redact_source(str(exc))
     except NotToolInstallation as exc:
         from medre.source_overlay import venv_request
         from medre.tool_management import install_kind
@@ -341,4 +492,5 @@ def source_inventory(catalog: SourceCatalog) -> dict[str, Any]:
         "packages": rows,
         "receipt_error": receipt_error,
         "provider_error": provider_error,
+        "install_policy": install_policy_inventory(environment),
     }

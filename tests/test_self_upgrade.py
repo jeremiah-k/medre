@@ -42,7 +42,7 @@ def providers(monkeypatch):
     monkeypatch.setattr(
         upgrade,
         "installed_adapters",
-        lambda: {"custom-matrix": {"matrix"}, "radio": {"radio"}},
+        lambda **kwargs: {"custom-matrix": {"matrix"}, "radio": {"radio"}},
     )
 
 
@@ -55,7 +55,7 @@ def test_core_only_retains_every_adapter_source_extra_and_marker(tool, monkeypat
     monkeypatch.setattr(
         upgrade,
         "installed_adapters",
-        lambda: pytest.fail("core-only inspected providers"),
+        lambda **kwargs: pytest.fail("core-only inspected providers"),
     )
     plan = upgrade.plan_upgrade(tool, core_only=True)
     assert plan.command[-2:] == ("--upgrade-package", "medre")
@@ -159,7 +159,7 @@ def test_selective_updates_refuse_custom_options_instead_of_losing_them(tool):
 
 
 def test_no_adapters_is_a_successful_noop(tool, monkeypatch):
-    monkeypatch.setattr(upgrade, "installed_adapters", lambda: {})
+    monkeypatch.setattr(upgrade, "installed_adapters", lambda **kwargs: {})
     assert upgrade.plan_upgrade(tool, adapters_only=True).command == ()
 
 
@@ -237,7 +237,7 @@ def test_adapter_check_rejects_selections_with_accurate_guidance(capsys):
         main(["adapters", "check", "matrix"])
     assert exc.value.code == 2
     assert (
-        "only install, remove, upgrade, and reset accept selections"
+        "only install, remove, pin, unpin, upgrade, and reset accept selections"
         in capsys.readouterr().err
     )
 
@@ -290,7 +290,7 @@ def test_bulk_repair_does_not_require_readable_provider_metadata(tool, monkeypat
     monkeypatch.setattr(
         upgrade,
         "installed_adapters",
-        lambda: pytest.fail("metadata required to repair tool"),
+        lambda **kwargs: pytest.fail("metadata required to repair tool"),
     )
     assert upgrade.plan_upgrade(tool).command == tuple(tool.update())
 

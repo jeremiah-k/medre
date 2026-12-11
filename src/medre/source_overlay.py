@@ -156,19 +156,22 @@ def _installation_identity() -> str:
     return os.path.normcase(str(Path(sys.prefix).resolve()))
 
 
-def _source_lock_path() -> Path:
+def _source_lock_path(prefix: Path | None = None) -> Path:
     # The installer may replace the environment itself. Keep the lock outside
     # it, independent of MEDRE_HOME, and never unlink a held lock file.
-    prefix = Path(sys.prefix).resolve()
+    prefix = (prefix or Path(sys.prefix)).resolve()
     return prefix.parent / f".{prefix.name}.medre-sources.lock"
 
 
 @contextmanager
-def source_state_lock() -> Iterator[tuple[int, ...]]:
+def source_state_lock(prefix: Path | None = None) -> Iterator[tuple[int, ...]]:
     """Serialize source-state changes for one interpreter on supported hosts."""
     import fcntl
 
-    paths = (_source_lock_path(), overlay_state_path().with_suffix(".lock"))
+    paths = (
+        _source_lock_path(prefix) if prefix is not None else _source_lock_path(),
+        overlay_state_path().with_suffix(".lock"),
+    )
     descriptors: list[int] = []
     try:
         for path in paths:
@@ -189,6 +192,39 @@ def source_state_lock() -> Iterator[tuple[int, ...]]:
     finally:
         for descriptor in reversed(descriptors):
             os.close(descriptor)
+
+
+@contextmanager
+def source_policy_read_lock(prefix: Path) -> Iterator[None]:
+    """Read a managed install without writing a lock file on first inspection."""
+    if os.name != "posix":
+        yield  # managed mutations are unsupported on Windows
+        return
+    import fcntl
+
+    path = _source_lock_path(prefix)
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        yield
+        # A first mutation could create the lock after the initial lookup.
+        if path.exists():
+            raise ToolManagementError(
+                "Install sources changed during inspection."
+            ) from None
+        return
+    except OSError:
+        raise ToolManagementError("Cannot inspect the install source lock.") from None
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except OSError:
+            raise ToolManagementError(
+                "An install source change is in progress."
+            ) from None
+        yield
+    finally:
+        os.close(descriptor)
 
 
 def _record_requirements(state: dict[str, object]) -> list[str]:
@@ -1263,6 +1299,7 @@ def plan_overlay_restore(installation: PackageBackend) -> OverlayPlan:
         "extras_known": _extras_known(installation, state),
         "restore_editable": modes,
         "pending_request": list(restore),
+        "pending_request_changed": current != restore,
         "pending_action": "restore",
         "catalog": None,
         "time": stamped,
@@ -1280,6 +1317,15 @@ def plan_overlay_restore(installation: PackageBackend) -> OverlayPlan:
         "catalog": None,
         "time": stamped,
     }
+    if (
+        isinstance(installation, ToolInstallation)
+        and state.get("pending")
+        and state.get("pending_action") == "restore"
+        and state.get("pending_request_changed") is True
+        and state.get("pending_request") == current == restore
+        and modes == current_modes
+    ):
+        return OverlayPlan((), (), ("The saved request is already installed.",), record)
     if state.get("pending"):
         notes.append(
             "The overlay may not have completed; the saved restore point is "

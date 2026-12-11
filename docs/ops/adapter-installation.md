@@ -102,6 +102,64 @@ MEDRE**. Restart MEDRE after changing installed distributions; adapter
 discovery is process-static. This is ordinary Python packaging, not a MEDRE
 repository-download protocol.
 
+## Recorded install sources
+
+For a supported uv tool installation, MEDRE records Git adapter source intent
+beside the tool environment. For example, a tool prefix of
+`~/.local/share/uv/tools/medre` uses
+`~/.local/share/uv/tools/.medre.medre-install-sources.json`. The record is
+independent of `MEDRE_HOME` and is not a source catalog or a deployment lockfile.
+It carries the environment identity, source mode, redacted repository (including
+any package subdirectory), requested revision, last observed commit, UTC
+resolution time and, for a pin, the preceding tracking revision.
+
+- `track` (default): uv resolves the requested branch, tag or default branch on
+  install and update; MEDRE records the observed resolution when corroborated.
+- `pinned`: the uv request contains a full commit SHA. The recorded tracking
+  revision is retained so that unpinning can restore it, rather than assuming
+  the repository uses `main`.
+
+`medre sources show` compares intent with the current uv receipt and installed
+`direct_url.json` metadata, without importing adapter SDKs. A receipt can omit
+its resolved commit fragment; the installed metadata supplies the commit and
+must corroborate the requested repository and revision. The policy state is
+`current`, `stale` or `unknown`; manifest agreement is `match`, `different` or
+`unknown`. Agreement is informational, not a compatibility judgment. The
+`medre adapters sources` YAML remains a reusable configured catalog; readiness
+and diagnostics formats are unchanged.
+
+- `medre adapters install NAME --pin REF` resolves a Git branch or tag once and
+  installs the resulting full commit. An exact SHA does not need remote ref
+  resolution. A bare first-party catalog name can select its default repository;
+  explicit index versions and local paths cannot be pinned.
+- `medre adapters pin NAME` reinstalls the corroborated installed Git commit as
+  an exact request. `--to REF` selects a different commit. An annotated tag uses
+  its peeled commit. Ambiguous branch/tag names require a qualified ref.
+- `medre adapters update NAME --to REF` moves an existing pin explicitly. A
+  plain scoped update or install refuses to move a pin. A bulk update retains
+  exact pinned requests, and reset skips pinned adapters. Source switches,
+  catalog synchronization, overlays and restore also refuse requests that would
+  replace or remove a pin. Explicit removal is allowed.
+- `medre adapters unpin NAME` reinstalls the original tracking revision on the
+  same repository, preserving extras and package subdirectory. A missing
+  tracking revision means the repository default branch. Use `--dry-run` to
+  inspect a planned transition without writing policy or changing packages.
+
+Managed mutations share the source-state lock outside the replaceable tool
+prefix; the POSIX installer inherits the lock descriptors. Direct uv or pip
+operations do not participate and can cause drift. An unreadable, malformed or
+foreign policy is refused rather than silently discarded. A missing policy
+means no recorded intent; deleting it does not change an already exact uv
+request. Windows previews are supported, but running-tool mutations are refused.
+
+After a successful installer exit MEDRE re-reads the receipt and installed
+metadata, verifies exact pins, and atomically publishes the reconciled policy.
+An unsuccessful installer does not publish a new policy. If verification or
+policy publication fails after installation, MEDRE reports that packages may
+have changed and retains the previous record; it cannot promise rollback across
+uv and the policy file. Inspect `medre sources show` and explicitly reconcile
+before continuing. No background process changes policy.
+
 ## Configuration and preflight
 
 Runtime YAML declares **transport types and instances**, not package URLs:
