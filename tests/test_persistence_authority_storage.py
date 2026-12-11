@@ -67,6 +67,15 @@ def _sqlite_source_files() -> list[Path]:
     return sorted(_STORAGE_MODULE_DIR.glob("*.py"))
 
 
+_MAINTENANCE_SWEEP_FILE = (
+    Path(__file__).resolve().parent.parent
+    / "src"
+    / "medre"
+    / "maintenance"
+    / "telemetry_retention.py"
+)
+
+
 def _make_outbox_item(
     outbox_id: str = "ob-1",
     event_id: str = "evt-ob",
@@ -571,11 +580,19 @@ class TestNoDeleteInStorageModule:
         # telemetry (docs/spec/storage.md §4.15) that never becomes a
         # canonical event, receipt, or delivery-evidence row.
         pressure_permitted = {"inbound_pressure_observations"}
+        # The maintenance sweep module deletes exactly the two telemetry
+        # tables: expired pressure windows and the bounds of terminal
+        # outbox generations. Nothing else is a sweep target.
+        telemetry_permitted = {
+            "inbound_pressure_observations",
+            "delivery_route_retry_bounds",
+        }
         found: set[str] = set()
         ceiling_found: set[str] = set()
         pressure_found: set[str] = set()
+        telemetry_found: set[str] = set()
         violations: list[str] = []
-        for py_file in _sqlite_source_files():
+        for py_file in [*_sqlite_source_files(), _MAINTENANCE_SWEEP_FILE]:
             for line_no, line in enumerate(py_file.read_text().split("\n"), 1):
                 stripped = line.lstrip()
                 if stripped.startswith("#") or not _DELETE_PATTERN.search(line):
@@ -615,6 +632,11 @@ class TestNoDeleteInStorageModule:
                 ):
                     pressure_found.update(targets)
                     continue
+                if py_file.name == "telemetry_retention.py" and all(
+                    table in telemetry_permitted for table in targets
+                ):
+                    telemetry_found.update(targets)
+                    continue
                 violations.append(f"{py_file.name}:{line_no}: {line.strip()}")
         assert not violations, "Unexpected storage DELETE operations: " + repr(
             violations
@@ -622,6 +644,7 @@ class TestNoDeleteInStorageModule:
         assert found == permitted
         assert ceiling_found == ceiling_permitted
         assert pressure_found == pressure_permitted
+        assert telemetry_found == telemetry_permitted
 
     def test_no_delete_method_on_storage(self) -> None:
         """SQLiteStorage has no delete/remove method.
