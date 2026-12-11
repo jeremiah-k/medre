@@ -243,3 +243,72 @@ def assess_storage_catalog(path: str) -> CatalogAssessment:
             db.rollback()
     finally:
         db.close()
+
+
+def has_recognizable_medre_catalog(db: sqlite3.Connection) -> bool:
+    """Return whether the catalog carries MEDRE's authority tables.
+
+    Recognizes the canonical-ingress table plus one delivery authority table
+    by their identity-bearing columns. A database can carry a schema stamp
+    and still not be recognizable MEDRE storage; destructive maintenance
+    commands use this predicate to keep foreign catalogs outside their
+    mutation reach. Unreadable catalogs report ``False``: a catalog that
+    cannot even be described is not identifiably MEDRE.
+    """
+
+    def columns(table: str) -> set[str]:
+        try:
+            return {str(row[1]) for row in db.execute(f"PRAGMA table_info({table})")}
+        except sqlite3.Error:
+            return set()
+
+    return {"event_id", "event_kind", "source_adapter"} <= columns(
+        "canonical_events"
+    ) and any(
+        {"event_id", "target_adapter"} <= columns(table)
+        for table in ("delivery_receipts", "delivery_outbox")
+    )
+
+
+def maintenance_mutation_refusal(
+    assessment: CatalogAssessment,
+    db: sqlite3.Connection,
+    *,
+    allow_unsupported: bool = True,
+) -> str | None:
+    """Classify whether destructive maintenance may mutate this catalog.
+
+    Returns ``None`` when the catalog is identifiably MEDRE-owned: current
+    catalogs and recognized additive predecessors qualify directly, and
+    every other classification qualifies only with a readable schema stamp
+    plus the recognizable authority tables. Otherwise returns one refusal
+    reason — ``"unavailable"`` when the assessment could not read the
+    catalog, ``"unstamped"`` when no MEDRE schema stamp is present, and
+    ``"unrecognized"`` for a stamped catalog without the authority tables.
+    Callers phrase the operator-facing diagnostic for their own command.
+
+    *allow_unsupported* selects which mutation the caller performs.
+    ``True`` (explicit destructive recovery such as ``storage reset``)
+    accepts a stamped, recognizable catalog whose classification is
+    otherwise unsupported: the operator has already chosen to discard that
+    store. ``False`` (bounded deletions that must never touch delivery
+    evidence, such as the telemetry sweep) accepts only current and
+    recognized-upgrade catalogs and reports ``"unsupported"`` for a
+    stamped, recognizable catalog that is neither: an unsupported catalog's
+    unexpected objects — a delete trigger, for one — would otherwise ride
+    along inside the caller's transaction.
+    """
+    if assessment.classification is CatalogCompatibility.UNAVAILABLE:
+        return "unavailable"
+    if assessment.classification in {
+        CatalogCompatibility.CURRENT,
+        CatalogCompatibility.SUPPORTED_UPGRADE,
+    }:
+        return None
+    if assessment.stored_version is None:
+        return "unstamped"
+    if not has_recognizable_medre_catalog(db):
+        return "unrecognized"
+    if not allow_unsupported:
+        return "unsupported"
+    return None

@@ -1666,6 +1666,13 @@ medre storage backup [--storage-path PATH] DESTINATION
     stopped-installation snapshot: native identities, credentials, and
     transport stores need the stopped-state snapshot workflow.
 
+medre storage sweep-telemetry [--storage-path PATH] --yes
+    Storage management. Removes pressure windows and terminal-generation
+    route retry bounds older than the documented 30-day retention window,
+    in transactions that serialize with any running writer (safe online).
+    Prints a content-free JSON report with per-table removal counts.
+    Delivery evidence is never a sweep target.
+
 medre storage reset [--storage-path PATH]
     Storage management (destructive). Deletes the database with its
     WAL/SHM sidecars; requires --stopped and --yes, refuses while another

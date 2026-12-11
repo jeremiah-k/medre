@@ -2,6 +2,7 @@
 
 ``medre storage status``              — read-only catalog compatibility assessment.
 ``medre storage backup DESTINATION``  — verified online SQLite snapshot.
+``medre storage sweep-telemetry``     — bounded retention sweep for telemetry tables.
 ``medre storage retention status``    — read-only retention policy status.
 ``medre storage retention activate``  — open a new relay-only activation epoch.
 ``medre storage reset``               — destructive reset with optional backup.
@@ -25,6 +26,7 @@ from medre.core.storage.sqlite.catalog_assessment import (
     CatalogCompatibility,
     assess_catalog,
     assess_storage_catalog,
+    maintenance_mutation_refusal,
 )
 
 from .exit_codes import EXIT_BUILD, EXIT_CONFIG
@@ -327,35 +329,22 @@ async def _storage_reset(
             # Inspect the same catalog snapshot protected by the writer
             # reservation, not a separate connection that could go stale.
             assessment = assess_catalog(guard, path=str(resolved))
-            if assessment.classification is CatalogCompatibility.UNAVAILABLE:
+            refusal = maintenance_mutation_refusal(assessment, guard)
+            if refusal == "unavailable":
                 raise OSError("storage assessment unavailable; refusing deletion")
-            if assessment.classification not in {
-                CatalogCompatibility.CURRENT,
-                CatalogCompatibility.SUPPORTED_UPGRADE,
-            }:
-                if assessment.stored_version is None:
-                    raise OSError(
-                        "database carries no MEDRE schema stamp; refusing deletion"
-                    )
 
-                # A stamp by itself is not sufficient for an unknown catalog.
-                # Recognize the canonical and delivery authority tables before
-                # permitting an explicit destructive recovery operation.
-                def columns(table: str) -> set[str]:
-                    return {
-                        str(row[1])
-                        for row in guard.execute(f"PRAGMA table_info({table})")
-                    }
-
-                if not {"event_id", "event_kind", "source_adapter"} <= columns(
-                    "canonical_events"
-                ) or not any(
-                    {"event_id", "target_adapter"} <= columns(table)
-                    for table in ("delivery_receipts", "delivery_outbox")
-                ):
-                    raise OSError(
-                        "unrecognized MEDRE catalog; preserve the database and inspect it before manual recovery"
-                    )
+            # A stamp by itself is not sufficient for an unknown catalog.
+            # Recognize the canonical and delivery authority tables before
+            # permitting an explicit destructive recovery operation.
+            if refusal == "unstamped":
+                raise OSError(
+                    "database carries no MEDRE schema stamp; refusing deletion"
+                )
+            if refusal == "unrecognized":
+                raise OSError(
+                    "unrecognized MEDRE catalog; preserve the database and "
+                    "inspect it before manual recovery"
+                )
             if backup:
                 from medre.maintenance.online_backup import (
                     OnlineBackupError,
@@ -416,6 +405,40 @@ async def _storage_reset(
             sys.exit(EXIT_BUILD)
     finally:
         _release_guard()
+
+
+def _storage_sweep_telemetry(storage_path: str, *, yes: bool) -> None:
+    """Remove telemetry rows older than the documented retention window.
+
+    The maintenance sweep deletes expired pressure windows and the retry
+    bounds of terminal outbox generations in transactions that serialize
+    with any running writer. Delivery evidence is never a sweep target.
+    """
+    from medre.maintenance.telemetry_retention import (
+        TelemetrySweepError,
+        sweep_telemetry,
+    )
+
+    from .json import to_json
+
+    if not yes:
+        print(
+            "Error: telemetry removal requires --yes to confirm.",
+            file=sys.stderr,
+        )
+        sys.exit(EXIT_CONFIG)
+    if not Path(storage_path).is_file():
+        print("Error: existing SQLite database required", file=sys.stderr)
+        sys.exit(EXIT_BUILD)
+    if not _has_sqlite_header(storage_path):
+        print("Error: existing SQLite database required", file=sys.stderr)
+        sys.exit(EXIT_BUILD)
+    try:
+        result = sweep_telemetry(storage_path, now=datetime.now(timezone.utc))
+    except TelemetrySweepError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(EXIT_BUILD)
+    print(to_json(result))
 
 
 async def _storage_collect(

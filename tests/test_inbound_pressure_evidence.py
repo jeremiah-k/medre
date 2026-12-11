@@ -149,23 +149,38 @@ class TestPressureStorageContract:
         finally:
             await storage.close()
 
-    async def test_observations_are_append_only(self, tmp_path: Path) -> None:
+    async def test_observations_are_bounded_by_retention(self, tmp_path: Path) -> None:
         storage = await _open_storage(tmp_path)
+        now = int(time.time())
+        expired = now - 40 * 24 * 3600
+        recent = now - 2 * PRESSURE_WINDOW_SECONDS
+        # Windows older than the documented retention window are
+        # operational telemetry: the write path removes them (rate-limited
+        # to one sweep per window per handle), and recent windows persist
+        # and keep aggregating. The recent write goes first: every sweep
+        # this handle can run precedes the expired write, so a minute
+        # boundary between the two writes cannot sweep the expired row
+        # early.
+        await storage.record_inbound_pressure("a", "rejected", unix_seconds=recent)
+        await storage.record_inbound_pressure("a", "rejected", unix_seconds=expired)
+        rows = await storage.list_inbound_pressure_observations()
+        assert [r["window_start"] for r in rows] == sorted(
+            [pressure_window_start(expired), pressure_window_start(recent)]
+        )
+        await storage.close()
+
+        reopened = await _open_storage(tmp_path)
         try:
-            now = int(time.time())
-            ancient = now - 90 * 24 * 3600
-            recent = now - 2 * PRESSURE_WINDOW_SECONDS
-            # The append-only invariant forbids deletes: even ancient
-            # windows persist once written (growth is rate-bounded by
-            # windowing, not pruned).
-            await storage.record_inbound_pressure("a", "rejected", unix_seconds=ancient)
-            await storage.record_inbound_pressure("a", "rejected", unix_seconds=recent)
-            rows = await storage.list_inbound_pressure_observations()
-            assert [r["window_start"] for r in rows] == sorted(
-                [pressure_window_start(ancient), pressure_window_start(recent)]
-            )
+            await reopened.record_inbound_pressure("a", "rejected")
+            rows = await reopened.list_inbound_pressure_observations()
+            # The expired window is gone; the recent window survives beside
+            # whichever window the new write landed in.
+            assert pressure_window_start(expired) not in {
+                r["window_start"] for r in rows
+            }
+            assert rows[0]["window_start"] == pressure_window_start(recent)
         finally:
-            await storage.close()
+            await reopened.close()
 
     async def test_observations_survive_restart(self, tmp_path: Path) -> None:
         storage = await _open_storage(tmp_path)
