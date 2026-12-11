@@ -253,6 +253,20 @@ def _print_source_state(summary: dict[str, object]) -> None:
     )
 
 
+def _preload_reconciliation_modules() -> None:
+    """Import modules the post-install publication path needs before uv runs.
+
+    An installer that replaces core swaps site-packages while this process
+    keeps executing its pre-install code. A lazy import after a successful
+    installer would then load the replacement's modules, which may predate
+    this build's symbols, and a completed mutation would crash instead of
+    publishing policy. Importing eagerly here binds the modules this process
+    will keep using for reconciliation, planning and reporting.
+    """
+    import medre.package_sources
+    import medre.self_upgrade  # noqa: F401
+
+
 def _source_mutation_supported() -> bool:
     return sys.platform != "win32"
 
@@ -458,6 +472,7 @@ def _run_source_state(
             for key, value in os.environ.items()
             if key not in {"UV_WORKING_DIR", "UV_PROJECT", "UV_PROJECT_ENVIRONMENT"}
         }
+        _preload_reconciliation_modules()
         probe = subprocess.run(
             [*plan.preflight, "--quiet"],
             check=False,
@@ -1409,6 +1424,7 @@ def _execute_tool_operation(
     )
     if pins:
         records = _remember_tracking_intent(installation, records, pins)
+    _preload_reconciliation_modules()
     result = subprocess.run(command, check=False, pass_fds=lock_fds)
     if result.returncode:
         if resetting and not args.include_core:

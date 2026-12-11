@@ -236,6 +236,38 @@ def test_reconcile_leaves_agreeing_records_untouched(tool, monkeypatch):
     assert record.resolved_at == "2026-12-10T04:12:00Z"
 
 
+def test_reconcile_uses_import_time_sources_after_installer_replaces_core(
+    tool, monkeypatch
+):
+    """The publication path must not import code the installer just replaced.
+
+    A whole-environment switch (and any installer that replaces core) swaps
+    site-packages while this process is still executing its pre-install code.
+    A lazy import after a successful installer would then load the
+    replacement's modules, which may predate this build's symbols, and the
+    completed switch would crash instead of publishing policy.
+    """
+    import sys
+    from types import ModuleType
+
+    base = fake_uv_run(tool, "main", MATRIX_SHA)
+
+    def run_with_replaced_environment(command, *args, **kwargs):
+        if "medre.package_sources" not in sys.modules:
+            # The installer replaced the environment; this build's
+            # medre.package_sources was never imported, so the next lazy
+            # import would load the replacement's module instead.
+            sys.modules["medre.package_sources"] = ModuleType("medre.package_sources")
+        return base(command, *args, **kwargs)
+
+    monkeypatch.setattr(tm.subprocess, "run", run_with_replaced_environment)
+    seed_lockfile(tracked_record(), tool)
+    main(["adapters", "update", "matrix"])
+    record = il.load_install_sources(environment=Path(tool.prefix))[MATRIX_DIST]
+    assert record.mode == il.TRACK
+    assert record.resolved == MATRIX_SHA
+
+
 def test_update_refuses_a_pinned_source_without_a_target(tool, monkeypatch):
     seed_lockfile(pinned_record(MOVED_SHA, MOVED_SHA), tool)
     expect_refusal(monkeypatch, ["adapters", "update", "matrix"])
