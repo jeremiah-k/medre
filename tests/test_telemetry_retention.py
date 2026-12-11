@@ -22,6 +22,7 @@ import pytest
 
 from medre.cli import main
 from medre.cli.exit_codes import EXIT_BUILD, EXIT_CONFIG
+from medre.core.storage.sqlite._pressure import pressure_window_start
 from medre.core.storage.sqlite.storage import SQLiteStorage
 from medre.maintenance.telemetry_retention import (
     ROUTE_RETRY_BOUNDS_RETENTION_SECONDS,
@@ -123,20 +124,25 @@ async def test_pressure_write_path_sweeps_expired_windows(
     storage = await _open_storage(tmp_path)
     now = int(time.time())
     expired = now - 40 * 24 * 3600
+    # One fixed window anchors both aggregating writes, so the reopened
+    # handle's write lands beside the first write regardless of minute
+    # boundaries.
+    anchor = pressure_window_start(now)
     try:
+        await storage.record_inbound_pressure("a", "rejected", unix_seconds=anchor)
         await storage.record_inbound_pressure("a", "rejected", unix_seconds=expired)
-        await storage.record_inbound_pressure("a", "rejected")
         rows = await storage.list_inbound_pressure_observations()
-        # The sweep rate-limits itself to one run per window per handle:
-        # the backfilled expired row is still present until the handle's
-        # next window sweep.
+        # The sweep rate-limits itself to one run per window per handle,
+        # and the aggregating write goes first: every sweep this handle
+        # can run precedes the expired write, so the backfilled expired
+        # row is still present until the handle's next window sweep.
         assert [r["count"] for r in rows] == [1, 1]
     finally:
         await storage.close()
 
     reopened = await _open_storage(tmp_path)
     try:
-        await reopened.record_inbound_pressure("a", "rejected")
+        await reopened.record_inbound_pressure("a", "rejected", unix_seconds=anchor)
         rows = await reopened.list_inbound_pressure_observations()
         assert len(rows) == 1
         assert rows[0]["count"] == 2
