@@ -25,6 +25,7 @@ from medre.cli.exit_codes import EXIT_BUILD, EXIT_CONFIG
 from medre.core.storage.sqlite.storage import SQLiteStorage
 from medre.maintenance.telemetry_retention import (
     ROUTE_RETRY_BOUNDS_RETENTION_SECONDS,
+    TelemetrySweepError,
     sweep_telemetry,
 )
 
@@ -223,13 +224,53 @@ def test_sweep_bounds_pressure_and_terminal_bounds(tmp_path: Path) -> None:
     assert counts_after == counts_before
 
 
-def test_sweep_on_store_without_telemetry_tables(tmp_path: Path) -> None:
-    """A predecessor catalog without the tables sweeps to zero, not an
-    error."""
-    db_path = tmp_path / "minimal.db"
+def test_sweep_refuses_unstamped_foreign_catalog(tmp_path: Path) -> None:
+    """A foreign database with telemetry-shaped tables carries no MEDRE
+    schema stamp: the sweep refuses it and changes no row."""
+    db_path = tmp_path / "foreign.db"
     with closing(sqlite3.connect(str(db_path))) as conn:
-        conn.execute("CREATE TABLE other (id INTEGER PRIMARY KEY)")
+        conn.execute(
+            "CREATE TABLE inbound_pressure_observations ("
+            " window_start INTEGER NOT NULL, source TEXT NOT NULL,"
+            " outcome TEXT NOT NULL, count INTEGER NOT NULL,"
+            " first_seen_at TEXT NOT NULL, last_seen_at TEXT NOT NULL,"
+            " PRIMARY KEY (window_start, source, outcome))"
+        )
+        conn.execute(
+            "INSERT INTO inbound_pressure_observations VALUES"
+            " (1800000000, 'other-app', 'dropped', 7, 't', 't')"
+        )
+        conn.execute("CREATE TABLE delivery_route_retry_bounds (outbox_id TEXT)")
+        conn.execute("INSERT INTO delivery_route_retry_bounds VALUES ('legacy')")
         conn.commit()
+
+    with pytest.raises(TelemetrySweepError, match="no MEDRE schema stamp"):
+        sweep_telemetry(str(db_path), now=datetime.now(timezone.utc))
+
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        pressure_rows = conn.execute(
+            "SELECT COUNT(*) FROM inbound_pressure_observations"
+        ).fetchone()[0]
+        bounds_rows = conn.execute(
+            "SELECT COUNT(*) FROM delivery_route_retry_bounds"
+        ).fetchone()[0]
+    assert pressure_rows == 1
+    assert bounds_rows == 1
+
+
+def test_sweep_zero_on_stamped_catalog_without_telemetry_rows(
+    tmp_path: Path,
+) -> None:
+    """A stamped MEDRE catalog without telemetry rows sweeps to zero, not
+    an error."""
+
+    async def _seed() -> Path:
+        storage = SQLiteStorage(str(tmp_path / "minimal.db"))
+        await storage.initialize()
+        await storage.close()
+        return tmp_path / "minimal.db"
+
+    db_path = asyncio.run(_seed())
     result = sweep_telemetry(str(db_path), now=datetime.now(timezone.utc))
     assert result["pressure_rows_removed"] == 0
     assert result["route_retry_bounds_removed"] == 0
@@ -328,3 +369,25 @@ def test_cli_sweep_telemetry_refuses_missing_db(tmp_path: Path) -> None:
     assert code == EXIT_BUILD
     assert stdout == ""
     assert "existing sqlite database required" in stderr.lower()
+
+
+def test_cli_sweep_telemetry_refuses_unstamped_sqlite_database(
+    tmp_path: Path,
+) -> None:
+    """A valid SQLite database without a MEDRE schema stamp is refused
+    untouched: being a SQLite file does not authorize telemetry removal."""
+    foreign = tmp_path / "unrelated.sqlite"
+    with closing(sqlite3.connect(str(foreign))) as conn:
+        conn.execute("CREATE TABLE app_data (id INTEGER PRIMARY KEY, note TEXT)")
+        conn.execute("INSERT INTO app_data (note) VALUES ('unrelated data')")
+        conn.commit()
+
+    code, stdout, stderr = _run_cli_exit(
+        "storage", "sweep-telemetry", "--storage-path", str(foreign), "--yes"
+    )
+    assert code == EXIT_BUILD
+    assert stdout == ""
+    assert "no MEDRE schema stamp" in stderr
+    with closing(sqlite3.connect(str(foreign))) as conn:
+        rows = conn.execute("SELECT COUNT(*) FROM app_data").fetchone()[0]
+    assert rows == 1

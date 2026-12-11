@@ -382,7 +382,9 @@ that serializes with any running MEDRE writer, so scheduling it (for
 example from a cron or systemd timer) does not require stopping the bridge.
 It prints a content-free JSON report with the per-table removal counts and
 the cutoffs, and refuses without `--yes`. On a busy writer it can fail with
-a busy-lock message; retry when the writer is idle.
+a busy-lock message; retry when the writer is idle. Before deleting, the
+sweep verifies the MEDRE schema stamp: a database without a MEDRE stamp or
+recognizable MEDRE catalog is refused and its rows are left unchanged.
 
 The sweep never deletes delivery evidence. Receipts, delivery observations,
 outbox rows, native references, canonical events, the bounds of
