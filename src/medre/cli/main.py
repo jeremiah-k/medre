@@ -1820,7 +1820,13 @@ def main(argv: list[str] | None = None) -> None:
             path = args.storage_path or str(resolve_paths().database_path)
             _storage_backup(path, args.destination)
         elif args.storage_command == "sweep-telemetry":
-            path = args.storage_path or str(resolve_paths().database_path)
+            if args.storage_path == "":
+                parser.error("--storage-path must not be empty")
+            path = (
+                str(resolve_paths().database_path)
+                if args.storage_path is None
+                else args.storage_path
+            )
             _storage_sweep_telemetry(path, yes=args.yes)
         elif args.storage_command == "collect":
             path = args.storage_path or str(resolve_paths().database_path)

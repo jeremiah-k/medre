@@ -326,6 +326,17 @@ def test_cli_sweep_telemetry_requires_yes(tmp_path: Path) -> None:
     assert stdout == ""
 
 
+def test_cli_sweep_telemetry_rejects_empty_storage_path() -> None:
+    """An explicitly empty --storage-path is a usage error, not a silent
+    fall back to the default database."""
+    code, stdout, stderr = _run_cli_exit(
+        "storage", "sweep-telemetry", "--storage-path", "", "--yes"
+    )
+    assert code == EXIT_CONFIG
+    assert stdout == ""
+    assert "must not be empty" in stderr
+
+
 def test_cli_sweep_telemetry_reports_counts(tmp_path: Path) -> None:
     """`medre storage sweep-telemetry --yes` prints the content-free
     report."""
