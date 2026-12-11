@@ -39,7 +39,7 @@ hint and every other failure reports the underlying error.
 from __future__ import annotations
 
 import sqlite3
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from medre.core.storage.sqlite._pressure import (
@@ -124,6 +124,12 @@ def _sweep_route_retry_bounds(
     operator maintenance action, not a hot path.  The statement is a
     literal: the terminal-status vocabulary is the DDL's own CHECK
     vocabulary, and only the cutoff is bound.
+
+    ``datetime()`` on both sides compares instants rather than text, so an
+    admission timestamp written with another offset or without fractional
+    seconds cannot shift the window.  It truncates to whole seconds, which
+    keeps a row admitted inside the cutoff's own second, and an unparsable
+    timestamp compares as NULL and is kept.
     """
     if not _table_exists(conn, "delivery_route_retry_bounds"):
         return 0
@@ -131,7 +137,7 @@ def _sweep_route_retry_bounds(
         "DELETE FROM delivery_route_retry_bounds WHERE outbox_id IN ("
         "SELECT outbox_id FROM delivery_outbox "
         "WHERE status IN ('sent', 'dead_lettered', 'cancelled', 'abandoned') "
-        "AND created_at < ?)",
+        "AND datetime(created_at) < datetime(?))",
         (cutoff_created_at,),
     )
     return cursor.rowcount
@@ -151,7 +157,13 @@ def sweep_telemetry(db_path: str, *, now: datetime) -> dict[str, Any]:
     only counters, the retention window, and the cutoffs — never
     identifiers or content.
     """
-    cutoff = now - timedelta(seconds=ROUTE_RETRY_BOUNDS_RETENTION_SECONDS)
+    # Cutoffs are UTC instants; a naive *now* is read as local time, the
+    # way ``datetime.timestamp()`` reads it.
+    now_utc = now.astimezone(timezone.utc)
+    bounds_cutoff = now_utc - timedelta(seconds=ROUTE_RETRY_BOUNDS_RETENTION_SECONDS)
+    pressure_cutoff_window = pressure_window_start(
+        int((now_utc - timedelta(seconds=PRESSURE_RETENTION_SECONDS)).timestamp())
+    )
     try:
         conn = sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
     except sqlite3.Error as exc:
@@ -188,11 +200,10 @@ def sweep_telemetry(db_path: str, *, now: datetime) -> dict[str, Any]:
                     " telemetry sweep"
                 )
             pressure_removed = _sweep_inbound_pressure(
-                conn,
-                cutoff_window_start=pressure_window_start(int(cutoff.timestamp())),
+                conn, cutoff_window_start=pressure_cutoff_window
             )
             bounds_removed = _sweep_route_retry_bounds(
-                conn, cutoff_created_at=cutoff.isoformat()
+                conn, cutoff_created_at=bounds_cutoff.isoformat()
             )
             conn.execute("COMMIT")
         except BaseException:
@@ -212,8 +223,8 @@ def sweep_telemetry(db_path: str, *, now: datetime) -> dict[str, Any]:
             "inbound_pressure_observations": PRESSURE_RETENTION_SECONDS,
             "delivery_route_retry_bounds": ROUTE_RETRY_BOUNDS_RETENTION_SECONDS,
         },
-        "pressure_cutoff_window_start": pressure_window_start(int(cutoff.timestamp())),
-        "bounds_cutoff": cutoff.isoformat(),
+        "pressure_cutoff_window_start": pressure_cutoff_window,
+        "bounds_cutoff": bounds_cutoff.isoformat(),
         "pressure_rows_removed": pressure_removed,
         "route_retry_bounds_removed": bounds_removed,
     }

@@ -22,13 +22,17 @@ import pytest
 
 from medre.cli import main
 from medre.cli.exit_codes import EXIT_BUILD, EXIT_CONFIG
-from medre.core.storage.sqlite._pressure import pressure_window_start
+from medre.core.storage.sqlite._pressure import (
+    PRESSURE_RETENTION_SECONDS,
+    pressure_window_start,
+)
 from medre.core.storage.sqlite.catalog_assessment import (
     CatalogCompatibility,
     assess_catalog,
     maintenance_mutation_refusal,
 )
 from medre.core.storage.sqlite.storage import SQLiteStorage
+from medre.maintenance import telemetry_retention
 from medre.maintenance.telemetry_retention import (
     ROUTE_RETRY_BOUNDS_RETENTION_SECONDS,
     TelemetrySweepError,
@@ -183,6 +187,19 @@ def test_sweep_bounds_pressure_and_terminal_bounds(tmp_path: Path) -> None:
     db_path = tmp_path / "sweep.db"
     _seed_delivery_state(db_path, now=now)
 
+    pressure_cutoff_window = pressure_window_start(
+        int((now - timedelta(seconds=PRESSURE_RETENTION_SECONDS)).timestamp())
+    )
+    # A window exactly at the cutoff is inside retention and must survive.
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute(
+            "INSERT INTO inbound_pressure_observations (window_start, source,"
+            " outcome, count, first_seen_at, last_seen_at) VALUES"
+            " (?, 'matrix', 'timed_out', 1, 't', 't')",
+            (pressure_cutoff_window,),
+        )
+        conn.commit()
+
     evidence_counts = {
         "canonical_events": "SELECT COUNT(*) FROM canonical_events",
         "delivery_outbox": "SELECT COUNT(*) FROM delivery_outbox",
@@ -205,20 +222,17 @@ def test_sweep_bounds_pressure_and_terminal_bounds(tmp_path: Path) -> None:
     }
 
     with closing(sqlite3.connect(str(db_path))) as conn:
-        windows = [
+        windows = {
             row[0]
             for row in conn.execute(
                 "SELECT window_start FROM inbound_pressure_observations"
             ).fetchall()
-        ]
-    cutoff_window = int(
-        (
-            (now - timedelta(seconds=ROUTE_RETRY_BOUNDS_RETENTION_SECONDS)).replace(
-                microsecond=0
-            )
-        ).timestamp()
-    )
-    assert all(window >= cutoff_window - 60 for window in windows)
+        }
+    # The sweep must not remove every row: the boundary window and the
+    # recent aggregated window both survive.
+    assert windows
+    assert pressure_cutoff_window in windows
+    assert all(window >= pressure_cutoff_window for window in windows)
 
     # Terminal bounds: only the recent generation survives; the
     # non-terminal generation keeps its bounds at any age.
@@ -521,3 +535,99 @@ def test_sweep_reports_non_lock_sqlite_failure(tmp_path: Path) -> None:
     message = str(excinfo.value)
     assert "not a database" in message
     assert "busy" not in message
+
+
+def test_sweep_cutoffs_compare_instants_not_text(tmp_path: Path) -> None:
+    """An offset-aware *now* and mixed admission-timestamp formats compare
+    as instants: a 29-day-old generation is kept and 30-day-old ones are
+    swept, where a text comparison against the +02:00 cutoff would delete
+    the 29-day-old row."""
+    now = datetime(2026, 12, 11, 12, 0, 0, tzinfo=timezone(timedelta(hours=2)))
+
+    async def _seed() -> Path:
+        storage = SQLiteStorage(str(tmp_path / "instants.db"))
+        await storage.initialize()
+        await storage.close()
+        return tmp_path / "instants.db"
+
+    db_path = asyncio.run(_seed())
+    rows = {
+        "inside_window": ("sent", "2026-11-11T11:00:00+00:00"),
+        "outside_window": ("sent", "2026-11-11T09:00:00+00:00"),
+        "other_format": ("dead_lettered", "2026-11-11 09:30:00"),
+    }
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute("PRAGMA foreign_keys=ON")
+        conn.execute(
+            "INSERT INTO canonical_events (event_id, event_kind, schema_version,"
+            " timestamp, source_adapter, source_transport_id, created_at)"
+            " VALUES ('evt', 'message.created', 1, 't', 'source', 'sender', 't')"
+        )
+        for outbox_id, (status, created_at) in rows.items():
+            conn.execute(
+                "INSERT INTO delivery_outbox (outbox_id, event_id,"
+                " delivery_plan_id, target_adapter, status, created_at,"
+                " updated_at) VALUES (?, 'evt', ?, 'radio', ?, ?, ?)",
+                (outbox_id, f"plan-{outbox_id}", status, created_at, created_at),
+            )
+            conn.execute(
+                "INSERT INTO delivery_route_retry_bounds (outbox_id,"
+                " max_attempts, backoff_base, max_delay_seconds, jitter)"
+                " VALUES (?, 3, 1.0, 30.0, 1)",
+                (outbox_id,),
+            )
+        conn.commit()
+
+    result = sweep_telemetry(str(db_path), now=now)
+
+    assert result["route_retry_bounds_removed"] == 2
+    assert _remaining_bounds(db_path) == {"inside_window"}
+
+
+def test_pressure_cutoff_follows_the_pressure_constant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pressure cutoff comes from PRESSURE_RETENTION_SECONDS, so a
+    diverging bounds constant cannot silently widen the pressure window."""
+    now = datetime.now(timezone.utc)
+
+    async def _seed() -> Path:
+        storage = SQLiteStorage(str(tmp_path / "constants.db"))
+        await storage.initialize()
+        await storage.close()
+        return tmp_path / "constants.db"
+
+    db_path = asyncio.run(_seed())
+    twenty_days = pressure_window_start(int((now - timedelta(days=20)).timestamp()))
+    five_days = pressure_window_start(int((now - timedelta(days=5)).timestamp()))
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        for window in (twenty_days, five_days):
+            conn.execute(
+                "INSERT INTO inbound_pressure_observations (window_start, source,"
+                " outcome, count, first_seen_at, last_seen_at) VALUES"
+                " (?, 'radio', 'rejected', 1, 't', 't')",
+                (window,),
+            )
+        conn.commit()
+
+    monkeypatch.setattr(
+        telemetry_retention, "PRESSURE_RETENTION_SECONDS", 10 * 24 * 3600
+    )
+    result = sweep_telemetry(str(db_path), now=now)
+
+    assert result["pressure_rows_removed"] == 1
+    assert (
+        result["retention_seconds"]["inbound_pressure_observations"]
+        == 10 * 24 * 3600
+    )
+    assert result["pressure_cutoff_window_start"] == pressure_window_start(
+        int((now - timedelta(seconds=10 * 24 * 3600)).timestamp())
+    )
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        remaining = {
+            row[0]
+            for row in conn.execute(
+                "SELECT window_start FROM inbound_pressure_observations"
+            ).fetchall()
+        }
+    assert remaining == {five_days}
