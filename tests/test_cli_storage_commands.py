@@ -22,6 +22,7 @@ import json
 import os
 import shutil
 import sqlite3
+import sys
 from contextlib import redirect_stderr, redirect_stdout, suppress
 from pathlib import Path
 
@@ -665,6 +666,136 @@ def test_cli_storage_reset_refuses_without_yes(tmp_path: Path) -> None:
     assert db_path.exists()  # file not deleted
 
 
+def test_cli_storage_reset_requires_stopped_assertion(tmp_path: Path) -> None:
+    """`medre storage reset --yes` without --stopped refuses and says what
+    to do instead."""
+    db_path = _seed_fresh_db(tmp_path)
+    code, stdout, stderr = _run_cli_exit(
+        "storage",
+        "reset",
+        "--storage-path",
+        str(db_path),
+        "--yes",
+    )
+    assert code == 2  # EXIT_CONFIG
+    assert "--stopped" in stderr
+    assert "medre storage backup" in stderr
+    assert db_path.exists()  # file not deleted
+
+
+def test_cli_storage_reset_refuses_while_in_use(tmp_path: Path) -> None:
+    """`medre storage reset` refuses while a writer holds the write lock."""
+    db_path = _seed_fresh_db(tmp_path)
+    blocker = sqlite3.connect(str(db_path), timeout=0, isolation_level=None)
+    try:
+        blocker.execute("BEGIN IMMEDIATE")
+        code, stdout, stderr = _run_cli_exit(
+            "storage",
+            "reset",
+            "--storage-path",
+            str(db_path),
+            "--stopped",
+            "--yes",
+        )
+        assert code == EXIT_BUILD
+        assert stdout == ""
+        assert "in use" in stderr
+        assert "medre storage backup" in stderr
+        assert db_path.exists()  # file not deleted
+    finally:
+        blocker.execute("ROLLBACK")
+        blocker.close()
+
+    # Without the concurrent writer the reset proceeds.
+    code, stdout, stderr = _run_cli_exit(
+        "storage",
+        "reset",
+        "--storage-path",
+        str(db_path),
+        "--stopped",
+        "--yes",
+    )
+    assert code == 0, stderr
+    assert not db_path.exists()
+
+
+def test_cli_storage_reset_refuses_unrelated_sqlite_database(
+    tmp_path: Path,
+) -> None:
+    """A valid SQLite database without a MEDRE schema stamp is not treated
+    as MEDRE storage: magic bytes alone do not authorize deletion."""
+    foreign = tmp_path / "unrelated.sqlite"
+    conn = sqlite3.connect(str(foreign))
+    try:
+        conn.execute("CREATE TABLE app_data (id INTEGER PRIMARY KEY, note TEXT)")
+        conn.execute(
+            "INSERT INTO app_data (note) VALUES ('unrelated application data')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    code, stdout, stderr = _run_cli_exit(
+        "storage",
+        "reset",
+        "--storage-path",
+        str(foreign),
+        "--stopped",
+        "--yes",
+    )
+    assert code == EXIT_BUILD
+    assert stdout == ""
+    assert "no MEDRE schema stamp" in stderr
+    assert foreign.exists()  # file must NOT be deleted
+
+
+def test_cli_storage_reset_reports_partial_sidecar_deletion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sidecar deletion failure after the database is gone reports the
+    partial outcome and names the recovery copy."""
+    db_path = _create_old_shape_db(tmp_path)
+    # Inject the sidecar after SQLite has closed any platform-specific
+    # handles. A stale WAL created before the guard opens can be removed by
+    # SQLite itself, especially on Windows.
+    original_remove = os.remove
+
+    def remove_and_leave_sidecar(path):
+        original_remove(path)
+        if Path(path) == db_path:
+            (tmp_path / "old.db-wal").write_bytes(b"stale-wal")
+
+    monkeypatch.setattr(os, "remove", remove_and_leave_sidecar)
+    original_unlink = Path.unlink
+
+    def _refuse_sidecars(self: Path, missing_ok: bool = False) -> None:
+        if self.name.endswith("-wal") or self.name.endswith("-shm"):
+            raise PermissionError("denied")
+        original_unlink(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(Path, "unlink", _refuse_sidecars)
+
+    code, stdout, stderr = _run_cli_exit(
+        "storage",
+        "reset",
+        "--storage-path",
+        str(db_path),
+        "--backup",
+        "--stopped",
+        "--yes",
+    )
+    assert code == EXIT_BUILD
+    # The database file itself is gone; the outcome is reported as partial.
+    assert not db_path.exists()
+    assert (tmp_path / "old.db-wal").exists()
+    assert "Storage reset incomplete" in stderr
+    assert "old.db-wal" in stderr
+    assert "Recovery copy:" in stderr
+    backups = list(tmp_path.glob("old.bak-*.db"))
+    assert len(backups) == 1
+    assert str(backups[0]) in stderr
+
+
 def test_cli_storage_reset_missing_db_with_yes(tmp_path: Path) -> None:
     """`medre storage reset --yes` reports missing database paths."""
     missing = tmp_path / "missing.db"
@@ -673,6 +804,7 @@ def test_cli_storage_reset_missing_db_with_yes(tmp_path: Path) -> None:
         "reset",
         "--storage-path",
         str(missing),
+        "--stopped",
         "--yes",
     )
     assert code == EXIT_BUILD
@@ -696,6 +828,7 @@ def test_cli_storage_reset_cannot_read_header(
         "reset",
         "--storage-path",
         str(db_path),
+        "--stopped",
         "--yes",
     )
     assert code == EXIT_BUILD
@@ -713,6 +846,7 @@ def test_cli_storage_reset_with_backup(tmp_path: Path) -> None:
         "--storage-path",
         str(db_path),
         "--backup",
+        "--stopped",
         "--yes",
     )
     assert code == 0
@@ -724,10 +858,10 @@ def test_cli_storage_reset_with_backup(tmp_path: Path) -> None:
     assert len(backups) == 1
 
 
-def test_cli_storage_reset_backup_includes_wal_shm(tmp_path: Path) -> None:
-    """`medre storage reset --backup --yes` copies WAL/SHM sidecars."""
+def test_cli_storage_reset_with_backup_snapshot(tmp_path: Path) -> None:
+    """`medre storage reset --backup --yes` writes a verified snapshot and
+    deletes the database with its WAL/SHM sidecars."""
     db_path = _create_old_shape_db(tmp_path)
-    # Create fake WAL and SHM sidecar files.
     wal_path = tmp_path / "old.db-wal"
     shm_path = tmp_path / "old.db-shm"
     wal_path.write_bytes(b"fake-wal-content")
@@ -739,18 +873,28 @@ def test_cli_storage_reset_backup_includes_wal_shm(tmp_path: Path) -> None:
         "--storage-path",
         str(db_path),
         "--backup",
+        "--stopped",
         "--yes",
     )
-    assert code == 0
-    # Check all three backup files were created.
-    backups = list(tmp_path.glob("old.bak-*.db"))
-    assert len(backups) == 1
-    backup_name = backups[0].name
-    assert (tmp_path / f"{backup_name}-wal").exists()
-    assert (tmp_path / f"{backup_name}-shm").exists()
-    # Original sidecars should be deleted.
+    assert code == 0, stderr
+    assert "Backup:" in stdout
+    assert "Integrity: ok" in stdout
+    assert "Deleted:" in stdout
+    assert not db_path.exists()
+    # Original sidecars are deleted with the database.
     assert not wal_path.exists()
     assert not shm_path.exists()
+    # The snapshot is one standalone file: no sidecars of its own.
+    backups = list(tmp_path.glob("old.bak-*.db"))
+    assert len(backups) == 1
+    backup_path = backups[0]
+    assert not backup_path.with_name(backup_path.name + "-wal").exists()
+    assert not backup_path.with_name(backup_path.name + "-shm").exists()
+    check = sqlite3.connect(str(backup_path))
+    try:
+        assert check.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+    finally:
+        check.close()
 
 
 def test_cli_storage_reset_permission_error_on_delete(
@@ -769,6 +913,7 @@ def test_cli_storage_reset_permission_error_on_delete(
         "reset",
         "--storage-path",
         str(db_path),
+        "--stopped",
         "--yes",
     )
     assert code == EXIT_BUILD
@@ -792,6 +937,7 @@ def test_cli_storage_reset_oserror_on_delete(
         "reset",
         "--storage-path",
         str(db_path),
+        "--stopped",
         "--yes",
     )
     assert code == EXIT_BUILD
@@ -808,8 +954,145 @@ def test_cli_storage_reset_refuses_non_sqlite(tmp_path: Path) -> None:
         "reset",
         "--storage-path",
         str(fake_file),
+        "--stopped",
         "--yes",
     )
     assert code == EXIT_BUILD
     assert "magic bytes" in stderr.lower() or "not appear to contain" in stderr.lower()
     assert fake_file.exists()  # file must NOT be deleted
+
+
+def test_reset_refuses_stamp_without_medre_catalog(tmp_path):
+    path = tmp_path / "foreign.db"
+    from contextlib import closing
+
+    with closing(sqlite3.connect(path)) as db:
+        db.executescript(
+            "CREATE TABLE _medre_schema_meta (key TEXT PRIMARY KEY, value TEXT); INSERT INTO _medre_schema_meta VALUES ('schema_version', '1'); CREATE TABLE unrelated (id INTEGER);"
+        )
+    code, _, err = _run_cli_exit(
+        "storage", "reset", "--storage-path", str(path), "--stopped", "--yes"
+    )
+    assert code == EXIT_BUILD
+    assert "unrecognized MEDRE catalog" in err
+    assert path.exists()
+
+
+def test_reset_backup_failure_preserves_database(tmp_path, monkeypatch):
+    from medre.maintenance import online_backup
+
+    db_path = _seed_fresh_db(tmp_path)
+
+    def fail_backup(*args):
+        raise online_backup.OnlineBackupError("injected backup failure")
+
+    monkeypatch.setattr(online_backup, "create_online_backup", fail_backup)
+    code, stdout, stderr = _run_cli_exit(
+        "storage",
+        "reset",
+        "--storage-path",
+        str(db_path),
+        "--stopped",
+        "--yes",
+        "--backup",
+    )
+    assert code == EXIT_BUILD
+    assert "injected backup failure" in stderr
+    assert "Deleted:" not in stdout
+    assert db_path.is_file()
+    conn = sqlite3.connect(f"{db_path.as_uri()}?mode=ro", uri=True)
+    try:
+        assert conn.execute("PRAGMA quick_check").fetchone() == ("ok",)
+    finally:
+        conn.close()
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows cannot delete a database another connection holds open",
+)
+def test_cli_storage_reset_backup_preserves_committed_wal_rows(
+    tmp_path: Path,
+) -> None:
+    """The reset snapshot carries committed WAL content, not just a valid file."""
+    db_path = _create_old_shape_db(tmp_path)
+    live = sqlite3.connect(str(db_path))
+    try:
+        live.execute("PRAGMA journal_mode=WAL")
+        live.execute(
+            "INSERT INTO canonical_events (event_id, event_kind, schema_version, "
+            "timestamp, source_adapter, source_transport_id, created_at) "
+            "VALUES ('e1', 'message', 1, 't', 'matrix', 'm1', 't')"
+        )
+        live.commit()
+        # The open connection keeps the committed frames in the source WAL.
+        assert (tmp_path / "old.db-wal").stat().st_size > 0
+
+        code, stdout, stderr = _run_cli_exit(
+            "storage",
+            "reset",
+            "--storage-path",
+            str(db_path),
+            "--backup",
+            "--stopped",
+            "--yes",
+        )
+        assert code == 0, stderr
+    finally:
+        live.close()
+
+    assert not db_path.exists()
+    backups = list(tmp_path.glob("old.bak-*.db"))
+    assert len(backups) == 1
+    check = sqlite3.connect(str(backups[0]))
+    try:
+        assert check.execute("PRAGMA quick_check").fetchone()[0] == "ok"
+        assert check.execute("SELECT event_id FROM canonical_events").fetchall() == [
+            ("e1",)
+        ]
+        assert (
+            check.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' "
+                "AND name='delivery_outbox'"
+            ).fetchone()
+            is not None
+        )
+    finally:
+        check.close()
+
+
+def test_cli_storage_reset_backup_preserves_committed_rows(tmp_path: Path) -> None:
+    """Committed rows reach the snapshot once the last connection closes."""
+    db_path = _create_old_shape_db(tmp_path)
+    live = sqlite3.connect(str(db_path))
+    try:
+        live.execute("PRAGMA journal_mode=WAL")
+        live.execute(
+            "INSERT INTO canonical_events (event_id, event_kind, schema_version, "
+            "timestamp, source_adapter, source_transport_id, created_at) "
+            "VALUES ('e1', 'message', 1, 't', 'matrix', 'm1', 't')"
+        )
+        live.commit()
+    finally:
+        live.close()
+
+    code, stdout, stderr = _run_cli_exit(
+        "storage",
+        "reset",
+        "--storage-path",
+        str(db_path),
+        "--backup",
+        "--stopped",
+        "--yes",
+    )
+    assert code == 0, stderr
+    assert not db_path.exists()
+    backups = list(tmp_path.glob("old.bak-*.db"))
+    assert len(backups) == 1
+    check = sqlite3.connect(str(backups[0]))
+    try:
+        assert check.execute("SELECT event_id FROM canonical_events").fetchall() == [
+            ("e1",)
+        ]
+    finally:
+        check.close()

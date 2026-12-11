@@ -2133,12 +2133,27 @@ performed.
 
 No data from the old database is carried forward. The reset is total.
 
-`medre storage reset --storage-path <path> --yes` resets the stopped store.
-Adding `--backup` retains a timestamped file-level copy (with a
-`.bak-<timestamp>.db` suffix) including any existing WAL/SHM sidecars before
-deleting the original file set. This copy is not a verified SQLite snapshot
-and does not replace the independent backup in step 2. The command does not
-start the runtime or create a new database (that happens on the next
+`medre storage reset --storage-path <path> --stopped --yes` resets the
+stopped store. `--stopped` carries the operator's explicit assertion that
+MEDRE and every other database user are stopped, the same assertion the
+stopped-state maintenance command requires; without it the reset refuses.
+The assertion is the operator's exclusion premise, which the command cannot
+verify. The reset also refuses while another writer holds the database's
+write lock at that moment — a check that catches active writers only — and
+on POSIX holds the reservation through the deletion; on Windows the
+reservation is released immediately before deletion. Adding `--backup`
+first writes a verified SQLite backup of the core database with a
+`.bak-<timestamp>.db` suffix — the same copy `medre storage backup`
+creates, containing committed WAL content and passing integrity checks
+before publication — before deleting the original file set; the original
+WAL/SHM/rollback-journal sidecars are deleted with the database. That
+backup is database-consistent, not a stopped-installation snapshot: native identity
+material, credentials, and transport-owned stores still require the
+stopped-state capture workflow. The reset refuses a SQLite file that
+carries no MEDRE schema stamp or whose incompatible catalog lacks
+recognizable canonical and delivery authority tables: magic bytes alone
+do not establish MEDRE ownership. The command does
+not start the runtime or create a new database (that happens on the next
 `medre run` or `medre smoke`).
 
 ## 11. Durability Guarantees

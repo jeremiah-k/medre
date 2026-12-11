@@ -214,10 +214,23 @@ an incompatible schema.
 2. **Keep and verify a backup if the state matters.** Skip archiving only when
    you intend to discard the entire disposable store. Otherwise, with all
    database users stopped, choose a **fresh private directory** and make a
-   SQLite-aware backup before resetting:
+   SQLite-aware backup before resetting. `medre storage backup` does this
+   with SQLite's backup API and verifies the copy before publishing it:
 
    ```bash
    mkdir -m 700 /private/medre-reset-backup
+   medre storage backup --storage-path /path/to/medre.sqlite \
+     /private/medre-reset-backup/medre.sqlite
+   sqlite3 -readonly /private/medre-reset-backup/medre.sqlite 'PRAGMA integrity_check;'
+   ```
+
+   Reading a WAL-mode source makes SQLite create its `-wal` and `-shm`
+   sidecars when they are absent, as a stopped database's are. The command
+   never deletes source sidecars.
+
+   The equivalent manual copy, when you would rather not run the command:
+
+   ```bash
    sqlite3 -readonly /path/to/medre.sqlite \
      ".backup '/private/medre-reset-backup/medre.sqlite'"
    sqlite3 -readonly /private/medre-reset-backup/medre.sqlite 'PRAGMA integrity_check;'
@@ -236,16 +249,27 @@ an incompatible schema.
    the state, reset without making another archive:
 
    ```bash
-   medre storage reset --storage-path /path/to/medre.sqlite --yes
+   medre storage reset --storage-path /path/to/medre.sqlite --stopped --yes
    ```
 
+   `--stopped` carries the operator's explicit assertion that MEDRE and every
+   other database user are stopped — the same assertion the stopped-state
+   maintenance command requires — and the reset refuses without it. That
+   assertion is the operator's exclusion premise: the command cannot verify
+   it. The reset additionally refuses while another writer holds the
+   database's write lock at that moment and, on POSIX, holds the
+   reservation through deletion of the original file set; it does not
+   prevent another process from creating a new database at that pathname.
+   The check catches active writers only — it cannot prove idle or
+   read-only users have stopped, and on Windows the reservation is
+   released before the files are removed.
+
    If you want an additional timestamped copy beside the active database, use
-   `--backup --yes` instead. That copy is outside the private backup directory
-   and retains message content: protect and remove it separately when no
-   longer needed. It includes existing sidecars but is a file-level backup,
-   **not an online SQLite snapshot**. The reset command does not verify it or
-   pause before deletion, so it does not replace step 2. Do not run it while
-   another process is writing. Avoid hand-deleting SQLite files.
+   `--backup --stopped --yes` instead. That copy is a verified online SQLite
+   snapshot (the same verified snapshot `medre storage backup` writes),
+   retains message content, and is written before anything is deleted:
+   protect and remove it separately when no longer needed. Avoid
+   hand-deleting SQLite files.
 
 4. **Start MEDRE against the new empty store** with
    `medre run --config bridge.yaml`. Confirm its new schema using
@@ -313,9 +337,10 @@ and separate backups are outside a core database reset. See
 [message content at the relay boundary](../spec/security-privacy.md#35-message-content-at-the-relay-boundary).
 
 If you need old evidence, keep the complete backup set. Inspect a verified
-copy without running MEDRE against it; if a WAL sidecar was backed up, leave
-it beside the copied main file under the matching name. Never treat the
-file-level reset backup as a live SQLite snapshot.
+copy without running MEDRE against it. A raw file copy needs the matching
+main file and any `-wal`/`-shm` sidecars together; a snapshot from
+`medre storage backup` or `storage reset --backup` is standalone and needs
+only its single file.
 
 ### When this does not apply
 

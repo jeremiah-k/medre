@@ -74,9 +74,16 @@ def test_backup_guide_avoids_single_file_sqlite_backup_instructions() -> None:
     section = guide.split("### Step-by-step reset procedure", 1)[1].split(
         "### What happens to the old data", 1
     )[0]
-    assert "--backup --yes" in section
-    assert "not** a complete" in section
-    assert "another process is writing" in section
+    # Prose wraps at 88 columns, so match on whitespace-normalized text.
+    text = " ".join(section.split())
+    # The reset enforces the stopped contract: --stopped is required and an
+    # active writer holding the write lock is refused outright.
+    assert "--backup --stopped --yes" in text
+    assert "--stopped" in text
+    assert "refuses" in text
+    assert "write lock" in text
+    # A raw main-file-only copy remains explicitly rejected as incomplete.
+    assert "not** a complete" in text
     assert "cp ~/.local/state/medre" not in section
     assert "rm ~/.local/state/medre" not in section
 

@@ -534,7 +534,17 @@ class TestNestedCommandCoverage:
                 },
             ),
             ("trace", {"event", "replay"}),
-            ("storage", {"status", "collect", "reset", "retention", "ceiling"}),
+            (
+                "storage",
+                {
+                    "status",
+                    "backup",
+                    "collect",
+                    "reset",
+                    "retention",
+                    "ceiling",
+                },
+            ),
             ("support", {"bundle"}),
         ],
     )

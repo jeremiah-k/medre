@@ -17,6 +17,12 @@ Omission is not detected by SDK introspection. Treat secret native
 identity material as sensitive; the snapshot is not encrypted. Store it on a
 restricted volume and transfer it only through trusted channels.
 
+An online copy of the core database alone is `medre storage backup`: a
+database-consistent backup through SQLite's backup API. It is not a
+stopped-installation capture — native identity material, credentials, and
+transport-owned stores are outside its scope and still require this
+workflow.
+
 `create_stopped_snapshot(root, output, entries, runtime_stopped=True)` uses
 SQLite's backup API for every selected plaintext SQLite file, including adapter
 ledgers and native profiles, to retain committed WAL content in each standalone

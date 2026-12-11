@@ -1,6 +1,7 @@
 """Storage CLI commands: inspection, retention control, collection, and reset.
 
 ``medre storage status``              — read-only catalog compatibility assessment.
+``medre storage backup DESTINATION``  — verified online SQLite snapshot.
 ``medre storage retention status``    — read-only retention policy status.
 ``medre storage retention activate``  — open a new relay-only activation epoch.
 ``medre storage reset``               — destructive reset with optional backup.
@@ -9,7 +10,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -23,6 +23,7 @@ from medre.core.storage.content_retention import (
 from medre.core.storage.sqlite.catalog_assessment import (
     CatalogAssessment,
     CatalogCompatibility,
+    assess_catalog,
     assess_storage_catalog,
 )
 
@@ -185,16 +186,69 @@ async def _storage_status(storage_path: str) -> None:
         sys.exit(EXIT_BUILD)
 
 
-async def _storage_reset(storage_path: str, *, backup: bool, yes: bool) -> None:
+def _storage_backup(storage_path: str, destination: str) -> None:
+    """Create a verified SQLite backup of the core database at *destination*.
+
+    The maintenance module's copy runs through SQLite's backup API: the
+    result contains committed WAL content at a consistent point in the
+    copy, is a standalone rollback-journal database, and passes integrity
+    checks before publication. An existing destination is never
+    overwritten. This is a database-consistent backup of the core database
+    only — not a stopped-installation snapshot; native identities,
+    credentials, and transport-owned stores need the stopped-state capture
+    workflow. Reading a WAL-mode source can create its `-shm` and `-wal`
+    sidecars next to the source; the command never deletes source sidecars.
+    """
+    from medre.maintenance.online_backup import OnlineBackupError, create_online_backup
+
+    resolved = Path(storage_path).resolve()
+    if not resolved.exists():
+        print(f"Error: file not found: {resolved}", file=sys.stderr)
+        sys.exit(EXIT_BUILD)
+    try:
+        backup_path = create_online_backup(resolved, destination)
+    except OnlineBackupError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        sys.exit(EXIT_BUILD)
+    print(f"Backup: {backup_path}")
+    print("Integrity: ok")
+
+
+async def _storage_reset(
+    storage_path: str, *, backup: bool, stopped: bool, yes: bool
+) -> None:
     """Delete the storage database file, optionally creating a backup first.
 
-    Refuses to proceed without the ``--yes`` confirmation flag.
-    Validates the SQLite magic header before deletion to guard against
-    accidentally removing non-database files.
+    Refuses to proceed without the ``--yes`` confirmation flag and without
+    the ``--stopped`` operator assertion — the operator's exclusion premise
+    that MEDRE and every other database user are stopped. The command
+    cannot verify that premise: the write reservation it takes before
+    touching any file catches a writer that holds the lock at that moment,
+    and on POSIX is held across deletion of the original file set. It
+    cannot establish that idle or read-only users have stopped, and on Windows it is released immediately before the unlink
+    because that host cannot delete open files. Validates the SQLite
+    header and the catalog assessment before deletion: an unrelated SQLite
+    database without a MEDRE schema stamp or recognizable MEDRE catalog
+    is refused; an incompatible but identifiable MEDRE catalog remains
+    the reset's recovery target. With
+    ``--backup`` the pre-deletion copy is a verified online SQLite snapshot
+    containing committed WAL content — a database-consistent backup, not a
+    stopped-installation snapshot — not a raw file copy.
     """
+    import sqlite3
+
     if not yes:
         print(
             "Error: destructive operation requires --yes to confirm.",
+            file=sys.stderr,
+        )
+        sys.exit(EXIT_CONFIG)
+    if not stopped:
+        print(
+            "Error: storage reset requires --stopped to assert that MEDRE and"
+            " every other database user are stopped. Stop the runtime first,"
+            " then run the reset again; run `medre storage backup` first if"
+            " you want to preserve state.",
             file=sys.stderr,
         )
         sys.exit(EXIT_CONFIG)
@@ -220,39 +274,148 @@ async def _storage_reset(storage_path: str, *, backup: bool, yes: bool) -> None:
         )
         sys.exit(EXIT_BUILD)
 
-    # Backup (if requested), then delete main DB and WAL/SHM sidecars.
+    # Reserve the writer lock without waiting, the way the stopped-state
+    # snapshot capture does. Failure means a concurrent writer holds the
+    # write reservation: deleting the files underneath it would send its
+    # committed writes into unlinked inodes.
     try:
-        if backup:
-            ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-            backup_path = resolved.with_suffix(f".bak-{ts}.db")
-            shutil.copy2(resolved, backup_path)
-            print(f"Backup: {backup_path}")
-            for suffix in ("-wal", "-shm"):
-                sidecar = resolved.with_name(resolved.name + suffix)
-                if sidecar.exists():
-                    shutil.copy2(
-                        sidecar, backup_path.with_name(backup_path.name + suffix)
-                    )
-                    print(f"Backup: {backup_path.name + suffix}")
-
-        os.remove(resolved)
-        print(f"Deleted: {resolved}")
-        for suffix in ("-wal", "-shm"):
-            sidecar = resolved.with_name(resolved.name + suffix)
-            if sidecar.exists():
-                sidecar.unlink()
-                print(f"Deleted: {sidecar}")
-        print("Storage reset complete.")
-    except PermissionError:
+        guard = sqlite3.connect(
+            f"{resolved.as_uri()}?mode=rw", uri=True, timeout=0, isolation_level=None
+        )
+    except sqlite3.Error as exc:
+        print(f"Storage error: {exc}", file=sys.stderr)
+        sys.exit(EXIT_BUILD)
+    try:
+        guard.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError:
+        guard.close()
         print(
-            f"Error: permission denied accessing {resolved}. "
-            f"Check filesystem permissions.",
+            f"Error: database is in use by another writer: {resolved}. Stop"
+            " MEDRE and every other process using this database, then run the"
+            " reset again. To preserve state, run `medre storage backup`"
+            " first.",
             file=sys.stderr,
         )
         sys.exit(EXIT_BUILD)
-    except OSError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+    except sqlite3.Error as exc:
+        guard.close()
+        print(f"Storage error: {exc}", file=sys.stderr)
         sys.exit(EXIT_BUILD)
+
+    # Backup (if requested), then delete the original database file set
+    # while the reservation is held. This does not prevent another process
+    # creating a new database pathname. Windows cannot unlink a file another handle
+    # keeps open, so there the reservation is released immediately before
+    # deletion; the --stopped assertion and the refusal check above carry
+    # the safety contract on that host.
+    release_guard_before_deletion = os.name == "nt"
+    guard_released = False
+
+    def _release_guard() -> None:
+        nonlocal guard_released
+        if guard_released:
+            return
+        guard_released = True
+        try:
+            guard.execute("ROLLBACK")
+        except sqlite3.Error:
+            pass
+        guard.close()
+
+    try:
+        try:
+            # Inspect the same catalog snapshot protected by the writer
+            # reservation, not a separate connection that could go stale.
+            assessment = assess_catalog(guard, path=str(resolved))
+            if assessment.classification is CatalogCompatibility.UNAVAILABLE:
+                raise OSError("storage assessment unavailable; refusing deletion")
+            if assessment.classification not in {
+                CatalogCompatibility.CURRENT,
+                CatalogCompatibility.SUPPORTED_UPGRADE,
+            }:
+                if assessment.stored_version is None:
+                    raise OSError(
+                        "database carries no MEDRE schema stamp; refusing deletion"
+                    )
+
+                # A stamp by itself is not sufficient for an unknown catalog.
+                # Recognize the canonical and delivery authority tables before
+                # permitting an explicit destructive recovery operation.
+                def columns(table: str) -> set[str]:
+                    return {
+                        str(row[1])
+                        for row in guard.execute(f"PRAGMA table_info({table})")
+                    }
+
+                if not {"event_id", "event_kind", "source_adapter"} <= columns(
+                    "canonical_events"
+                ) or not any(
+                    {"event_id", "target_adapter"} <= columns(table)
+                    for table in ("delivery_receipts", "delivery_outbox")
+                ):
+                    raise OSError(
+                        "unrecognized MEDRE catalog; preserve the database and inspect it before manual recovery"
+                    )
+            if backup:
+                from medre.maintenance.online_backup import (
+                    OnlineBackupError,
+                    create_online_backup,
+                )
+
+                ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+                backup_path = resolved.with_suffix(f".bak-{ts}.db")
+                try:
+                    create_online_backup(resolved, backup_path)
+                except OnlineBackupError as exc:
+                    print(f"Error: {exc}", file=sys.stderr)
+                    sys.exit(EXIT_BUILD)
+                print(f"Backup: {backup_path}")
+                print("Integrity: ok")
+
+            if release_guard_before_deletion:
+                _release_guard()
+            os.remove(resolved)
+            print(f"Deleted: {resolved}")
+            sidecar_failures: list[str] = []
+            for suffix in ("-wal", "-shm", "-journal"):
+                sidecar = resolved.with_name(resolved.name + suffix)
+                if sidecar.exists() or sidecar.is_symlink():
+                    try:
+                        sidecar.unlink()
+                        print(f"Deleted: {sidecar}")
+                    except OSError as exc:
+                        sidecar_failures.append(f"{sidecar.name}: {exc}")
+            if sidecar_failures:
+                # The database file is already gone: report the partial
+                # outcome and where the recovery copy is instead of letting
+                # a generic error imply nothing happened.
+                print(
+                    "Storage reset incomplete: the database was deleted but"
+                    " sidecar deletion failed; the stale sidecars remain on"
+                    " disk and can be removed once their holders exit.",
+                    file=sys.stderr,
+                )
+                for failure in sidecar_failures:
+                    print(f"Error: {failure}", file=sys.stderr)
+                if backup:
+                    print(f"Recovery copy: {backup_path}", file=sys.stderr)
+                sys.exit(EXIT_BUILD)
+            print("Storage reset complete.")
+        except PermissionError:
+            print(
+                f"Error: permission denied accessing {resolved}. "
+                "Another process may still hold the database open, or the "
+                "filesystem permissions deny access.",
+                file=sys.stderr,
+            )
+            if backup:
+                print(f"Recovery copy: {backup_path}", file=sys.stderr)
+            sys.exit(EXIT_BUILD)
+        except OSError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            sys.exit(EXIT_BUILD)
+    finally:
+        _release_guard()
 
 
 async def _storage_collect(
