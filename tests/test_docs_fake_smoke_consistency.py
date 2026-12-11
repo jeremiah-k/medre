@@ -35,3 +35,13 @@ def test_onboarding_distinguishes_sample_from_bidirectional_bridge():
     assert "guided-configuration.md" in guide
     advanced = (OPS / "guided-configuration.md").read_text(encoding="utf-8")
     assert "--source-context" in advanced
+
+
+def test_readme_installs_demo_adapters_before_first_sample():
+    # A sample is generated from installed providers, so a quick path that
+    # generates a sample before installing the demo adapters produces an
+    # empty configuration and the smoke run cannot start the runtime.
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    install = readme.index("medre adapters install matrix meshtastic")
+    sample = readme.index("medre config sample")
+    assert install < sample
