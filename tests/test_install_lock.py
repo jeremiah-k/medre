@@ -21,7 +21,7 @@ import pytest
 from medre import install_lock as il
 from medre.tool_management import ToolManagementError
 
-SHA_A = "42697444c6cda37c180a86b7bf8a6566236a0cb3"
+SHA_A = "7b8c3b769a9220ca7eaab76e313f83ab6fc9304d"
 SHA_B = "a732d854bb9b94bdf26cb178d3abbddce8bb21d4"
 
 
