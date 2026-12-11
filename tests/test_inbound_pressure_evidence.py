@@ -157,9 +157,12 @@ class TestPressureStorageContract:
         # Windows older than the documented retention window are
         # operational telemetry: the write path removes them (rate-limited
         # to one sweep per window per handle), and recent windows persist
-        # and keep aggregating.
-        await storage.record_inbound_pressure("a", "rejected", unix_seconds=expired)
+        # and keep aggregating. The recent write goes first: every sweep
+        # this handle can run precedes the expired write, so a minute
+        # boundary between the two writes cannot sweep the expired row
+        # early.
         await storage.record_inbound_pressure("a", "rejected", unix_seconds=recent)
+        await storage.record_inbound_pressure("a", "rejected", unix_seconds=expired)
         rows = await storage.list_inbound_pressure_observations()
         assert [r["window_start"] for r in rows] == sorted(
             [pressure_window_start(expired), pressure_window_start(recent)]
