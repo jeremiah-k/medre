@@ -31,7 +31,9 @@ unexpected objects out of this transaction.
 
 Every sweep statement runs inside one ``BEGIN IMMEDIATE`` transaction, so
 it serializes with any running MEDRE writer exactly the way runtime writes
-do; running the sweep against a live store is safe.
+do; running the sweep against a live store is safe.  SQLite failures
+surface as :class:`TelemetrySweepError`: lock contention keeps its retry
+hint and every other failure reports the underlying error.
 """
 
 from __future__ import annotations
@@ -67,6 +69,26 @@ TELEMETRY_SWEEP_FORMAT = "medre-telemetry-sweep"
 
 class TelemetrySweepError(RuntimeError):
     """Raised when a retention sweep cannot run against the store."""
+
+
+def _sweep_failure(exc: sqlite3.Error) -> TelemetrySweepError:
+    """Translate a SQLite failure into the sweep's operator-facing error.
+
+    Lock contention is the expected online failure and keeps its retry
+    hint.  Every other SQLite failure — a read-only file, a permission
+    error, corrupt pages — reports the original error instead of a
+    misleading busy hint.  The primary result code is compared, so an
+    extended code such as ``SQLITE_BUSY_RECOVERY`` still classifies as
+    busy.
+    """
+    code = getattr(exc, "sqlite_errorcode", None)
+    primary = None if code is None else code & 0xFF
+    if primary in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
+        return TelemetrySweepError(
+            "telemetry sweep could not complete because the database is"
+            " busy: retry when the writer is idle"
+        )
+    return TelemetrySweepError(f"telemetry sweep failed: {exc}")
 
 
 def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
@@ -130,16 +152,16 @@ def sweep_telemetry(db_path: str, *, now: datetime) -> dict[str, Any]:
     identifiers or content.
     """
     cutoff = now - timedelta(seconds=ROUTE_RETRY_BOUNDS_RETENTION_SECONDS)
-    conn = sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
+    try:
+        conn = sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
+    except sqlite3.Error as exc:
+        raise _sweep_failure(exc) from exc
     try:
         conn.execute("PRAGMA busy_timeout=5000")
         try:
             conn.execute("BEGIN IMMEDIATE")
         except sqlite3.OperationalError as exc:
-            raise TelemetrySweepError(
-                "telemetry sweep could not reserve the write lock; the"
-                " database is busy: retry when the writer is idle"
-            ) from exc
+            raise _sweep_failure(exc) from exc
         try:
             assessment = assess_catalog(conn, path=str(db_path))
             refusal = maintenance_mutation_refusal(
@@ -179,6 +201,8 @@ def sweep_telemetry(db_path: str, *, now: datetime) -> dict[str, Any]:
             except sqlite3.Error:
                 pass
             raise
+    except sqlite3.Error as exc:
+        raise _sweep_failure(exc) from exc
     finally:
         conn.close()
     return {

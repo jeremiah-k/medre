@@ -388,7 +388,8 @@ that serializes with any running MEDRE writer, so scheduling it (for
 example from a cron or systemd timer) does not require stopping the bridge.
 It prints a content-free JSON report with the per-table removal counts and
 the cutoffs, and refuses without `--yes`. On a busy writer it can fail with
-a busy-lock message; retry when the writer is idle. Before deleting, the
+a busy-lock message; retry when the writer is idle. Any other SQLite
+failure reports the underlying error instead. Before deleting, the
 sweep classifies the catalog and sweeps only a current catalog or a
 recognized additive predecessor: a database without a MEDRE stamp, without
 recognizable MEDRE authority tables, or carrying an otherwise unsupported

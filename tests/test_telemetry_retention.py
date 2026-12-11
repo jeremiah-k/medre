@@ -466,3 +466,58 @@ def test_sweep_refuses_unsupported_catalog_and_reset_still_accepts(
             "SELECT COUNT(*) FROM inbound_pressure_observations"
         ).fetchone()[0]
     assert remaining == 1
+
+
+def test_sweep_translates_lock_contention_and_rolls_back(tmp_path: Path) -> None:
+    """A reader that blocks the commit on a rollback-journal database
+    surfaces as the sweep's busy diagnostic, and no row is removed."""
+    now = datetime.now(timezone.utc)
+
+    async def _seed() -> Path:
+        storage = SQLiteStorage(str(tmp_path / "busy.db"))
+        await storage.initialize()
+        try:
+            await storage.record_inbound_pressure(
+                "radio",
+                "rejected",
+                unix_seconds=int((now - timedelta(days=40)).timestamp()),
+            )
+        finally:
+            await storage.close()
+        return tmp_path / "busy.db"
+
+    db_path = asyncio.run(_seed())
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        # Verified backups use this journal mode, where a reader can allow
+        # BEGIN IMMEDIATE and both deletes but block the commit.
+        conn.execute("PRAGMA journal_mode=DELETE")
+
+    reader = sqlite3.connect(str(db_path))
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT COUNT(*) FROM inbound_pressure_observations").fetchall()
+        with pytest.raises(TelemetrySweepError, match="busy"):
+            sweep_telemetry(str(db_path), now=now)
+    finally:
+        reader.rollback()
+        reader.close()
+
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        remaining = conn.execute(
+            "SELECT COUNT(*) FROM inbound_pressure_observations"
+        ).fetchone()[0]
+    assert remaining == 1
+
+
+def test_sweep_reports_non_lock_sqlite_failure(tmp_path: Path) -> None:
+    """A file that is not a database reports the underlying SQLite error
+    instead of a misleading busy hint."""
+    db_path = tmp_path / "garbage.db"
+    db_path.write_bytes(b"this is not a sqlite database" * 8)
+
+    with pytest.raises(TelemetrySweepError) as excinfo:
+        sweep_telemetry(str(db_path), now=datetime.now(timezone.utc))
+
+    message = str(excinfo.value)
+    assert "not a database" in message
+    assert "busy" not in message
