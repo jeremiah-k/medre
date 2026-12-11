@@ -422,7 +422,7 @@ requires-dist = [
     { name = "pytest-timeout", marker = "extra == 'dev'", specifier = "==2.4.0" },
     { name = "pyyaml", specifier = "==6.0.4" },
     { name = "setuptools", marker = "extra == 'dev'", specifier = "==84.2.1" },
-    { name = "termaid", specifier = "==0.15.0" },
+    { name = "termaid", specifier = "==0.16.0" },
     { name = "types-pyyaml", marker = "extra == 'dev'", specifier = "==6.0.12.20261206" },
 ]
 provides-extras = ["dev"]
@@ -908,11 +908,11 @@ wheels = [
 
 [[package]]
 name = "termaid"
-version = "0.15.0"
+version = "0.16.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/e2/1f/1fef711bd5a25f8e7e2471f9f695b03d43eb639346c548f4083cf5db212f/termaid-0.15.0.tar.gz", hash = "sha256:0b32934685d841e5e2009dcf373636a8f4dc07ae6f4cf374acec321b89e9c7ca", size = 418075, upload-time = "2026-12-04T16:52:59.894Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/61/ca/88239187a49a0795db44ebd0e996d45c1dd80204f079daf9d09e2a724f0f/termaid-0.16.0.tar.gz", hash = "sha256:511f7b7340bb8e0d962a80792854d6e6467cdfd2597da57d9b69e8430f290738", size = 490190, upload-time = "2026-12-10T12:22:56.217Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/cc/67/801a8adebb15e67d847fba4c9c02c00f4a6c779c162318aa5d7b65ea6e72/termaid-0.15.0-py3-none-any.whl", hash = "sha256:49009f1d01c3548cd51cc40c423cefd7915f5f47f4fa0eba21fcf284b8f61486", size = 244286, upload-time = "2026-12-04T16:52:58.342Z" },
+    { url = "https://files.pythonhosted.org/packages/8c/f3/e70e48129ba02ac07448733f69ee421ca8fa53156e29f5e344c8065e0d44/termaid-0.16.0-py3-none-any.whl", hash = "sha256:514badbdbb9e7dbc4b984fd4df057a8a47c7714a22e63b1afb390a3982beb84e", size = 290611, upload-time = "2026-12-10T12:22:54.738Z" },
 ]
 
 [[package]]
