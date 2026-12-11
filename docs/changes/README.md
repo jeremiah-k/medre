@@ -6,6 +6,7 @@ Update the relevant specification, schema and operator documentation alongside
 the implementation.
 
 - [Unreleased operator notes](unreleased.md): concise summaries only when useful.
+- [0.3.6 release notes](0.3.6.md): the 0.3.6 patch release's summary.
 - [0.3.5 release notes](0.3.5.md): the 0.3.5 patch release's summary.
 - [0.3.4 release notes](0.3.4.md): the 0.3.4 patch release's summary.
 - [0.3.2 release notes](0.3.2.md): the 0.3.2 patch release's summary.
