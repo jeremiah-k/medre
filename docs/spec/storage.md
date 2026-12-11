@@ -1484,8 +1484,10 @@ clock are operational telemetry and are removed: the pressure write path
 sweeps them at most once per aggregation window inside the same
 serialized write executor, and the `medre storage sweep-telemetry`
 maintenance command applies the same bound to stores that receive no new
-pressure writes (§16.1). No outcome in either half claims durable
-admission. This table is required by the strict schema catalog.
+pressure writes (§16.1). The write-path sweep is best-effort: a failed
+sweep MUST NOT cost the observation, and the next write retries it. No
+outcome in either half claims durable admission. This table is required by
+the strict schema catalog.
 Initialization MUST reject a database that omits it before executing any
 schema DDL.
 

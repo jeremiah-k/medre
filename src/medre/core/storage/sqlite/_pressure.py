@@ -37,7 +37,12 @@ history spans generations for as long as retention keeps it.
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
+
+from medre.core.storage.backend import StorageError
+
+logger = logging.getLogger(__name__)
 
 #: Fixed aggregation window size in seconds.  Windows are aligned to
 #: multiples of this value (``ts - ts % WINDOW``), so aggregates are
@@ -115,7 +120,8 @@ class _PressureMixin:
         the same serialized write executor as the upserts themselves, so
         the sweep never bypasses or contends with the single-writer
         ordering. The range delete is index-bounded by the table's leading
-        ``window_start`` key.
+        ``window_start`` key.  A failed delete raises; the caller treats
+        retention as best-effort and records the observation anyway.
         """
         current_window = pressure_window_start(now_seconds)
         if self._swept_pressure_window == current_window:
@@ -169,8 +175,18 @@ class _PressureMixin:
 
         # Retention sweep: bounded, rate-limited to one run per window, and
         # executed by the same write executor as the upsert that follows.
+        # Retention is best-effort: a failed sweep must never cost the
+        # pressure observation, and the unchanged marker makes the next
+        # write retry it.
         wall_seconds = int(datetime.now(timezone.utc).timestamp())
-        await self._sweep_expired_pressure_windows(wall_seconds)
+        try:
+            await self._sweep_expired_pressure_windows(wall_seconds)
+        except StorageError:
+            logger.warning(
+                "pressure retention sweep failed; the observation is still"
+                " recorded and the next write retries the sweep",
+                exc_info=True,
+            )
 
         if unix_seconds is None:
             unix_seconds = int(datetime.now(timezone.utc).timestamp())

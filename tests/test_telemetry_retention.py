@@ -22,6 +22,7 @@ import pytest
 
 from medre.cli import main
 from medre.cli.exit_codes import EXIT_BUILD, EXIT_CONFIG
+from medre.core.storage.backend import StorageError
 from medre.core.storage.sqlite._pressure import (
     PRESSURE_RETENTION_SECONDS,
     pressure_window_start,
@@ -670,3 +671,29 @@ def test_sweep_leaves_a_settled_generation_and_its_claim_untouched(
         ).fetchone()[0]
     assert row == ("sent", "retry-worker", created_at, created_at)
     assert "old_terminal" not in _remaining_bounds(db_path)
+
+
+async def test_pressure_write_survives_a_failed_sweep(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Retention is best-effort: a failed sweep costs no observation, and
+    the unchanged marker makes the next write retry it."""
+    storage = await _open_storage(tmp_path)
+    calls: list[int] = []
+
+    async def _failing_sweep(now_seconds: int) -> None:
+        calls.append(now_seconds)
+        raise StorageError("Database write failed: database is locked")
+
+    monkeypatch.setattr(storage, "_sweep_expired_pressure_windows", _failing_sweep)
+    try:
+        await storage.record_inbound_pressure("a", "rejected")
+        rows = await storage.list_inbound_pressure_observations()
+        assert [r["outcome"] for r in rows] == ["rejected"]
+
+        await storage.record_inbound_pressure("a", "deferred")
+        rows = await storage.list_inbound_pressure_observations()
+        assert {r["outcome"] for r in rows} == {"rejected", "deferred"}
+        assert len(calls) == 2
+    finally:
+        await storage.close()
