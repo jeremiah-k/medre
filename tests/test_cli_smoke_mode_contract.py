@@ -106,3 +106,28 @@ def test_operator_scenario_example_selects_run_session():
     ).read_text(encoding="utf-8")
     assert "medre smoke --run-session --scenario <name> --json" in guide
     assert "medre smoke --scenario <name> --json" not in guide
+
+
+def test_smoke_without_enabled_adapters_names_the_reason_in_text_output(
+    monkeypatch, tmp_path
+):
+    """The human-readable smoke report shows the same refusal reason."""
+    from medre import adapter_registry
+    from medre.adapter_registry import AdapterTypeRegistry
+    from medre.config.sample import generate_sample_config
+
+    monkeypatch.setattr(adapter_registry, "ADAPTER_REGISTRY", AdapterTypeRegistry(()))
+    config_path = tmp_path / "sample.yaml"
+    config_path.write_text(generate_sample_config(), encoding="utf-8")
+    storage_path = tmp_path / "smoke.sqlite3"
+    build = Mock(side_effect=AssertionError("runtime must not start"))
+    monkeypatch.setattr("medre.runtime.builder.RuntimeBuilder.build", build)
+    stdout, stderr, status = _run_cli_raw(
+        "smoke", "--config", str(config_path), "--storage-path", str(storage_path)
+    )
+    assert status == 1
+    assert "Fake bridge smoke: FAIL" in stdout
+    assert "No adapter is enabled" in stdout
+    assert "Runtime start error" not in stdout
+    build.assert_not_called()
+    assert not storage_path.exists()

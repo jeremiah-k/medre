@@ -330,6 +330,36 @@ async def run_fake_bridge_smoke(
     # -- Step 2: Preflight --------------------------------------------------
     preflight = _run_preflight(config)
 
+    # -- Step 2b: Refuse a runtime with no enabled adapter -------------------
+    # Without an enabled adapter, building and starting the runtime can only
+    # end in a total startup failure. Return a failed report before
+    # RuntimeBuilder so nothing is built, started, or written to storage.
+    if preflight["adapter_enabled"] == 0:
+        if preflight["adapter_count"] == 0:
+            fail_reason = (
+                "No adapter is enabled: a sample is built from the adapters "
+                "that are installed. List providers with 'medre adapters', "
+                "install one with 'medre adapters install <name>', and "
+                "generate a new sample afterwards."
+            )
+        else:
+            fail_reason = (
+                "Every configured adapter is disabled. Enable an adapter in "
+                "the configuration and run smoke again."
+            )
+        return {
+            "status": "failed",
+            "command": "smoke",
+            "fail_reason": sanitize_error(fail_reason),
+            "evidence_level": "fake_bridge",
+            "timestamp": _now().isoformat(),
+            "config_source": config_source_value,
+            "preflight": preflight,
+            "limitations": _LIMITATIONS,
+            "sanitized": True,
+            **_empty_runtime_evidence(),
+        }
+
     # -- Step 3: Build runtime ----------------------------------------------
     try:
         builder = RuntimeBuilder(config, paths)
