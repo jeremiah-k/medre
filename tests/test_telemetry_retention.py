@@ -23,6 +23,11 @@ import pytest
 from medre.cli import main
 from medre.cli.exit_codes import EXIT_BUILD, EXIT_CONFIG
 from medre.core.storage.sqlite._pressure import pressure_window_start
+from medre.core.storage.sqlite.catalog_assessment import (
+    CatalogCompatibility,
+    assess_catalog,
+    maintenance_mutation_refusal,
+)
 from medre.core.storage.sqlite.storage import SQLiteStorage
 from medre.maintenance.telemetry_retention import (
     ROUTE_RETRY_BOUNDS_RETENTION_SECONDS,
@@ -408,3 +413,56 @@ def test_cli_sweep_telemetry_refuses_unstamped_sqlite_database(
     with closing(sqlite3.connect(str(foreign))) as conn:
         rows = conn.execute("SELECT COUNT(*) FROM app_data").fetchone()[0]
     assert rows == 1
+
+
+# ---------------------------------------------------------------------------
+# Catalog gate, failure translation, and cutoff semantics
+# ---------------------------------------------------------------------------
+
+
+def test_sweep_refuses_unsupported_catalog_and_reset_still_accepts(
+    tmp_path: Path,
+) -> None:
+    """An unsupported catalog is refused for the sweep even when it is
+    stamped and recognizable: an extra delete trigger must never ride along
+    inside the sweep's transaction. The broader ownership gate that
+    explicit reset recovery uses still accepts the same catalog."""
+    now = datetime.now(timezone.utc)
+
+    async def _seed() -> Path:
+        storage = SQLiteStorage(str(tmp_path / "trigger.db"))
+        await storage.initialize()
+        try:
+            await storage.record_inbound_pressure(
+                "radio",
+                "rejected",
+                unix_seconds=int((now - timedelta(days=40)).timestamp()),
+            )
+        finally:
+            await storage.close()
+        return tmp_path / "trigger.db"
+
+    db_path = asyncio.run(_seed())
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        conn.execute(
+            "CREATE TRIGGER pressure_delete_receipts AFTER DELETE ON"
+            " inbound_pressure_observations BEGIN DELETE FROM delivery_receipts;"
+            " END"
+        )
+        conn.commit()
+        assessment = assess_catalog(conn, path=str(db_path))
+        assert assessment.classification is CatalogCompatibility.UNSUPPORTED
+        assert maintenance_mutation_refusal(assessment, conn) is None
+        assert (
+            maintenance_mutation_refusal(assessment, conn, allow_unsupported=False)
+            == "unsupported"
+        )
+
+    with pytest.raises(TelemetrySweepError, match="recognized-upgrade"):
+        sweep_telemetry(str(db_path), now=now)
+
+    with closing(sqlite3.connect(str(db_path))) as conn:
+        remaining = conn.execute(
+            "SELECT COUNT(*) FROM inbound_pressure_observations"
+        ).fetchone()[0]
+    assert remaining == 1

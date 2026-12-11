@@ -271,7 +271,10 @@ def has_recognizable_medre_catalog(db: sqlite3.Connection) -> bool:
 
 
 def maintenance_mutation_refusal(
-    assessment: CatalogAssessment, db: sqlite3.Connection
+    assessment: CatalogAssessment,
+    db: sqlite3.Connection,
+    *,
+    allow_unsupported: bool = True,
 ) -> str | None:
     """Classify whether destructive maintenance may mutate this catalog.
 
@@ -283,6 +286,17 @@ def maintenance_mutation_refusal(
     catalog, ``"unstamped"`` when no MEDRE schema stamp is present, and
     ``"unrecognized"`` for a stamped catalog without the authority tables.
     Callers phrase the operator-facing diagnostic for their own command.
+
+    *allow_unsupported* selects which mutation the caller performs.
+    ``True`` (explicit destructive recovery such as ``storage reset``)
+    accepts a stamped, recognizable catalog whose classification is
+    otherwise unsupported: the operator has already chosen to discard that
+    store. ``False`` (bounded deletions that must never touch delivery
+    evidence, such as the telemetry sweep) accepts only current and
+    recognized-upgrade catalogs and reports ``"unsupported"`` for a
+    stamped, recognizable catalog that is neither: an unsupported catalog's
+    unexpected objects — a delete trigger, for one — would otherwise ride
+    along inside the caller's transaction.
     """
     if assessment.classification is CatalogCompatibility.UNAVAILABLE:
         return "unavailable"
@@ -293,6 +307,8 @@ def maintenance_mutation_refusal(
         return None
     if assessment.stored_version is None:
         return "unstamped"
-    if has_recognizable_medre_catalog(db):
-        return None
-    return "unrecognized"
+    if not has_recognizable_medre_catalog(db):
+        return "unrecognized"
+    if not allow_unsupported:
+        return "unsupported"
+    return None

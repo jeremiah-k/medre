@@ -389,8 +389,11 @@ example from a cron or systemd timer) does not require stopping the bridge.
 It prints a content-free JSON report with the per-table removal counts and
 the cutoffs, and refuses without `--yes`. On a busy writer it can fail with
 a busy-lock message; retry when the writer is idle. Before deleting, the
-sweep verifies the MEDRE schema stamp: a database without a MEDRE stamp or
-recognizable MEDRE catalog is refused and its rows are left unchanged.
+sweep classifies the catalog and sweeps only a current catalog or a
+recognized additive predecessor: a database without a MEDRE stamp, without
+recognizable MEDRE authority tables, or carrying an otherwise unsupported
+catalog is refused and its rows are left unchanged. `storage reset` keeps
+the broader ownership gate because it is an explicit destructive recovery.
 
 The sweep never deletes delivery evidence. Receipts, delivery observations,
 outbox rows, native references, canonical events, the bounds of

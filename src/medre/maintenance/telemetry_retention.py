@@ -21,10 +21,13 @@ native references, canonical events, and the bounds of non-terminal
 generations are delivery evidence or live policy facts and are never
 touched by a sweep.
 
-The sweep verifies catalog ownership before deleting: a database without
-a MEDRE schema stamp, or a stamped catalog without MEDRE's recognizable
-authority tables, is refused without changing any row, the same gate the
-storage reset applies before deletion.
+The sweep classifies the catalog before deleting and sweeps only a current
+catalog or a recognized additive predecessor: a database without a MEDRE
+schema stamp, without MEDRE's recognizable authority tables, or carrying an
+otherwise unsupported catalog is refused without changing any row.  Storage
+reset keeps the broader ownership gate because it is an explicit destructive
+recovery; the sweep's narrower gate keeps an unsupported catalog's
+unexpected objects out of this transaction.
 
 Every sweep statement runs inside one ``BEGIN IMMEDIATE`` transaction, so
 it serializes with any running MEDRE writer exactly the way runtime writes
@@ -117,11 +120,14 @@ def sweep_telemetry(db_path: str, *, now: datetime) -> dict[str, Any]:
 
     Both tables' removals commit in one ``BEGIN IMMEDIATE`` transaction,
     serializing with any concurrent MEDRE writer the same way runtime
-    writes do; the whole sweep is atomic.  The catalog ownership check runs
-    on the same locked snapshot before the first delete, so a foreign or
-    telemetry-shaped but unstamped database is refused with its rows
-    unchanged.  The report carries only counters, the retention window,
-    and the cutoffs — never identifiers or content.
+    writes do; the whole sweep is atomic.  The catalog ownership check
+    runs on the same locked snapshot before the first delete, and only
+    current and recognized-upgrade catalogs qualify: a foreign, unstamped,
+    unrecognized or otherwise unsupported database is refused with its rows
+    unchanged, so an unsupported catalog's unexpected objects can never
+    delete delivery evidence inside this transaction.  The report carries
+    only counters, the retention window, and the cutoffs — never
+    identifiers or content.
     """
     cutoff = now - timedelta(seconds=ROUTE_RETRY_BOUNDS_RETENTION_SECONDS)
     conn = sqlite3.connect(str(db_path), timeout=5.0, isolation_level=None)
@@ -136,7 +142,9 @@ def sweep_telemetry(db_path: str, *, now: datetime) -> dict[str, Any]:
             ) from exc
         try:
             assessment = assess_catalog(conn, path=str(db_path))
-            refusal = maintenance_mutation_refusal(assessment, conn)
+            refusal = maintenance_mutation_refusal(
+                assessment, conn, allow_unsupported=False
+            )
             if refusal == "unavailable":
                 raise TelemetrySweepError(
                     "telemetry sweep could not assess the catalog:"
@@ -150,6 +158,12 @@ def sweep_telemetry(db_path: str, *, now: datetime) -> dict[str, Any]:
             if refusal == "unrecognized":
                 raise TelemetrySweepError(
                     "unrecognized MEDRE catalog; refusing the telemetry sweep"
+                )
+            if refusal == "unsupported":
+                raise TelemetrySweepError(
+                    "catalog is not a current or recognized-upgrade MEDRE"
+                    f" catalog ({assessment.classification}); refusing the"
+                    " telemetry sweep"
                 )
             pressure_removed = _sweep_inbound_pressure(
                 conn,

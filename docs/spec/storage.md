@@ -2443,9 +2443,11 @@ normalized target_channel, outbox_id, attempt_number)` identity and
     `medre storage sweep-telemetry` applies the same bounds to both tables.
     Bounds of non-terminal generations are live reconciliation facts and
     are never swept; no delivery-evidence table is ever a sweep target. The
-    sweep verifies catalog ownership before deleting: a database without a
-    MEDRE schema stamp or recognizable MEDRE catalog is refused and its
-    rows are left unchanged.
+    sweep classifies the catalog before deleting and sweeps only a current
+    catalog or a recognized additive predecessor: a database without a
+    MEDRE schema stamp, without recognizable MEDRE authority tables, or
+    carrying an otherwise unsupported catalog is refused and its rows are
+    left unchanged.
 
 ### 16.3 Spec-Planned Tables
 
