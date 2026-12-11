@@ -12,12 +12,16 @@ version identities a release touches.
 ### Version and tag agree
 
 `pyproject.toml` is the authority for the distribution version. The release
-tag must equal `project.version` exactly (PEP 440, no `v` prefix): the PyPI
-publishing workflow validates the tag against the package version and fails
-the release on a mismatch. Check the declared version before tagging:
+tag must equal `project.version` exactly (PEP 440, no `v` prefix), and the
+Helm chart's `appVersion` must equal the same version in every release: the
+publishing workflows validate the tag against both files and fail the
+release on a mismatch, and the chart parity suite pins the equality in CI.
+A release-prep change that bumps `project.version` therefore bumps
+`deploy/helm/medre/Chart.yaml` in the same change. Validate all three
+before tagging:
 
 ```bash
-grep -m1 '^version' pyproject.toml
+python scripts/ci/validate_release_version.py --tag <release-tag>
 ```
 
 ### Schema freeze digests pass
