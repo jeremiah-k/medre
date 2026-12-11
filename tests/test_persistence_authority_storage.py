@@ -566,8 +566,14 @@ class TestNoDeleteInStorageModule:
             "event_attachment_associations",
             "attachment_blobs",
         }
+        # The pressure write path's retention sweep deletes exactly expired
+        # aggregate windows of inbound_pressure_observations: operational
+        # telemetry (docs/spec/storage.md §4.15) that never becomes a
+        # canonical event, receipt, or delivery-evidence row.
+        pressure_permitted = {"inbound_pressure_observations"}
         found: set[str] = set()
         ceiling_found: set[str] = set()
+        pressure_found: set[str] = set()
         violations: list[str] = []
         for py_file in _sqlite_source_files():
             for line_no, line in enumerate(py_file.read_text().split("\n"), 1):
@@ -604,12 +610,18 @@ class TestNoDeleteInStorageModule:
                     == "DELETE FROM delivery_outbox_snapshots WHERE outbox_id = ?"
                 ):
                     continue
+                if py_file.name == "_pressure.py" and all(
+                    table in pressure_permitted for table in targets
+                ):
+                    pressure_found.update(targets)
+                    continue
                 violations.append(f"{py_file.name}:{line_no}: {line.strip()}")
         assert not violations, "Unexpected storage DELETE operations: " + repr(
             violations
         )
         assert found == permitted
         assert ceiling_found == ceiling_permitted
+        assert pressure_found == pressure_permitted
 
     def test_no_delete_method_on_storage(self) -> None:
         """SQLiteStorage has no delete/remove method.

@@ -47,6 +47,7 @@ _CEILING_PERMITTED = {
     "event_attachment_associations",
     "attachment_blobs",
 }
+_PRESSURE_PERMITTED = {"inbound_pressure_observations"}
 
 
 def _token_delete_targets(sql_text: str) -> tuple[str, ...]:
@@ -124,6 +125,12 @@ def test_every_string_token_delete_target_is_allowlisted() -> None:
                         or constant.strip()
                         != "DELETE FROM delivery_outbox_snapshots WHERE outbox_id = ?"
                     ):
+                        violations.append(f"{py_file.name}: {target}")
+                elif py_file.name == "_pressure.py":
+                    # Retention sweep: expired aggregate windows only; the
+                    # window aggregates are operational telemetry, never
+                    # canonical events or delivery evidence.
+                    if target not in _PRESSURE_PERMITTED:
                         violations.append(f"{py_file.name}: {target}")
                 else:
                     violations.append(f"{py_file.name}: {target}")
