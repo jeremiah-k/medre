@@ -2,7 +2,7 @@
   {
     "transport": "matrix",
     "repository": "jeremiah-k/medre-adapter-matrix",
-    "ref": "7b8c3b769a9220ca7eaab76e313f83ab6fc9304d",
+    "ref": "d17fdb9d0643c0c2386d8d073382b1bc4d7fa4bf",
     "extras": "e2e",
     "local_integration": false,
     "distribution": "medre-adapter-matrix",
