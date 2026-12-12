@@ -258,6 +258,9 @@ async def run_fake_bridge_smoke(
     7. Stop runtime cleanly via :meth:`MedreApp.stop`.
     8. Return compact dict report with PASS/FAIL status.
 
+    When no adapter is enabled, the run returns a failed report after the
+    preflight and before the runtime is built.
+
     Parameters
     ----------
     config_path:
@@ -312,7 +315,7 @@ async def run_fake_bridge_smoke(
             "fail_reason": sanitize_error(f"Config load error: {exc}"),
             "evidence_level": "fake_bridge",
             "timestamp": _now().isoformat(),
-            "limitations": _LIMITATIONS,
+            "limitations": list(_LIMITATIONS),
             "sanitized": True,
             **_empty_runtime_evidence(),
         }
@@ -330,23 +333,39 @@ async def run_fake_bridge_smoke(
     # -- Step 2: Preflight --------------------------------------------------
     preflight = _run_preflight(config)
 
+    def failed_before_start(reason: str) -> dict[str, Any]:
+        return {
+            "status": "failed",
+            "command": "smoke",
+            "fail_reason": sanitize_error(reason),
+            "evidence_level": "fake_bridge",
+            "timestamp": _now().isoformat(),
+            "config_source": config_source_value,
+            "preflight": preflight,
+            "limitations": list(_LIMITATIONS),
+            "sanitized": True,
+            **_empty_runtime_evidence(),
+        }
+
+    if preflight["adapter_enabled"] == 0:
+        if preflight["adapter_count"] == 0:
+            return failed_before_start(
+                "No adapter is enabled. Install a provider that contributes a sample "
+                "(for example, 'medre adapters install meshtastic'), then generate "
+                "a new sample with 'medre config sample' and run smoke on that file."
+            )
+        return failed_before_start(
+            "Every configured adapter is disabled. Enable a configured adapter "
+            "with 'adapter_kind: fake' or generate a new sample with "
+            "'medre config sample', then run smoke again."
+        )
+
     # -- Step 3: Build runtime ----------------------------------------------
     try:
         builder = RuntimeBuilder(config, paths)
         app = builder.build()
     except Exception as exc:
-        return {
-            "status": "failed",
-            "command": "smoke",
-            "fail_reason": sanitize_error(f"Runtime build error: {exc}"),
-            "evidence_level": "fake_bridge",
-            "timestamp": _now().isoformat(),
-            "config_source": config_source_value,
-            "preflight": preflight,
-            "limitations": _LIMITATIONS,
-            "sanitized": True,
-            **_empty_runtime_evidence(),
-        }
+        return failed_before_start(f"Runtime build error: {exc}")
 
     # -- Step 4: Start runtime ----------------------------------------------
     try:
@@ -361,7 +380,7 @@ async def run_fake_bridge_smoke(
             "config_source": config_source_value,
             "preflight": preflight,
             "started_adapters": list(app.started_adapter_ids),
-            "limitations": _LIMITATIONS,
+            "limitations": list(_LIMITATIONS),
             "sanitized": True,
             **_empty_runtime_evidence(),
         }
