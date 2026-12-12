@@ -258,6 +258,9 @@ async def run_fake_bridge_smoke(
     7. Stop runtime cleanly via :meth:`MedreApp.stop`.
     8. Return compact dict report with PASS/FAIL status.
 
+    When no adapter is enabled, the run returns a failed report after the
+    preflight and before the runtime is built.
+
     Parameters
     ----------
     config_path:

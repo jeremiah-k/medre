@@ -129,6 +129,13 @@ def _sample_capable_registry(monkeypatch, count: int) -> None:
     )
 
 
+def test_smoke_docstring_states_the_no_adapter_refusal():
+    doc = run_fake_bridge_smoke.__doc__ or ""
+    assert "no adapter is enabled" in doc
+    assert "failed report" in doc
+    assert "before the runtime is built" in doc
+
+
 async def test_core_only_smoke_refuses_before_runtime_build(monkeypatch, tmp_path):
     monkeypatch.setattr(adapter_registry, "ADAPTER_REGISTRY", AdapterTypeRegistry(()))
     path = tmp_path / "sample.yaml"
