@@ -66,12 +66,11 @@ a deterministic transaction ID derived from a hash of event and target
 metadata, prefixed with `medre_`. Both projects use the same `txn_id`
 mechanism independently.
 
-**Matrix connection supervision.** MMRelay 1.4.0 pins the same mindroom-nio
-SDK line as MEDRE (declared in `pyproject.toml`). MMRelay runs
+**Matrix connection supervision.** MMRelay 1.4.0 runs
 `sync_forever()` under an application-level loop that retries transient
 failures until shutdown and configures `max_timeouts=0` so timeout retry is
 not hidden inside nio. MEDRE adopts that connection-lifetime behavior while
-retaining its stronger durable Classic Sync checkpoint, stale-progress
+retaining its durable batch checkpoint, stale-progress
 watchdog, and fail-closed single-owner guarantee.
 
 ### What not to copy
@@ -119,21 +118,16 @@ in adapter diagnostics. "Queued" does not mean "RF-delivered".
 
 ## mindroom-nio
 
-MEDRE currently pins the mindroom-nio 0.40 SDK line (declared in
-`pyproject.toml`), the same SDK release used by MMRelay 1.4.0. The 0.40
-source audit confirms the runtime assumptions exercised
-by MEDRE's installed-SDK contract tests: `max_timeouts` controls transport timeout
-retries, `stop_sync_forever()` requests orderly loop exit, and application-owned
-Classic Sync exposes admission/checkpoint APIs used by MEDRE's durable ingress
-boundary.
+The [Matrix adapter](https://github.com/jeremiah-k/medre-adapter-matrix)
+declares the supported mindroom-nio range in its own `pyproject.toml`. For a
+specific core revision, look up the Matrix commit in the
+[compatibility manifest](../../.github/adapter-compatibility.json) and inspect
+that checkout's metadata and the SDK version resolved in the job log.
 
-The uploaded mindroom-nio 1.0.0 source is a **migration reference, not a compatible
-drop-in upgrade**. Version 1.0 replaces the 0.40 application-owned Classic Sync
-API (`add_event_admission_callback()`, `acknowledge_classic_sync()`,
-`reset_classic_sync_state()`, and `backfill_limited_timelines`) with the
-`nio.durable` API headed by `open_durable_sync()`. MEDRE must migrate that ownership
-boundary deliberately in a separate change; runtime-supervision work must not hide
-the incompatibility behind shims or an opportunistic pin bump.
+The adapter now uses `nio.durable.open_durable_sync()`. The SDK owns the
+upstream cursor and crypto store. The adapter acknowledges a batch after
+MEDRE accepts the records and checkpoints its evidence. The earlier 0.40
+Classic Sync audit describes the historical MMRelay comparison.
 
 ## LitChat
 

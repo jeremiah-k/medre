@@ -53,6 +53,11 @@ def main() -> None:
     )
     parser.add_argument("--python", default=sys.executable)
     parser.add_argument("--test", action="store_true")
+    parser.add_argument(
+        "--use-sdk-constraints",
+        action="store_true",
+        help="Apply the checked-out adapter's .github/ci/sdk-constraints.txt if present",
+    )
     args = parser.parse_args()
     requirement = checkout_requirement(args.adapter, args.manifest, test=args.test)
     project = tomllib.loads(
@@ -72,9 +77,12 @@ def main() -> None:
         if canonicalize_name(Requirement(raw).name) != "medre"
     ]
     if dependencies:
-        subprocess.run(
-            ["uv", "pip", "install", "--python", args.python, *dependencies], check=True
-        )
+        command = ["uv", "pip", "install", "--python", args.python]
+        constraints = args.adapter / ".github/ci/sdk-constraints.txt"
+        if args.use_sdk_constraints and constraints.is_file():
+            print(f"Using SDK constraints from {constraints}", flush=True)
+            command.extend(["--constraint", str(constraints)])
+        subprocess.run([*command, *dependencies], check=True)
     subprocess.run(
         [
             "uv",

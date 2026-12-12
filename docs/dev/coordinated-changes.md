@@ -26,6 +26,17 @@ unrelated assertion into a dependent repository just to make a candidate pass.
 
 ## Qualify a candidate pair without persistent overrides
 
+The adapter contract and Docker integration jobs pass `--use-sdk-constraints`
+to the checkout installer. An adapter can commit a reviewed SDK version in
+`.github/ci/sdk-constraints.txt` for those jobs. The constraint narrows the
+adapter's package requirements for CI. An incompatible pin fails resolution.
+Checkouts without the file use their declared dependencies directly.
+
+Keep the constraint in the adapter repository so its full commit identifies
+the code and the SDK version under review. Check new SDK releases separately
+in adapter CI and promote the landed revision here. The file does not lock
+transitive dependencies or change installations from a wheel.
+
 Commit and push each candidate so remote CI can fetch its exact revision. Keep
 `MEDRE_CORE_REF` unset: a repository-wide variable silently changes the baseline
 of unrelated adapter runs. Use an explicit, full core SHA for a single dispatch:
