@@ -234,13 +234,11 @@
     },
     {
       "customType": "regex",
-      "description": "Checksum-pinned kind release binary in the kind smoke workflow",
+      "description": "Track the kind version in the kind smoke workflow",
       "managerFilePatterns": [
         "/(^|/)\\.github[/]workflows[/]k8s-validate\\.yml$/"
       ],
-      "matchStrings": [
-        "KIND_VERSION: \\\"(?<currentValue>v[0-9][^\\\"]*)\\\"[\\s\\S]*?KIND_LINUX_AMD64_SHA256: \\\"(?<currentDigest>[0-9a-f]{64})\\\""
-      ],
+      "matchStrings": ["KIND_VERSION: \\\"(?<currentValue>v[0-9][^\\\"]*)\\\""],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "kubernetes-sigs/kind"
     },
@@ -259,25 +257,23 @@
     },
     {
       "customType": "regex",
-      "description": "Checksum-pinned kubectl release binary in the kind smoke workflow",
+      "description": "Track the kubectl version in the kind smoke workflow",
       "managerFilePatterns": [
         "/(^|/)\\.github[/]workflows[/]k8s-validate\\.yml$/"
       ],
       "matchStrings": [
-        "KUBECTL_VERSION: \\\"(?<currentValue>v[0-9][^\\\"]*)\\\"[\\s\\S]*?KUBECTL_LINUX_AMD64_SHA256: \\\"(?<currentDigest>[0-9a-f]{64})\\\""
+        "KUBECTL_VERSION: \\\"(?<currentValue>v[0-9][^\\\"]*)\\\""
       ],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "kubernetes/kubernetes"
     },
     {
       "customType": "regex",
-      "description": "Checksum-pinned helm release binary in the kind smoke workflow",
+      "description": "Track the helm version in the kind smoke workflow",
       "managerFilePatterns": [
         "/(^|/)\\.github[/]workflows[/]k8s-validate\\.yml$/"
       ],
-      "matchStrings": [
-        "HELM_VERSION: \\\"(?<currentValue>v[0-9][^\\\"]*)\\\"[\\s\\S]*?HELM_LINUX_AMD64_SHA256: \\\"(?<currentDigest>[0-9a-f]{64})\\\""
-      ],
+      "matchStrings": ["HELM_VERSION: \\\"(?<currentValue>v[0-9][^\\\"]*)\\\""],
       "datasourceTemplate": "github-releases",
       "depNameTemplate": "helm/helm"
     }
@@ -297,18 +293,19 @@
       "minimumReleaseAge": "12 hours"
     },
     {
-      "description": "Automerge mtjk updates when new releases are detected",
-      "matchManagers": ["pep621"],
-      "matchPackageNames": ["mtjk"],
-      "automerge": true,
-      "minimumReleaseAge": "12 hours"
-    },
-    {
-      "description": "Automerge mindroom-nio updates when new releases are detected",
-      "matchManagers": ["pep621"],
-      "matchPackageNames": ["mindroom-nio"],
-      "automerge": true,
-      "minimumReleaseAge": "12 hours"
+      "description": "Review binary versions on the dashboard and update each Linux amd64 checksum with its release",
+      "matchDatasources": ["github-releases"],
+      "matchPackageNames": [
+        "kubernetes-sigs/kind",
+        "kubernetes/kubernetes",
+        "helm/helm"
+      ],
+      "pinDigests": false,
+      "automerge": false,
+      "dependencyDashboardApproval": true,
+      "prBodyNotes": [
+        "Update the matching Linux amd64 SHA-256 from the official release before merging. The workflow verifies the downloaded artifact."
+      ]
     },
     {
       "description": "Keep docker integration image refs at their existing pin depth: tag-only fallback defaults stay tag-only",

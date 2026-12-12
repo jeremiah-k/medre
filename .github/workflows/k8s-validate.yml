@@ -64,8 +64,9 @@ permissions:
 # Source and documentation files are UTF-8; do not inherit Windows CP1252.
 env:
   PYTHONUTF8: "1"
-  # Pinned kind smoke toolchain; renovate.json tracks every version and
-  # checksum pair below.
+  # Renovate tracks binary versions on the dependency dashboard. Update
+  # each SHA-256 from the Linux amd64 release artifact with its version.
+  # The node image uses its own Docker digest.
   KIND_VERSION: "v0.33.0"
   KIND_LINUX_AMD64_SHA256: "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d"
   KIND_NODE_IMAGE: "kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5"
