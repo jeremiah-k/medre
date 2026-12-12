@@ -344,8 +344,8 @@ async def run_fake_bridge_smoke(
             )
         else:
             fail_reason = (
-                "Every configured adapter is disabled. Enable an adapter in "
-                "the configuration and run smoke again."
+                "Every configured adapter is disabled. Enable an adapter "
+                "declared 'adapter_kind: fake' and run smoke again."
             )
         return {
             "status": "failed",

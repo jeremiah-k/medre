@@ -159,10 +159,39 @@ async def test_smoke_refuses_when_every_configured_adapter_is_disabled(
     report = await run_fake_bridge_smoke(str(path))
     assert report["status"] == "failed"
     assert "Every configured adapter is disabled" in report["fail_reason"]
+    assert "adapter_kind: fake" in report["fail_reason"]
+    assert "run smoke again" in report["fail_reason"]
     assert "Runtime start error" not in report["fail_reason"]
     assert report["preflight"]["adapter_count"] == 2
     assert report["preflight"]["adapter_enabled"] == 0
     assert report["shutdown_status"] is None
+
+
+async def test_enabling_a_disabled_real_adapter_reports_the_fake_kind_refusal(
+    monkeypatch, tmp_path
+):
+    _sample_capable_registry(monkeypatch, 1)
+    text = generate_sample_config()
+    # Step one: a disabled configuration passes the fake-kind validation
+    # regardless of its declared kind, so smoke reaches the refusal.
+    disabled_real = text.replace("enabled: true", "enabled: false").replace(
+        "adapter_kind: fake", "adapter_kind: real"
+    )
+    path = tmp_path / "disabled-real.yaml"
+    path.write_text(disabled_real, encoding="utf-8")
+    report = await run_fake_bridge_smoke(str(path))
+    assert report["status"] == "failed"
+    assert "Every configured adapter is disabled" in report["fail_reason"]
+    # Step two: enabling that real-kind adapter trips the same validation the
+    # refusal advice must describe, so the guidance names the accepted kind.
+    path = tmp_path / "enabled-real.yaml"
+    path.write_text(
+        text.replace("adapter_kind: fake", "adapter_kind: real"), encoding="utf-8"
+    )
+    report = await run_fake_bridge_smoke(str(path))
+    assert report["status"] == "failed"
+    assert "Config load error" in report["fail_reason"]
+    assert "adapter_kind: fake" in report["fail_reason"]
 
 
 @pytest.mark.parametrize("count", [1, 2])
