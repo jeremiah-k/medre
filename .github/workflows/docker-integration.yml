@@ -137,9 +137,9 @@ jobs:
         id: install-integration
         run: |
           uv sync --locked --extra dev
-          uv run --no-sync python scripts/ci/install_checkout_adapter.py --adapter .adapters/medre-adapter-matrix
-          uv run --no-sync python scripts/ci/install_checkout_adapter.py --adapter .adapters/medre-adapter-meshtastic
-          uv run --no-sync python scripts/ci/install_checkout_adapter.py --adapter .adapters/medre-adapter-xmpp
+          uv run --no-sync python scripts/ci/install_checkout_adapter.py --use-sdk-constraints --adapter .adapters/medre-adapter-matrix
+          uv run --no-sync python scripts/ci/install_checkout_adapter.py --use-sdk-constraints --adapter .adapters/medre-adapter-meshtastic
+          uv run --no-sync python scripts/ci/install_checkout_adapter.py --use-sdk-constraints --adapter .adapters/medre-adapter-xmpp
 
       # --- Run tests ---
 

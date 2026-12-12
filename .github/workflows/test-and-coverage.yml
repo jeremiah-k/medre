@@ -283,7 +283,7 @@ jobs:
       - name: Install core and adapter-owned dependencies
         run: |
           uv sync --locked --extra dev
-          uv run --no-sync python scripts/ci/install_checkout_adapter.py --adapter .adapter --test --python .venv/bin/python
+          uv run --no-sync python scripts/ci/install_checkout_adapter.py --adapter .adapter --test --use-sdk-constraints --python .venv/bin/python
       - name: Prefetch the official SimpleX native release
         if: matrix.provider.transport == 'simplexchat'
         env:

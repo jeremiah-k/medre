@@ -7,8 +7,8 @@ Where that experience identifies transport behavior that also applies to MEDRE, 
 turns it into an explicit requirement at its own adapter boundaries.
 
 The reference snapshot audited for the requirements below is MMRelay 1.4.0 commit
-`a81a28ea`. Its Matrix runtime pins the same mindroom-nio 0.40 SDK line as
-MEDRE, which makes its connection lifecycle directly useful behavioral evidence.
+`a81a28ea`. Its Matrix runtime used mindroom-nio 0.40. Compare the connection
+lifecycle with the [current adapter's durable sync API](reference-repos.md#mindroom-nio).
 MEDRE remains responsible for its own canonical event model, durable ingress and
 delivery evidence, supervision, routing, and adapter lifecycle.
 
