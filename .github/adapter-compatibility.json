@@ -60,7 +60,7 @@
   {
     "transport": "telegram",
     "repository": "jeremiah-k/medre-adapter-telegram",
-    "ref": "7b5dcce888de5e0c793dfa50513d9fec9c959d0f",
+    "ref": "b5e1359f64e2465316bfa4aed561ba197ba15fbd",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-telegram"
@@ -68,7 +68,7 @@
   {
     "transport": "discord",
     "repository": "jeremiah-k/medre-adapter-discord",
-    "ref": "eb499d7d7190497833663d2a5720e6f10a4ecb15",
+    "ref": "352ae893cb7b5dc2da38b3102e16cff582be9e53",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-discord"
@@ -84,7 +84,7 @@
   {
     "transport": "irc",
     "repository": "jeremiah-k/medre-adapter-irc",
-    "ref": "7e53b47a2ea081250c2fd33ead287de04c536472",
+    "ref": "d0813b7b4898a662408b5e970c633cb51a2f8308",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-irc"
