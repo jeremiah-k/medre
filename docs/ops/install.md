@@ -171,11 +171,17 @@ medre config check --config sample.yaml
 medre smoke --config sample.yaml --storage-path smoke.sqlite3 --json
 ```
 
-A sample contributing adapter creates SDK-free sample instances and a route
-without connecting to a service or radio. If none of your installed adapters
-contributes a sample, the generated config is empty: install an adapter before
-expecting smoke delivery. The smoke result reports a source, receipts and an
-event ID. Inspect durable evidence with:
+A provider with sample support supplies fake instances and a route without
+connecting to a service or radio. If the check says `0/0 adapter(s) enabled`,
+install a sample provider in the same environment (for example,
+`medre adapters install meshtastic` for a uv tool installation). Generate a
+fresh sample and repeat the check. Installation does not edit existing YAML.
+If your file contains only disabled adapters, enable a fake adapter or use a
+fresh sample. Smoke exits with status 1 before opening storage when no
+adapter is enabled.
+
+A successful smoke result reports a source, receipts and an event ID.
+Use the event ID to inspect durable evidence.
 
 ```bash
 medre inspect event EVENT_ID --storage-path smoke.sqlite3
