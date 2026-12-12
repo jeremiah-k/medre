@@ -137,6 +137,9 @@ async def test_core_only_smoke_refuses_before_runtime_build(monkeypatch, tmp_pat
     report = await run_fake_bridge_smoke(str(path), storage_path=str(storage_path))
     assert report["status"] == "failed"
     assert "No adapter is enabled" in report["fail_reason"]
+    assert "contributes a sample" in report["fail_reason"]
+    assert "medre adapters install" in report["fail_reason"]
+    assert "generate a new sample" in report["fail_reason"]
     assert "Runtime start error" not in report["fail_reason"]
     assert report["command"] == "smoke"
     assert report["evidence_level"] == "fake_bridge"

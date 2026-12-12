@@ -128,6 +128,8 @@ def test_smoke_without_enabled_adapters_names_the_reason_in_text_output(
     assert status == 1
     assert "Fake bridge smoke: FAIL" in stdout
     assert "No adapter is enabled" in stdout
+    assert "contributes a sample" in stdout
+    assert "generate a new sample" in stdout
     assert "Runtime start error" not in stdout
     build.assert_not_called()
     assert not storage_path.exists()

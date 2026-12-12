@@ -337,10 +337,10 @@ async def run_fake_bridge_smoke(
     if preflight["adapter_enabled"] == 0:
         if preflight["adapter_count"] == 0:
             fail_reason = (
-                "No adapter is enabled: a sample is built from the adapters "
-                "that are installed. List providers with 'medre adapters', "
-                "install one with 'medre adapters install <name>', and "
-                "generate a new sample afterwards."
+                "No adapter is enabled: a sample is built from installed "
+                "providers that contribute one. Install a provider that "
+                "contributes a sample with 'medre adapters install <name>', "
+                "and generate a new sample afterwards."
             )
         else:
             fail_reason = (
