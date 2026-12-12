@@ -173,7 +173,6 @@ def test_track_pin_update_unpin_and_source_switch(tmp_path, subdirectory):
         cwd=repo / subdirectory,
     )
     env["UV_FIND_LINKS"] = str(wheelhouse)
-    env["UV_NO_INDEX"] = "1"
     cli(
         "sources",
         "switch",

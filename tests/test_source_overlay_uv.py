@@ -79,7 +79,7 @@ SDK = "meshcore-sdk"
 ALL_NAMES = (*FIRST_PARTY, SDK)
 
 
-def scratch_env(tmp_path, find_links=None):
+def scratch_env(tmp_path):
     env = {key: value for key, value in os.environ.items() if not key.startswith("UV_")}
     env.pop("PYTHONPATH", None)
     env.update(
@@ -90,9 +90,6 @@ def scratch_env(tmp_path, find_links=None):
         UV_PYTHON_DOWNLOADS="never",
         UV_NO_CONFIG="1",
     )
-    if find_links is not None:
-        env["UV_NO_INDEX"] = "1"
-        env["UV_FIND_LINKS"] = str(find_links)
     return env
 
 
@@ -766,11 +763,11 @@ def test_main_switch_recovers_from_a_retained_sdk_pin(
 
     def installer(command, **kwargs):
         if command[0] == uv:
-            kwargs["env"] = {
-                **env,
-                "UV_NO_INDEX": "1",
-                "UV_FIND_LINKS": str(wheelhouse),
-            }
+            kwargs["env"] = env
+            # Both the resolver probe and the tool install must use only
+            # the synthetic wheelhouse and the local Git repositories.
+            if tuple(command[1:3]) in (("pip", "install"), ("tool", "install")):
+                command = [*command, "--no-index", "--find-links", str(wheelhouse)]
         kwargs.setdefault("timeout", 60)
         return real_run(command, **kwargs)
 
