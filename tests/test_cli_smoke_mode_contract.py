@@ -120,8 +120,8 @@ def test_smoke_without_enabled_adapters_names_the_reason_in_text_output(
     config_path = tmp_path / "sample.yaml"
     config_path.write_text(generate_sample_config(), encoding="utf-8")
     storage_path = tmp_path / "smoke.sqlite3"
-    build = Mock(side_effect=AssertionError("runtime must not start"))
-    monkeypatch.setattr("medre.runtime.builder.RuntimeBuilder.build", build)
+    builder = Mock(side_effect=AssertionError("runtime must not be constructed"))
+    monkeypatch.setattr("medre.runtime.smoke.RuntimeBuilder", builder)
     stdout, stderr, status = _run_cli_raw(
         "smoke", "--config", str(config_path), "--storage-path", str(storage_path)
     )
@@ -131,5 +131,5 @@ def test_smoke_without_enabled_adapters_names_the_reason_in_text_output(
     assert "contributes a sample" in stdout
     assert "generate a new sample" in stdout
     assert "Runtime start error" not in stdout
-    build.assert_not_called()
+    builder.assert_not_called()
     assert not storage_path.exists()

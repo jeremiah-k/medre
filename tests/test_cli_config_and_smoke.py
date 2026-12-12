@@ -473,7 +473,7 @@ class TestConfigSampleToSmoke:
             main(["config", "sample"])
         monkeypatch.setenv("MEDRE_HOME", str(tmp_path / "proof-home"))
         cfg_path = tmp_path / "sample.yaml"
-        cfg_path.write_text(stdout_buf.getvalue())
+        cfg_path.write_text(stdout_buf.getvalue(), encoding="utf-8")
 
         before = optional_sdks_in_modules()
 
@@ -550,7 +550,7 @@ def _generate_quick_path_sample(
     with redirect_stdout(stdout_buf), redirect_stderr(io.StringIO()):
         main(["config", "sample"])
     cfg_path = tmp_path / "sample.yaml"
-    cfg_path.write_text(stdout_buf.getvalue())
+    cfg_path.write_text(stdout_buf.getvalue(), encoding="utf-8")
     return cfg_path
 
 
@@ -565,19 +565,6 @@ def test_sample_with_installed_providers_smokes_clean(
     shutdown) rather than sentences, and hold for any non-empty set of
     installed sample-capable providers.
     """
-    from medre.adapter_registry import iter_adapter_specs
-
-    sample_capable = [
-        spec
-        for spec in iter_adapter_specs()
-        if spec.fake_adapter is not None and spec.sample_config is not None
-    ]
-    if not sample_capable:
-        pytest.skip(
-            "no installed provider contributes an offline fake sample; "
-            "run in the compatibility environment or install a sample-capable adapter"
-        )
-
     cfg_path = _generate_quick_path_sample(tmp_path, monkeypatch)
     data = parse_yaml_config(cfg_path.read_text(encoding="utf-8"))
     assert data["adapters"], "sample-capable providers must produce adapters"
@@ -588,7 +575,8 @@ def test_sample_with_installed_providers_smokes_clean(
         main(["config", "check", "--config", str(cfg_path)])
     check_output = stdout_buf.getvalue()
     assert "Config valid" in check_output
-    assert "0/0 adapter(s) enabled" not in check_output
+    count = sum(len(group) for group in data["adapters"].values())
+    assert f"{count}/{count} adapter(s) enabled" in check_output
 
     db_path = tmp_path / "smoke.sqlite3"
     stdout_buf2 = io.StringIO()
