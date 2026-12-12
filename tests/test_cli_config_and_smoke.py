@@ -473,7 +473,7 @@ class TestConfigSampleToSmoke:
             main(["config", "sample"])
         monkeypatch.setenv("MEDRE_HOME", str(tmp_path / "proof-home"))
         cfg_path = tmp_path / "sample.yaml"
-        cfg_path.write_text(stdout_buf.getvalue())
+        cfg_path.write_text(stdout_buf.getvalue(), encoding="utf-8")
 
         before = optional_sdks_in_modules()
 
@@ -540,6 +540,64 @@ def test_sample_config_smoke_with_storage(
     assert report["status"] == "passed", report.get("fail_reasons")
     assert report["storage_backend"] == "sqlite"
     assert str(report["storage_path"]) == db_path
+
+
+def _generate_quick_path_sample(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Path:
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path / "quick-home"))
+    stdout_buf = io.StringIO()
+    with redirect_stdout(stdout_buf), redirect_stderr(io.StringIO()):
+        main(["config", "sample"])
+    cfg_path = tmp_path / "sample.yaml"
+    cfg_path.write_text(stdout_buf.getvalue(), encoding="utf-8")
+    return cfg_path
+
+
+def test_sample_with_installed_providers_smokes_clean(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Run the README quick path end to end on installed providers.
+
+    Mirrors the documented first-run sequence: install the core package and
+    the demo adapters, generate the sample, check it, and run smoke. The
+    assertions cover results (enabled adapters, active routes, delivery,
+    shutdown) rather than sentences, and hold for any non-empty set of
+    installed sample-capable providers.
+    """
+    cfg_path = _generate_quick_path_sample(tmp_path, monkeypatch)
+    data = parse_yaml_config(cfg_path.read_text(encoding="utf-8"))
+    assert data["adapters"], "sample-capable providers must produce adapters"
+    assert data["routes"], "sample-capable providers must produce a route"
+
+    stdout_buf = io.StringIO()
+    with redirect_stdout(stdout_buf), redirect_stderr(io.StringIO()):
+        main(["config", "check", "--config", str(cfg_path)])
+    check_output = stdout_buf.getvalue()
+    assert "Config valid" in check_output
+    count = sum(len(group) for group in data["adapters"].values())
+    assert f"{count}/{count} adapter(s) enabled" in check_output
+
+    db_path = tmp_path / "smoke.sqlite3"
+    stdout_buf2 = io.StringIO()
+    stderr_buf2 = io.StringIO()
+    with redirect_stdout(stdout_buf2), redirect_stderr(stderr_buf2):
+        with pytest.raises(SystemExit) as exc_info:
+            main(
+                [
+                    "smoke",
+                    "--config",
+                    str(cfg_path),
+                    "--storage-path",
+                    str(db_path),
+                    "--json",
+                ]
+            )
+    assert exc_info.value.code == 0, stderr_buf2.getvalue()
+    report = json.loads(stdout_buf2.getvalue())
+    assert report["status"] == "passed", report.get("fail_reasons")
+    assert report["accounting"]["outbound_delivered"] >= 1
+    assert report["shutdown_status"] == "stopped"
 
 
 # ===================================================================

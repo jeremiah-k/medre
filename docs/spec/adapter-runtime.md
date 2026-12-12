@@ -1229,6 +1229,10 @@ Fake smoke, run sessions, and configured failure drills **MUST** reject any
 enabled real adapter before constructing or starting the runtime. Their fake evidence classification does
 not authorize live transport connections or failure injection into real adapters.
 
+Fake smoke **MUST** return a failed report before the runtime is built when a
+configuration has no enabled adapter: nothing is constructed, started, or
+persisted, and the report names the remediation.
+
 A fake adapter **MAY** provide a synchronous `make_event(text=..., event_kind=...)`
 helper returning a `CanonicalEvent` originating from that adapter. Normal smoke
 source selection **MUST** require successful startup and this helper. Missing
