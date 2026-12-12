@@ -45,3 +45,9 @@ def test_readme_installs_demo_adapters_before_first_sample():
     install = readme.index("medre adapters install matrix meshtastic")
     sample = readme.index("medre config sample")
     assert install < sample
+
+
+def test_fake_smoke_spec_states_the_no_adapter_refusal():
+    spec = (ROOT / "docs" / "spec" / "adapter-runtime.md").read_text(encoding="utf-8")
+    assert "no enabled adapter" in spec
+    assert "**MUST** return a failed report before the runtime is built" in spec
