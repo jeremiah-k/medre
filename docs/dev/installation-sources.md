@@ -28,6 +28,13 @@ checkouts. These selections do not edit CI compatibility pins. See the
 
 ## Released packages and development sources
 
+> [!NOTE]
+> Released pins can lag `main` between releases. To test the latest changes
+> across core and all adapters before they ship, switch sources to the default
+> branches with `medre sources main`, and back to the released packages with
+> `medre sources pypi`. Releases remain the supported path for normal
+> operation.
+
 New first-party adapter requests use index packages, with PyPI as uv's default
 index. Existing source catalogs
 are preserved and may explicitly retain Git.
