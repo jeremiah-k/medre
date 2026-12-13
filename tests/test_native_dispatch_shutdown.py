@@ -21,6 +21,13 @@ from tests.helpers.async_utils import wait_until
 from tests.helpers.delivery_runtime import _GatedTarget, _runtime
 from tests.helpers.pipeline import make_event, make_pipeline_config_for_pipeline
 
+# The outbox dispatcher polls on a 0.5 s cadence in initial-dispatch mode and
+# a freshly appended item does not wake the loop, so the latency from publish
+# to adapter entry is poll-bound and sensitive to host load. Bound these
+# waits well above several poll cycles, using the runtime's own 10 s shutdown
+# budget as the ceiling.
+_DISPATCH_ENTRY_BUDGET = 10.0
+
 
 async def test_runtime_cancels_stalled_send_within_shared_shutdown_budget(
     tmp_path: Path,
@@ -45,10 +52,10 @@ async def test_runtime_cancels_stalled_send_within_shared_shutdown_budget(
         await app._make_publish_inbound()(
             make_event(event_id="stalled", source_adapter="source")
         )
-        await asyncio.wait_for(blocked.entered.wait(), 2)
+        await asyncio.wait_for(blocked.entered.wait(), _DISPATCH_ENTRY_BUDGET)
         # The adapter can observe a handoff before the receipt and outbox
         # update commit. Start shutdown once the sibling is durably sent.
-        assert await wait_until(matrix_committed, timeout=2)
+        assert await wait_until(matrix_committed, timeout=_DISPATCH_ENTRY_BUDGET)
         assert len(app.adapters["matrix"].delivered_payloads) == 1
         await asyncio.wait_for(app.stop(), 1)
         assert not blocked.delivered_payloads
@@ -119,7 +126,7 @@ async def test_runtime_retains_dependencies_until_resistant_native_send_exits(
         await app._make_publish_inbound()(
             make_event(event_id="resistant", source_adapter="source")
         )
-        await asyncio.wait_for(blocked.entered.wait(), 2)
+        await asyncio.wait_for(blocked.entered.wait(), _DISPATCH_ENTRY_BUDGET)
         with pytest.raises(
             RuntimeShutdownError, match="Outbox dispatch remains active"
         ):
@@ -156,7 +163,7 @@ async def test_cancelled_startup_retains_dependencies_of_started_native_dispatch
     await app.storage.close()
 
     async def cancelled_start(_worker):
-        await asyncio.wait_for(blocked.entered.wait(), 2)
+        await asyncio.wait_for(blocked.entered.wait(), _DISPATCH_ENTRY_BUDGET)
         raise asyncio.CancelledError("cancelled at the activation boundary")
 
     with monkeypatch.context() as patch:
