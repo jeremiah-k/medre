@@ -11,7 +11,7 @@
   {
     "transport": "meshtastic",
     "repository": "jeremiah-k/medre-adapter-meshtastic",
-    "ref": "02b6ac8201d3ed65aa4e37a6b96d2c934d79c8ff",
+    "ref": "27ca986d6b15e1f72c90c9b74a43442d8cac3d13",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-meshtastic"
@@ -76,7 +76,7 @@
   {
     "transport": "bitchat",
     "repository": "jeremiah-k/medre-adapter-bitchat",
-    "ref": "91a519395bba027ea4b4ce7c1cc28952284b302c",
+    "ref": "1b68dd19504aa67837c0589954ddbd4ae25b6327",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-bitchat"
