@@ -18,9 +18,22 @@ class Terminal(io.StringIO):
         return True
 
 
-class NonInteractive(io.StringIO):
+class NonInteractive:
+    """Non-TTY stdin stub that fails the test if anything reads it."""
+
     def isatty(self):
         return False
+
+    def _refuse(self, *args, **kwargs):
+        raise AssertionError("stdin was read without an interactive terminal")
+
+    read = _refuse
+    readline = _refuse
+    readlines = _refuse
+    __next__ = _refuse
+
+    def __iter__(self):
+        return self
 
 
 @pytest.fixture(autouse=True)
@@ -104,7 +117,7 @@ def test_full_flags_without_terminal_write_without_prompting(tmp_path, monkeypat
     source = tmp_path / "input.yaml"
     source.write_text(CONFIG)
     output = tmp_path / "bridge.yaml"
-    stdin = NonInteractive("sentinel-never-to-be-read")
+    stdin = NonInteractive()
     monkeypatch.setattr("sys.stdin", stdin)
     _, stderr, code = _run_cli_raw(
         "config",
@@ -125,7 +138,6 @@ def test_full_flags_without_terminal_write_without_prompting(tmp_path, monkeypat
     )
     assert code == 0, stderr
     assert output.exists()
-    assert stdin.getvalue() == "sentinel-never-to-be-read"
 
 
 def test_missing_direction_without_terminal_fails_without_prompting(
@@ -135,7 +147,7 @@ def test_missing_direction_without_terminal_fails_without_prompting(
     source = tmp_path / "input.yaml"
     source.write_text(CONFIG)
     output = tmp_path / "bridge.yaml"
-    stdin = NonInteractive("sentinel-never-to-be-read")
+    stdin = NonInteractive()
     monkeypatch.setattr("sys.stdin", stdin)
     _, stderr, code = _run_cli_raw(
         "config",
@@ -155,7 +167,6 @@ def test_missing_direction_without_terminal_fails_without_prompting(
     assert code == 2, stderr
     assert "--direction is required without an interactive terminal" in stderr
     assert not output.exists()
-    assert stdin.getvalue() == "sentinel-never-to-be-read"
 
 
 @pytest.mark.parametrize("answer", ["y\n", "maybe\nyes\n", " Y \n"])

@@ -63,6 +63,18 @@ class CommandConfig:
         return self
 
 
+@dataclass(frozen=True)
+class ModeConfig:
+    """Provider config whose declared choice text looks like JSON."""
+
+    adapter_id: str
+    mode_select: str = ""
+    fallback_label: str = ""
+
+    def validate(self):
+        return self
+
+
 def command_provider_spec(*fields: NativeSetupField):
     return replace(
         make_adapter_spec("independent_chat"),
@@ -373,6 +385,45 @@ def test_native_wizard_keeps_plain_text_answer_verbatim(tmp_path, monkeypatch):
         raw["adapters"]["independent_chat"]["cmd_app"]["backend_command"]
         == "/usr/bin/bitchat --headless"
     )
+
+
+def test_native_wizard_keeps_bracketed_choice_and_fires_active_when(
+    tmp_path, monkeypatch
+):
+    """A choice that looks like JSON stays text and still gates active_when."""
+    from medre.cli import native_commands
+
+    spec = replace(
+        command_provider_spec(),
+        config=SymbolRef(__name__, "ModeConfig"),
+        native_setup_fields=(
+            NativeSetupField("mode_select", "Select mode", choices=("[1]", "2")),
+            NativeSetupField(
+                "fallback_label", "Fallback label", active_when=("mode_select", "[1]")
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        adapter_registry,
+        "ADAPTER_REGISTRY",
+        adapter_registry.AdapterTypeRegistry((spec,)),
+    )
+    output = tmp_path / "native.yaml"
+    monkeypatch.setattr("sys.stdin", Terminal("[1]\nfrom-fallback\n"))
+    with patch("medre.cli.bridge_commands._confirm_save", return_value=True):
+        native_commands._config_native(
+            Namespace(
+                transport="independent_chat",
+                adapter_id="mode_app",
+                config=None,
+                output=str(output),
+            )
+        )
+    group = parse_yaml_config(output.read_text())["adapters"]["independent_chat"][
+        "mode_app"
+    ]
+    assert group["mode_select"] == "[1]"
+    assert group["fallback_label"] == "from-fallback"
 
 
 def test_native_wizard_leaves_optional_blank_answer_unset(tmp_path, monkeypatch):

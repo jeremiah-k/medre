@@ -289,6 +289,11 @@ def _config_native(args: argparse.Namespace) -> None:
                         continue
                 elif field.secret:
                     value = entered
+                elif field.choices:
+                    # A provider-declared choice is stored verbatim even when
+                    # it looks like JSON (for example "[1]"); dependent
+                    # active_when comparisons match the declared choice text.
+                    value = entered
                 elif entered.lstrip().startswith("["):
                     # Providers may document a field (for example a backend
                     # command vector) as a JSON array. Store a valid array as
