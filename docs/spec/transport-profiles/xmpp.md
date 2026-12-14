@@ -102,3 +102,94 @@ does not confer full presence or delivery evidence. The adapter does not forward
 receipts, attachments, OMEMO content, native edits or deletes, archives, or puppeting;
 each of those requires its own negotiation, expiry, evidence and ownership decisions and
 is out of scope for the text bridge.
+
+## Contract floor
+
+The XMPP contract floor states the admission, suppression, identity, retry, and
+evidence requirements that apply to every MEDRE deployment of the XMPP adapter.
+
+### Native admission
+
+- Every admitted event MUST be a live `jabber:client` message stanza with a
+  `type` of `chat`, `normal`, or `groupchat` that carries one readable text
+  body. Error and headline stanzas, and bodies carrying child elements, MUST
+  NOT be admitted.
+- A groupchat sender MUST be an occupant of a configured room: its bare JID
+  MUST equal a configured room JID and its nickname MUST be non-empty and
+  different from the adapter's own nickname. A direct sender's bare JID MUST
+  equal a configured peer JID. The configured room and peer sets MUST be
+  disjoint and MUST NOT repeat; validation MUST refuse a JID that appears in
+  both.
+- Stanzas carrying message correction, retraction (either namespace),
+  fastening, or reaction elements MUST NOT be admitted, even when they include
+  a compatibility body; a compatibility body alone MUST never become a fresh
+  text message.
+- Body text MUST be non-blank, XML-serializable, and within the configured
+  UTF-8 budget; over-budget or malformed text MUST be rejected without
+  truncation or rewriting.
+- The durable-admission boundary is core's canonical admission. The codec is
+  stateless per stanza and keeps no durable ingress record; event identity is
+  derived deterministically from the adapter ID, conversation scope, and
+  native reference where one exists, so a repeated stanza decodes to the same
+  event identity.
+
+### Startup suppression
+
+- Room joins MUST request zero history (`maxstanzas=0`), and the adapter MUST
+  NOT negotiate message archival replay: no archive extension is registered,
+  and delayed stanzas (XEP-0203 `delay` or legacy `jabber:x:delay`) MUST NOT
+  produce fresh admission.
+- The adapter's own traffic MUST NOT be admitted: a sender whose bare JID
+  equals the bot's bare JID, and a MUC occupant whose nickname equals the
+  configured nickname, MUST be dropped as echoes.
+- Offline archive recovery is absent by design: historical or backlogged
+  native facts MUST NOT bypass admission or be replayed at startup. Only live
+  stanza delivery reaches the codec.
+
+### Destination and relation identity
+
+- Inbound source contexts MUST be exact bare JIDs: the room's bare JID for MUC,
+  with the occupant's full JID retained as transport identity and its nickname
+  recorded in native metadata, and the peer's bare JID for direct
+  conversations, so a peer changing resources keeps one conversation. Outbound
+  destinations MUST use the same bare-JID form and MUST resolve only through
+  the configured room and peer allowlists.
+- MUC identity trust is room-scoped: a stanza ID is accepted as a room-issued
+  XEP-0359 reference only when it is attributed to the room itself,
+  unambiguous, and the room is trusted through advertised stanza-ID support;
+  otherwise the room-issued reference is absent and the sender-supplied `id`
+  stays diagnostic metadata only.
+- Inbound XEP-0461 replies MUST target the exact native reference carried by
+  the reply element, bound to the reply's own conversation, and are honored in
+  a room only when that room is trusted. Reply fallback ranges MUST be removed
+  using code-point offsets, and a reply whose body strips to nothing MUST NOT
+  be admitted. The bridge MUST NOT reconstruct a trusted reply target from
+  visible quote text.
+- Replies are the only native relation; threads use readable text fallback;
+  reactions, edits, deletes, and attachments stay unsupported and MUST NOT be
+  promoted from stanza compatibility syntax.
+
+### Cancellation, retry, and uncertain outcomes
+
+- Startup cancellation MUST propagate even when cleanup fails; shutdown MUST
+  use one deadline for cleanup-lock acquisition and owned work; failed native
+  cleanup MUST retain the connection and session, refuse reconnect, reuse, and
+  fresh ingress, and permit an explicit stop retry.
+- Outbound delivery is one local stream write. Once the rendered XML is handed
+  to the session, the result is a completed transport handoff: own-echo
+  correlation is bounded, and an unavailable echo MUST leave the native
+  reference absent without converting successful local handoff into a retry.
+- There is no outbound journal and no native replay: a failed write surfaces
+  as a send error for the caller's retry policy, and the adapter MUST NOT
+  re-enqueue, replay, or invent native message IDs on its own authority.
+
+### Evidence ceiling
+
+- A successful send reports `transport_handoff` with `local_transport`
+  confirmation: XML written to the local TLS transport stream. Server
+  acceptance, MUC echo reflection, recipient delivery, and read state are
+  separate evidence tiers and MUST NOT be claimed from that handoff.
+- Typing is optional, explicitly opted-in, bounded transient activity for
+  negotiated direct peers and configured rooms; it carries no durable message,
+  presence, or delivery evidence, and chat states MUST never enter message
+  admission.

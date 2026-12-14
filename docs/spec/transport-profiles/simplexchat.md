@@ -84,3 +84,85 @@ SDK-free pair tests prove routing and rendering only. A `local_queue` result
 remains local acceptance even when historical group peer receipts exist. See
 [the native evidence index](../../dev/native-evidence-index.json) for the
 source/substrate and property boundaries.
+
+## Contract floor
+
+The SimpleX Chat contract floor states the admission, suppression, identity,
+retry, and evidence requirements that apply to every MEDRE deployment of the
+SimpleX Chat adapter.
+
+### Native admission
+
+- Every admitted event MUST be an ordinary received text chat item
+  (`rcvMsgContent` with a `text` payload and no file) in an allowlisted
+  profile-local conversation. Live items MUST additionally come from the main
+  group scope, an unblocked member with messages shown, and a `groupRcv` or
+  `directRcv` direction; edited items, deleted items, live partial messages,
+  and attachments MUST NOT enter fresh-message admission.
+- Identity is profile-local end to end: the conversation is a `group:ID` or
+  `contact:ID` channel of the configured allowlist, the native reference is
+  `<profile>:user:<user_id>:<channel>:item:<item_id>`, and the sender is the
+  profile-scoped member or contact path. There are no global IDs: an ID from
+  another profile is a different identity and MUST NOT match.
+- The durable-admission boundary is the per-profile processed-ID ledger:
+  processed native IDs are retained independently of native timestamp
+  ordering, rejected admission does not advance it, and retained IDs also
+  deduplicate native events interleaved with timestamp-ordered pagination.
+
+### Startup suppression
+
+- First use MUST treat existing retained history as a baseline, not an ingress
+  replay: its native IDs are batch-written to the processed-ID ledger and MUST
+  NOT be admitted.
+- Restart recovery MUST re-walk retained native history against the
+  processed-ID ledger and MUST NOT stop at a fully retained page, because
+  backdated events may exist in older pages with higher native IDs; only IDs
+  absent from the ledger are admitted, as recovered work with preserved
+  cross-page order.
+- The live ingress buffer is bounded (256 records or 1 MiB); overflow fails
+  the native worker and its subscription instead of dropping items silently,
+  and missed live items are recovered through the retained-history re-walk on
+  the next start. Historical facts already in the ledger MUST NOT bypass
+  admission or be replayed.
+
+### Destination and relation identity
+
+- Channels are explicit profile-local `group:ID` and `contact:ID` strings;
+  source and destination conversations MUST both be allowlisted, and
+  destination resolution MUST refuse anything outside the allowlist.
+- Inbound native quote replies are represented when the item carries a quote;
+  the relation target MUST be the profile-scoped native reference of the
+  quoted item, with the quoted text retained as bounded fallback text when it
+  is plain. Outbound native quote targets MUST parse under the active
+  profile, user, and chat prefix and be verified against native state; a
+  target that no longer matches MUST send the frozen readable fallback body
+  instead. Threads use text fallback.
+- The bridge MUST NOT reconstruct trusted targets from visible text or
+  metadata, and profile ownership is exclusive: a fenced profile refuses reuse
+  until the previous native owner has exited.
+
+### Cancellation, retry, and uncertain outcomes
+
+- Outbound attempts reserve a persisted handoff-ledger entry before native
+  submission; an accepted reservation is never submitted again, and a retry of
+  the same attempt after restart MUST reuse the persisted native handoff
+  rather than enqueue duplicate text.
+- A refusal before the worker write releases the reservation and stays
+  retryable; any outcome observed after submission that cannot be proven
+  unsent — including native rejections, because the native API may have
+  enqueued before reporting an error — fails closed as uncertain and MUST NOT
+  be blindly replayed. Cancellation after reserving propagates, since the
+  native queue may already hold the item.
+- Retry or reuse of a delivery attempt after restart consults the ledger
+  first; the adapter MUST NOT invent native item IDs.
+
+### Evidence ceiling
+
+- A successful send reports `local_queue` confirmation with the native item
+  reference: persistence in the native SimpleX queue. It MUST NOT claim
+  transport acceptance, independent peer receipt, or read state, and a
+  `local_queue` result remains local acceptance even where historical group
+  peer receipts exist.
+- SDK-free pair evidence, installed-SDK evidence, and native campaign receipts
+  stay separate evidence classes; none of them upgrades the per-attempt
+  ceiling above.
