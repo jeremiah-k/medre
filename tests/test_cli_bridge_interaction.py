@@ -18,6 +18,11 @@ class Terminal(io.StringIO):
         return True
 
 
+class NonInteractive(io.StringIO):
+    def isatty(self):
+        return False
+
+
 @pytest.fixture(autouse=True)
 def provider(monkeypatch, tmp_path):
     install_provider(monkeypatch)
@@ -92,6 +97,65 @@ def test_unfixable_fixed_flags_fail_before_collecting_contexts(tmp_path, monkeyp
     assert "Context rejected" not in stderr
     assert "left context" not in stderr
     assert not (tmp_path / "bridge.yaml").exists()
+
+
+def test_full_flags_without_terminal_write_without_prompting(tmp_path, monkeypatch):
+    """A flag-complete non-TTY run saves without reading stdin."""
+    source = tmp_path / "input.yaml"
+    source.write_text(CONFIG)
+    output = tmp_path / "bridge.yaml"
+    stdin = NonInteractive("sentinel-never-to-be-read")
+    monkeypatch.setattr("sys.stdin", stdin)
+    _, stderr, code = _run_cli_raw(
+        "config",
+        "bridge",
+        "--config",
+        str(source),
+        "--source",
+        "left",
+        "--dest",
+        "right",
+        "--map",
+        "room-A",
+        "room-B",
+        "--direction",
+        "bidirectional",
+        "--output",
+        str(output),
+    )
+    assert code == 0, stderr
+    assert output.exists()
+    assert stdin.getvalue() == "sentinel-never-to-be-read"
+
+
+def test_missing_direction_without_terminal_fails_without_prompting(
+    tmp_path, monkeypatch
+):
+    """A missing required answer exits 2 instead of waiting on stdin."""
+    source = tmp_path / "input.yaml"
+    source.write_text(CONFIG)
+    output = tmp_path / "bridge.yaml"
+    stdin = NonInteractive("sentinel-never-to-be-read")
+    monkeypatch.setattr("sys.stdin", stdin)
+    _, stderr, code = _run_cli_raw(
+        "config",
+        "bridge",
+        "--config",
+        str(source),
+        "--source",
+        "left",
+        "--dest",
+        "right",
+        "--map",
+        "room-A",
+        "room-B",
+        "--output",
+        str(output),
+    )
+    assert code == 2, stderr
+    assert "--direction is required without an interactive terminal" in stderr
+    assert not output.exists()
+    assert stdin.getvalue() == "sentinel-never-to-be-read"
 
 
 @pytest.mark.parametrize("answer", ["y\n", "maybe\nyes\n", " Y \n"])

@@ -1064,7 +1064,12 @@ be booleans. The guided native CLI **MUST** validate the completed document with
 the authoritative loader and adapter's pure preflight, **MUST NOT** import
 native SDKs or contact hardware, and **MUST NOT** overwrite existing output.
 Secret input **MUST NOT** be echoed; any saved secret makes the private YAML
-credential-bearing. This optional metadata does not replace adapter-native
+credential-bearing. For a non-secret plain-text prompt, an answer that parses
+as a JSON array **MUST** be stored as a list, so providers may document
+list-shaped fields; any other answer **MUST** be stored verbatim as text and
+left to the adapter's own validation. A blank answer to an optional field
+**MUST** leave that field unset; a blank answer to a required field **MUST**
+prompt again. This optional metadata does not replace adapter-native
 validation, qualification, or SDK setup.
 
 An adapter whose provisioning cannot be an offline form **MAY** instead
