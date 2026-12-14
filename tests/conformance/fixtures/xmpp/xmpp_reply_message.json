@@ -1,0 +1,88 @@
+{
+  "fixture_version": 1,
+  "name": "xmpp_reply_message",
+  "adapter": "xmpp",
+  "description": "Live MUC reply (XEP-0461) targeting the room-issued stanza-id of an earlier message, with the quoted fallback range removed from the body.",
+  "native_input": {
+    "xml": {
+      "tag": "{jabber:client}message",
+      "attrib": {
+        "from": "room@conference.example.org/bob",
+        "type": "groupchat",
+        "id": "sender-2"
+      },
+      "children": [
+        {
+          "tag": "{jabber:client}body",
+          "text": "> quoted café 🦉\nanswer from XMPP"
+        },
+        {
+          "tag": "{urn:xmpp:sid:0}stanza-id",
+          "attrib": {
+            "by": "room@conference.example.org",
+            "id": "room-stanza-2"
+          }
+        },
+        {
+          "tag": "{urn:xmpp:reply:0}reply",
+          "attrib": {
+            "id": "room-stanza-1"
+          }
+        },
+        {
+          "tag": "{urn:xmpp:fallback:0}fallback",
+          "attrib": {
+            "for": "urn:xmpp:reply:0"
+          },
+          "children": [
+            {
+              "tag": "{urn:xmpp:fallback:0}body",
+              "attrib": {
+                "start": "0",
+                "end": "16"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "decode_context": {
+    "timestamp": "2026-10-17T00:00:00Z",
+    "trusted_rooms": ["room@conference.example.org"],
+    "transport_encrypted": true
+  },
+  "expected": {
+    "event_kind": "message.created",
+    "source_adapter": "xmpp_conf",
+    "source_transport_id": "room@conference.example.org/bob",
+    "source_channel_id": "room@conference.example.org",
+    "source_native_ref": {
+      "adapter": "xmpp_conf",
+      "native_channel_id": "room@conference.example.org",
+      "native_message_id": "room-stanza-2"
+    },
+    "payload_shape": {
+      "body": "answer from XMPP"
+    },
+    "relations_count": 1,
+    "first_relation": {
+      "relation_type": "reply",
+      "target_native_ref": {
+        "adapter": "xmpp_conf",
+        "native_channel_id": "room@conference.example.org",
+        "native_message_id": "room-stanza-1"
+      }
+    },
+    "metadata_has_native": true,
+    "expected_metadata": {
+      "sender_jid": "room@conference.example.org/bob",
+      "nickname": "bob",
+      "message_type": "groupchat",
+      "stanza_id": "sender-2",
+      "origin_id": null,
+      "room_stanza_id": "room-stanza-2",
+      "occupant_id": null
+    }
+  }
+}
