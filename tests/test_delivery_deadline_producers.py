@@ -4,8 +4,8 @@ Covers the ``content_ceiling`` configuration surface (model, loader, env
 overrides, JSON schema), the admission transaction that writes the policy
 ceiling into both content rows, the outbox adoption fence that enforces the
 earlier-of effective deadline, and the runtime producer that derives each
-admission's absolute UTC ceiling. With the section absent or disabled every
-touched path behaves exactly as before the ceiling existed.
+admission's absolute UTC ceiling. Explicit opt-out leaves later admissions
+unbounded; stored ceilings remain authoritative.
 """
 
 from __future__ import annotations
@@ -62,10 +62,10 @@ def _load_yaml(tmp_path: Path, body: str) -> RuntimeConfig:
 # ---------------------------------------------------------------------------
 
 
-def test_ceiling_defaults_are_disabled() -> None:
+def test_ceiling_defaults_are_enabled_24h() -> None:
     declaration = ContentCeilingConfig().validate()
-    assert declaration.enabled is False
-    assert declaration.max_age_seconds is None
+    assert declaration.enabled is True
+    assert declaration.max_age_seconds == 86400
 
 
 def test_ceiling_parses_enabled_declaration() -> None:
@@ -108,9 +108,9 @@ def test_ceiling_window_rejects_unbounded_declaration() -> None:
         ).validate()
 
 
-def test_ceiling_enabled_without_window_is_refused() -> None:
+def test_ceiling_enabled_with_null_window_is_refused() -> None:
     with pytest.raises(ConfigValidationError, match="requires"):
-        ContentCeilingConfig(enabled=True).validate()
+        ContentCeilingConfig(enabled=True, max_age_seconds=None).validate()
 
 
 def test_ceiling_window_may_be_declared_while_disabled() -> None:
@@ -123,9 +123,11 @@ def test_ceiling_window_may_be_declared_while_disabled() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_loader_absent_section_is_disabled(tmp_path: Path) -> None:
+def test_loader_absent_section_defaults_to_enabled_24h(tmp_path: Path) -> None:
     config = _load_yaml(tmp_path, _MINIMAL_YAML)
     assert config.content_ceiling == ContentCeilingConfig().validate()
+    assert config.content_ceiling.enabled is True
+    assert config.content_ceiling.max_age_seconds == 86400
 
 
 def test_loader_section_parses_and_validates(tmp_path: Path) -> None:
@@ -157,7 +159,7 @@ def test_loader_non_boolean_enabled_is_rejected(tmp_path: Path) -> None:
     with pytest.raises(ConfigValidationError, match="content_ceiling.enabled"):
         _load_yaml(
             tmp_path,
-            "content_ceiling:\n  enabled: true\n" + _MINIMAL_YAML,
+            'content_ceiling:\n  enabled: "true"\n' + _MINIMAL_YAML,
         )
 
 
@@ -250,13 +252,14 @@ def test_ceiling_overrides_apply_and_coerce(monkeypatch: pytest.MonkeyPatch) -> 
     assert result.content_ceiling.max_age_seconds == 600
 
 
-def test_ceiling_override_enabled_without_window_is_refused(
+def test_ceiling_override_enabled_alone_uses_default_window(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     base = _make_base_config()
     monkeypatch.setenv("MEDRE_CONTENT_CEILING__ENABLED", "true")
-    with pytest.raises(ConfigValidationError, match="requires"):
-        apply_env_overrides(base)
+    result = apply_env_overrides(base)
+    assert result.content_ceiling.enabled is True
+    assert result.content_ceiling.max_age_seconds == 86400
 
 
 def test_ceiling_override_bad_window_is_refused(
@@ -296,6 +299,7 @@ def _runtime_config_schema() -> dict[str, object]:
         Path(__file__).resolve().parent.parent
         / "docs"
         / "schemas"
+        / "current"
         / "runtime-config.schema.json"
     )
     schema: dict[str, object] = json.loads(schema_path.read_text(encoding="utf-8"))
@@ -312,10 +316,17 @@ def test_schema_declares_ceiling_section_with_closed_keys() -> None:
     }
 
 
-def test_schema_rejects_enabled_ceiling_without_window() -> None:
+def test_schema_accepts_enabled_ceiling_without_window() -> None:
     schema = _runtime_config_schema()
     validator = Draft202012Validator(schema)
     document = {"content_ceiling": {"enabled": True}}
+    assert list(validator.iter_errors(document)) == []
+
+
+def test_schema_rejects_enabled_null_window() -> None:
+    schema = _runtime_config_schema()
+    validator = Draft202012Validator(schema)
+    document = {"content_ceiling": {"enabled": True, "max_age_seconds": None}}
     assert list(validator.iter_errors(document)) != []
 
 
@@ -341,14 +352,14 @@ def test_schema_rejects_out_of_range_window() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Default-off parity of the loaded model
+# Default policy of the loaded model
 # ---------------------------------------------------------------------------
 
 
-def test_default_runtime_config_carries_disabled_ceiling() -> None:
+def test_default_runtime_config_carries_enabled_24h_ceiling() -> None:
     config = RuntimeConfig()
-    assert config.content_ceiling.enabled is False
-    assert config.content_ceiling.max_age_seconds is None
+    assert config.content_ceiling.enabled is True
+    assert config.content_ceiling.max_age_seconds == 86400
 
 
 def test_ceiling_window_bound_matches_documented_constant() -> None:
@@ -814,7 +825,9 @@ def test_builder_maps_the_declaration_to_the_core_policy(tmp_path: Path) -> None
     )
     assert RuntimeBuilder(disabled, paths)._build_content_ceiling_policy() is None
     default_builder = RuntimeBuilder(RuntimeConfig(), paths)
-    assert default_builder._build_content_ceiling_policy() is None
+    assert default_builder._build_content_ceiling_policy() == ContentCeilingPolicy(
+        max_age_seconds=86400
+    )
 
 
 async def test_runner_admission_produces_the_policy_deadline(tmp_path) -> None:
@@ -910,5 +923,77 @@ async def test_malformed_frozen_deadline_fails_before_outbox_admission(
         with pytest.raises(ValueError, match="Frozen plan deadline"):
             await store.create_outbox_item(item, dispatch_snapshot=malformed)
         assert not await store.list_outbox_items_for_event("malformed-plan")
+    finally:
+        await store.close()
+
+
+async def test_default_ceiling_upgrade_preserves_existing_delivery_authority(tmp_path):
+    """Only new admissions acquire the default; opt-out never removes it."""
+    from medre.config.paths import resolve
+
+    path = str(tmp_path / "policy-upgrade.db")
+    old_config = _load_yaml(
+        tmp_path, "content_ceiling:\n  enabled: false\n" + _MINIMAL_YAML
+    )
+    new_config = _load_yaml(tmp_path, _MINIMAL_YAML)
+    old_policy = RuntimeBuilder(old_config, resolve())._build_content_ceiling_policy()
+    new_policy = RuntimeBuilder(new_config, resolve())._build_content_ceiling_policy()
+    assert old_policy is None
+    assert new_policy is not None and new_policy.max_age_seconds == 86400
+
+    old_event = make_event(event_id="before-upgrade")
+    new_event = make_event(event_id="after-upgrade")
+    store = SQLiteStorage(path)
+    await store.initialize()
+    try:
+        config = make_pipeline_config_for_pipeline(storage=store, router=Router())
+        runner = PipelineRunner(dataclasses.replace(config, content_ceiling=old_policy))
+        assert (await runner.admit_ingress(old_event, "live")).created
+        assert await _stage(store, old_event.event_id) is None
+    finally:
+        await store.close()
+
+    store = SQLiteStorage(path)
+    await store.initialize()
+    try:
+        config = make_pipeline_config_for_pipeline(storage=store, router=Router())
+        runner = PipelineRunner(dataclasses.replace(config, content_ceiling=new_policy))
+        assert not (await runner.admit_ingress(old_event, "live")).created
+        assert (await runner.admit_ingress(new_event, "live")).created
+        new_deadline = await _stage(store, new_event.event_id)
+        assert new_deadline is not None and new_deadline != "absent"
+        assert all(
+            row[2] is None
+            for row in await store.list_mandatory_content_dependencies(
+                old_event.event_id
+            )
+        )
+        assert (
+            await store._read_one(
+                "SELECT 1 FROM event_content_access_policies WHERE event_id=?",
+                (old_event.event_id,),
+            )
+            is None
+        )
+    finally:
+        await store.close()
+
+    store = SQLiteStorage(path)
+    await store.initialize()
+    try:
+        config = make_pipeline_config_for_pipeline(storage=store, router=Router())
+        runner = PipelineRunner(dataclasses.replace(config, content_ceiling=old_policy))
+        assert not (await runner.admit_ingress(new_event, "live")).created
+        assert (
+            await runner.admit_ingress(make_event(event_id="after-opt-out"), "live")
+        ).created
+        assert await _stage(store, "after-opt-out") is None
+        rows = await store.list_mandatory_content_dependencies(new_event.event_id)
+        assert {row[2] for row in rows} == {new_deadline}
+        policy = await store._read_one(
+            "SELECT hard_ceiling FROM event_content_access_policies WHERE event_id=?",
+            (new_event.event_id,),
+        )
+        assert policy is not None and policy["hard_ceiling"] == new_deadline
     finally:
         await store.close()

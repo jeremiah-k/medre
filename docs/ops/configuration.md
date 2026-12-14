@@ -883,6 +883,27 @@ or transaction latency; enablement depends on whether that recurring cost is
 acceptable for the deployment's queue shape. A sweep failure is isolated: it is logged and
 counted, and the next poll continues delivery unchanged.
 
+#### Content Ceiling
+
+New admissions default to a 24-hour content ceiling, including pending delivery
+cutoff and bounded reply/reaction quoting. Omit the section (or use an empty or
+null section) to accept the default. To choose another window, set
+`content_ceiling.max_age_seconds` to a positive integer within the schema limit.
+An age-only section now enables the ceiling.
+
+To opt out for **future admissions**, use:
+
+```yaml
+content_ceiling:
+  enabled: false
+```
+
+Or set `MEDRE_CONTENT_CEILING__ENABLED=false`. An explicit null window is valid
+only with the ceiling disabled. Existing stored ceilings and delivery deadlines
+are not removed or extended by configuration changes. A ceiling limits content
+access and dispatch; it is not a promise of physical erasure after 24 hours.
+The ceiling and delivery deadline sweeps remain separately opt-in.
+
 #### Content Ceiling Sweep
 
 Declare the sweep as a nested section, not as a dotted key:

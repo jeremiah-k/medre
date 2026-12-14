@@ -39,11 +39,13 @@ attachments:
 content_retention:
   enabled: false
   mode: retain
-# The hard content privacy ceiling is disabled by default: no admission
-# content deadline is produced and every ceiling gate stays dormant. Enabling
-# requires an explicit max_age_seconds window (1..31536000 seconds).
+# The hard content privacy ceiling is enabled by default with the 24-hour
+# window: admitted content is bounded and reply-quote previews stay
+# provisioned. Explicit enabled: false opts out (no admission content
+# deadline is produced); custom windows accept 1..31536000 seconds.
 content_ceiling:
-  enabled: false
+  enabled: true
+  max_age_seconds: 86400
 """
 
 _ROUTE_HELP = """\

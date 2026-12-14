@@ -726,26 +726,31 @@ def parse_runtime_config(data: dict[str, Any], paths: MedrePaths) -> RuntimeConf
     ).validate()
 
     # [content_ceiling] section — operator hard content privacy ceiling
-    # declaration. Disabled by default: an omitted section produces no
-    # content deadline at admission; enabling additionally requires an
-    # explicit bounded window (validated by the typed dataclass).
+    # declaration. Enabled by default: an omitted section declares the
+    # default 24-hour window (86400 seconds) at admission; an explicit
+    # enabled: false opts out. An enabled declaration with an explicit
+    # null window is refused (validated by the typed dataclass); an omitted
+    # window takes the default 86400 seconds.
     content_ceiling_data = _get_section_dict(data, "content_ceiling")
     _reject_unknown_keys(
         content_ceiling_data,
         _CONTENT_CEILING_KNOWN_KEYS,
         section_path="content_ceiling",
     )
-    raw_ceiling_enabled = content_ceiling_data.get("enabled", False)
-    if not isinstance(raw_ceiling_enabled, bool):
-        raise ConfigValidationError(
-            "content_ceiling.enabled must be a boolean, "
-            f"got {type(raw_ceiling_enabled).__name__}",
-            section_path="content_ceiling",
-        )
-    content_ceiling = ContentCeilingConfig(
-        enabled=raw_ceiling_enabled,
-        max_age_seconds=content_ceiling_data.get("max_age_seconds"),
-    ).validate()
+    if not content_ceiling_data:
+        # Omitted section: the model declares the default enabled 24-hour
+        # ceiling; no explicit keys are forwarded.
+        content_ceiling = ContentCeilingConfig()
+    else:
+        if "enabled" in content_ceiling_data and not isinstance(
+            content_ceiling_data["enabled"], bool
+        ):
+            raise ConfigValidationError(
+                "content_ceiling.enabled must be a boolean, "
+                f"got {type(content_ceiling_data['enabled']).__name__}",
+                section_path="content_ceiling",
+            )
+        content_ceiling = ContentCeilingConfig(**content_ceiling_data).validate()
 
     # Reject unknown root-level keys so operator typos (e.g. ``roues:``)
     # surface as a clear error rather than silently dropping the section.

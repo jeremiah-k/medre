@@ -614,18 +614,22 @@ CONTENT_CEILING_MAX_AGE_SECONDS = 31_536_000
 class ContentCeilingConfig:
     """Operator hard content privacy ceiling declaration.
 
-    Disabled by default: an omitted section stops installing new ceilings
-    at admission. Previously installed ceilings remain immutable and continue
+    Enabled by default: an omitted section declares the default 24-hour
+    window (``86400`` seconds), so admitted content is bounded and
+    reply-quote previews stay provisioned unless the operator opts out with
+    ``enabled: false`` — which stops installing new ceilings at admission.
+    Previously installed ceilings remain immutable and continue
     to deny expired content; the independently configured sweep may purge
-    them. When enabled, the
-    declaration states one bounded window; the producer derives each event's
-    absolute UTC ceiling from the trusted local admission time plus that
-    window. The delivery deadline and cleanup legs derive their windows from
-    this ceiling and may only end earlier.
+    them. An explicit declaration states one bounded window; the producer
+    derives each event's absolute UTC ceiling from the trusted local
+    admission time plus that window. The delivery deadline and cleanup legs
+    derive their windows from this ceiling and may only end earlier.
+    Configuration is startup-compiled: a changed ceiling applies to later
+    admissions only.
     """
 
-    enabled: bool = False
-    max_age_seconds: int | None = None
+    enabled: bool = True
+    max_age_seconds: int | None = 86_400
 
     def validate(self) -> Self:
         """Validate the ceiling declaration.
@@ -635,8 +639,8 @@ class ContentCeilingConfig:
         ConfigValidationError
             If ``enabled`` is not a boolean, ``max_age_seconds`` is declared
             with a non-integer type (in particular a boolean) or outside the
-            closed range, or the ceiling is enabled without a declared
-            window — an unbounded ceiling is refused at load time.
+            closed range, or the ceiling is enabled with an explicit
+            ``None`` window — an unbounded ceiling is refused at load time.
         """
         if type(self.enabled) is not bool:
             raise ConfigValidationError(

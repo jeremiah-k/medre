@@ -21,15 +21,22 @@ Contract locked here:
   the grant machinery is fully provisioned.
 * The grant is bounded: it expires with the event ceiling and is honestly
   revocable; after either, quoting degrades again.
+* The ceiling itself defaults to the enabled 24-hour window: an omitted
+  ``content_ceiling`` section (loaded through the real loader and mapped by
+  the runtime builder) quotes after completion, and an explicit
+  ``enabled: false`` opts out into the honest degradation.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import msgspec
 
 from medre.adapters.matrix.renderer import MatrixRenderer
+from medre.config.loader import load_config
+from medre.config.paths import MedrePaths
 from medre.core.events import (
     CanonicalEvent,
     EventMetadata,
@@ -40,6 +47,7 @@ from medre.core.events import (
 from medre.core.planning.relation_enricher import RelationEnricher
 from medre.core.rendering.renderer import RenderingContext
 from medre.core.storage.sqlite.storage import SQLiteStorage
+from medre.runtime.builder import RuntimeBuilder
 from tests.helpers.matrix import matrix_payload_content as _payload_content
 from tests.helpers.matrix_stubs import StubMatrixConfig as _StubMatrixConfig
 from tests.helpers.storage import make_storage_event
@@ -131,6 +139,23 @@ def _reaction_event(target_event_id: str | None) -> CanonicalEvent:
         payload={"body": ""},
         metadata=EventMetadata(),
     )
+
+
+def _policy_from_loader(tmp_path: Path, body: str):
+    """Derive the core policy from a real config through loader + builder."""
+    config_file = tmp_path / "config.yaml"
+    config_file.write_text(body, encoding="utf-8")
+    config, _source, _paths = load_config(str(config_file))
+    paths = MedrePaths(
+        config_dir=None,
+        config_file=config_file,
+        state_dir=tmp_path / "state",
+        data_dir=tmp_path / "data",
+        cache_dir=tmp_path / "cache",
+        log_dir=tmp_path / "log",
+        database_path=tmp_path / "state" / "medre.sqlite",
+    )
+    return RuntimeBuilder(config, paths)._build_content_ceiling_policy()
 
 
 async def _render_reaction_body(
@@ -316,5 +341,48 @@ async def test_duplicate_admission_keeps_the_issued_grant(tmp_path) -> None:
         )
         assert grant is not None
         assert grant["consumer"] == "reply_quotes"
+    finally:
+        await store.close()
+
+
+async def test_omitted_config_default_quotes_via_loader_derived_policy(
+    tmp_path,
+) -> None:
+    """The approved default: an omitted ``content_ceiling`` section loads
+    as the enabled 24-hour window, and the derived policy quotes the
+    resolved target after ingress completes."""
+    policy = _policy_from_loader(tmp_path, "runtime: {}\n")
+    assert policy is not None
+    assert policy.max_age_seconds == 86400
+
+    store = SQLiteStorage(str(tmp_path / "default-config.db"))
+    await store.initialize()
+    try:
+        deadline = policy.ceiling_for(datetime.now(timezone.utc))
+        await _admit_and_complete(store, _seed_event("seed-default"), deadline=deadline)
+
+        body = await _render_reaction_body(store, _reaction_event("seed-default"))
+        assert f'reacted {_KEY} to "{_SEED_TEXT}"' in body
+        assert "an earlier message" not in body
+    finally:
+        await store.close()
+
+
+async def test_explicit_opt_out_via_loader_degrades_after_completion(
+    tmp_path,
+) -> None:
+    """The explicit ``enabled: false`` opt-out maps to no policy, and the
+    completed target degrades honestly."""
+    policy = _policy_from_loader(tmp_path, "content_ceiling:\n  enabled: false\n")
+    assert policy is None
+
+    store = SQLiteStorage(str(tmp_path / "optout-config.db"))
+    await store.initialize()
+    try:
+        await _admit_and_complete(store, _seed_event("seed-optout"))
+
+        body = await _render_reaction_body(store, _reaction_event("seed-optout"))
+        assert f"reacted {_KEY} to an earlier message" in body
+        assert _SEED_TEXT not in body
     finally:
         await store.close()

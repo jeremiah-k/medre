@@ -24,7 +24,10 @@ load). Remote timestamps, transport TTL hints, retries, plugins, new
 replays, and unresolved handoffs MUST NOT extend it. The ceiling row
 (`event_content_access_policies.hard_ceiling`) is written once, on the
 first authorized policy installation in the admission transaction, and
-future grants cannot extend it. The effective delivery deadline is the
+future grants cannot extend it. An omitted `content_ceiling` configuration
+section declares the default 24-hour window (`86400` seconds); an explicit
+`enabled: false` opts out and produces no ceiling for later admissions.
+The effective delivery deadline is the
 earlier of the event ceiling, the frozen plan deadline, and the adopted
 target dependency deadline; the deadline machinery may only end earlier.
 

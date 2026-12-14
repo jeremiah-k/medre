@@ -40,7 +40,7 @@ class RuntimeConfig:
     retry: RetryConfig            # retry worker: enabled, interval, batch_size, max_attempts
     attachments: AttachmentConfig # durable attachment relay policy (disabled by default)
     content_retention: ContentRetentionConfig  # operator retention policy declaration (disabled by default)
-    content_ceiling: ContentCeilingConfig      # hard content privacy ceiling declaration (disabled by default)
+    content_ceiling: ContentCeilingConfig      # hard content privacy ceiling declaration (enabled by default, 24-hour window)
     adapters: AdapterConfigSet    # grouped by transport type
     routes: RouteConfigSet        # ordered, validated route definitions
 ```
@@ -183,17 +183,21 @@ activation authority are defined in [content retention](content-retention.md).
 
 ### 2.9 ContentCeilingConfig
 
-| Field             | Type            | Default | Contract                                           |
-| ----------------- | --------------- | ------- | -------------------------------------------------- |
-| `enabled`         | boolean         | `false` | Explicit operator opt-in.                          |
-| `max_age_seconds` | integer or null | `null`  | 1–31536000 seconds; required when `enabled: true`. |
+| Field             | Type            | Default | Contract                                             |
+| ----------------- | --------------- | ------- | ---------------------------------------------------- |
+| `enabled`         | boolean         | `true`  | Explicit `false` opts out.                           |
+| `max_age_seconds` | integer or null | `86400` | 1–31536000 seconds; null only with `enabled: false`. |
 
-An omitted section MUST produce no content deadline at admission and leave
-every ceiling gate dormant. An enabled declaration states one bounded
-window; the producer derives each event's absolute UTC ceiling from the
-trusted local admission time plus that window. Enabling without a declared
-window is refused at load time — an unbounded ceiling is not a
-declaration. Enabling the ceiling is also what provisions described-reaction
+An omitted or null section MUST declare the default enabled ceiling with the
+24-hour window (86400 seconds): admission installs the bounded ceiling and
+issues the bounded `reply_quotes` grant. An explicit `enabled: false`
+section MUST produce no content deadline on later admissions. Existing
+immutable ceilings and their read denials remain in force. An enabled
+declaration states one bounded window; the producer derives each event's
+absolute UTC ceiling from the trusted local admission time plus that window. An explicit `enabled: true`
+with `max_age_seconds: null` is refused at load time — an unbounded ceiling
+is not a declaration; omitting the window takes the default 86400 seconds.
+The ceiling is also what provisions described-reaction
 and reply quote previews: admission then issues the bounded `reply_quotes`
 grant (see [content availability authority](content-availability-authority.md));
 without it, resolved-target quotes degrade honestly after ingress completes.

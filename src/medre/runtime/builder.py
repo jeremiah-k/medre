@@ -576,9 +576,10 @@ class RuntimeBuilder:
     def _build_content_ceiling_policy(self) -> ContentCeilingPolicy | None:
         """Convert the ceiling declaration into the core policy, or ``None``.
 
-        An omitted or disabled ``content_ceiling`` section constructs
-        nothing: admission produces no content deadline and every ceiling
-        gate stays dormant. Configuration is startup-compiled, so a changed
+        An omitted ``content_ceiling`` section builds the default 24-hour
+        policy; an explicit ``enabled: false`` section constructs nothing,
+        so later admission produces no content deadline. Previously stored
+        ceilings remain authoritative. Configuration is startup-compiled, so a changed
         ceiling applies to later admissions only.
         """
         declaration = self._config.content_ceiling
