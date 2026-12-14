@@ -763,3 +763,85 @@ MUST NOT bypass admission or acknowledge unaccepted work.
 Stopping or replacing a pending startup MUST wake and retire its initial-sync
 wait. A retired attempt MUST NOT publish readiness, mark itself started, or
 clear or close the replacement's session.
+
+## Contract floor
+
+Matrix contract-floor requirements apply to every MEDRE deployment that runs
+the Matrix adapter.
+
+### Native admission
+
+- Ingress accepts mindroom-nio sync timeline room events classified by the
+  [Matrix event shape](../matrix-event-shape.md), never by embedded relay
+  claims. When `room_allowlist` is configured, only its exact room IDs are
+  admitted; room IDs are case-sensitive and MUST NOT be normalized. The
+  peer-relay gate rejects unlisted wire senders and malformed or unsupported
+  envelopes from listed senders, and ordinary messages without a namespace
+  stay subject to the normal ingress policy.
+- `LIVE` and `RECOVERED` timeline events MUST be durably admitted atomically
+  before routing; an admission failure MUST reject the nio callback so the
+  event stays replayable. `HISTORY` timeline events MUST be durably recorded
+  with routing suppressed, never routed.
+
+### Startup suppression
+
+- Each active adapter lifetime captures a wall-clock baseline before its
+  first sync. Events whose origin server timestamp predates the baseline by
+  more than `startup_backlog_suppress_seconds` (default 60 seconds; `0`
+  disables) MUST be suppressed before decode on live, durable catch-up, and
+  recovery paths alike. An event exactly at the cutoff, inside the tolerance
+  window, or future-dated is not history; missing or unrepresentable
+  timestamps decline classification without raising.
+- Startup suppression is an intentional filter counted under
+  `inbound_suppressed_stale`, not failed durable admission, so the batch can
+  still acknowledge its cursor. MEDRE-owned durable Classic Sync checkpoints
+  (with recovery-abandonment metadata) commit only after a successful
+  response has no unaccepted relevant events, and backlogged native facts
+  MUST NOT bypass durable admission or replay past it.
+
+### Destination and relation identity
+
+- Destinations are exact Matrix room IDs; outbound handoff returns the
+  homeserver-assigned `event_id` and a deterministic transaction ID, and no
+  destination identifier MAY be reconstructed from message text, display
+  names, or metadata.
+- Replies and threads are native; reactions degrade to described `m.emote`
+  text; native edits and deletes are mutation operations that MUST carry a
+  destination-scoped `bound_owned` binding fact, and every other binding
+  status (`bound`, `unresolved_target`, `out_of_scope`, `ambiguous`,
+  `not_authorized`, `binding_unavailable`) MUST fail closed as a suppressed
+  delivery with a stable reason — no adapter call, no fallback message, and
+  no guessed target. Binding is recomputed from current stored facts on
+  every attempt, including replays.
+
+### Cancellation, retry, and uncertain outcomes
+
+- Shutdown is cooperative and bounded by one shared absolute timeout budget;
+  tasks that ignore cancellation past it are detached with terminal-result
+  ownership, and MEDRE never overlaps two sync owners on one client.
+- Room-send `M_LIMIT_EXCEEDED` responses classify as transient and feed the
+  core retry scheduler with a server-directed `retry_after_ms` hint and a
+  shared cooldown, both bounded to 30 days; permanent errcodes raise without
+  retry.
+- The deterministic transaction ID deduplicates only within the homeserver's
+  window; duplicates remain possible across restarts, replay, or changed
+  delivery identity, and the adapter MUST NOT blind-replay a send whose
+  acceptance is unknown.
+
+### Evidence ceiling
+
+- `room_send` success confirms local homeserver acceptance only. It is not
+  remote delivery, federation fan-out, or recipient observation, and no such
+  claim MAY be made beyond that tier.
+- Delivered reactions always cross through the bridge's own session identity
+  as described text; a native annotation is never produced on the deliver
+  path, so no reaction claim attributes the reacting user natively.
+- Device trust claims are exact: `verification_policy: permissive` retains
+  `ignore_unverified_devices=True` with no MEDRE peer-trust scan; `strict`
+  refuses sends until membership, device keys, and every recipient device's
+  local nio trust are complete and verified. Neither setting verifies peer
+  devices, no operator peer-verification workflow exists, and a live
+  undecryptable Megolm event is never forwarded into the canonical pipeline.
+- E2EE evidence comes from the pinned `mindroom-nio[e2e]` SDK lane; Docker
+  encrypted-room tests do not qualify federation, external networks, or
+  automatic cross-signing trust, and no room-key backup workflow exists.

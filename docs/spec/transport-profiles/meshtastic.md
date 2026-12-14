@@ -606,3 +606,85 @@ shape. When `connection_type="websocket"` is selected, the adapter lazily
 imports the WebSocket interface and treats an installed client library without
 WebSocket transport support as a broken installation, raising an actionable
 error that directs an upgrade or reinstall of the client library.
+
+## Contract floor
+
+Meshtastic contract-floor requirements apply to every MEDRE deployment that
+runs the Meshtastic adapter.
+
+### Native admission
+
+- Ingress accepts only relay-classified broadcast text: the 10-step
+  classifier drops encrypted and malformed packets and ignores ACK/admin,
+  telemetry/position/nodeinfo, direct messages addressed to a specific node,
+  plugin-only and unknown portnums, and empty bodies. Radio channel labels
+  (`channel_mapping`) are display metadata, NOT an admission allowlist, and
+  the classifier MUST NOT gate on them.
+- Node identity is the numeric `from`/`fromId`; sender labels read from the
+  local SDK node database are best-effort, observational enrichment and MUST
+  NOT be treated as trusted identity or delivery authority.
+- Admission revalidates the captured session and connection generation
+  before publication; a packet from a retired interface MUST NOT update
+  timestamps or authorize ingress, and a publication failure leaves the
+  packet unadmitted rather than silently dropped.
+
+### Startup suppression
+
+- The initial connect arms a content-independent monotonic drain
+  (`startup_packet_drain_seconds`, default 15; `0` also disables the
+  reconnect window) that drops relay-classified packets before `rxTime`
+  evaluation, decode, staging, or publication. A real message arriving in
+  that window is lost, and there is no replay or retry of drained packets.
+- The `rxTime` gate drops packets whose valid timestamp predates the
+  receive-ready watermark of the packet's own connection generation minus
+  `startup_backlog_suppress_seconds` (default 5; `0` disables). A timestamp
+  exactly at the cutoff is eligible; future timestamps are never suppressed,
+  so an ahead-of-host radio clock reads as skew, not stale backlog, and a
+  trailing clock beyond the tolerance can suppress genuinely fresh packets.
+- Every receive-ready activation — initial connection and every transparent
+  reconnect — records a fresh watermark and arms a fixed five-second window
+  that drops only relay-classified packets without a usable `rxTime`;
+  backlogged radio queue content MUST NOT bypass admission or be replayed
+  past these gates.
+
+### Destination and relation identity
+
+- Outbound targets are radio channel indices (`default_channel`); native
+  replies set `reply_id` from the relation's Meshtastic native ref, native
+  reactions set `reply_id` with `emoji=1`, and cross-platform reactions
+  render descriptive text with `reply_id` without `emoji=1`. Thread
+  relations degrade deterministically to inline fallback text, and edits and
+  deletes are unsupported planning-time skips; no relation target MAY be
+  reconstructed from message text or node-database labels.
+- Inbound native refs carry the channel index and packet ID as strings
+  (`NativeRef(adapter, str(channel), str(packet_id))`), and outbound handoff
+  claims no native message ID before the RF send: the real SDK packet ID is
+  persisted atomically only with deferred finalization.
+
+### Cancellation, retry, and uncertain outcomes
+
+- The outbound queue is bounded (`queue_max_size`, default 1024) and rejects
+  when full; transient send failures front-requeue up to
+  `queue_send_max_attempts` and then report terminal `exhausted`, permanent
+  failures report terminal immediately, and cancellation reports the
+  in-flight item and abandons remaining items — there is no silent drop.
+- A stop with no in-flight item leaves unclaimed queue items in memory for
+  the next start; the paced drain (`message_delay_seconds`, default 2.2,
+  above the firmware two-second limit) does not deduplicate, and duplicate
+  RF sends remain possible because the SDK provides no idempotent send IDs,
+  so consumers MUST tolerate duplicates and no send MAY be blind-replayed
+  past its attempt identity.
+- `listen_only` mode MUST refuse delivery permanently before enqueue.
+
+### Evidence ceiling
+
+- `deliver()` confirms local queue acceptance only
+  (`local_queue`/`deferred`); it is not RF transmission, mesh reception, or
+  recipient observation. `send_one()` completion is a local radio handoff
+  fact carrying any real SDK packet ID — never independent RF reception.
+- Meshtastic provides no ACK-based delivery confirmation in this adapter; no
+  delivery, presence, or read claim MAY be made beyond the exercised tier,
+  and serial/TCP/WebSocket evidence stays separately labeled from physical
+  BLE evidence.
+- No hardware qualification claim is made: physical radio behavior remains
+  owner-gated evidence distinct from SDK and local-queue facts.
