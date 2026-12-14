@@ -1,0 +1,40 @@
+{
+  "fixture_version": 1,
+  "name": "irc_text_message",
+  "adapter": "irc",
+  "description": "Joined-channel PRIVMSG text carrying a server msgid and account tag.",
+  "native_input": {
+    "channel": "#medre",
+    "message_id": "dsg2sdg8sdg",
+    "text": "Hello from IRC",
+    "timestamp": "2026-12-14T12:34:56+00:00",
+    "nick": "alice",
+    "account": "alice",
+    "user": "~alice",
+    "host": "irc.example.com"
+  },
+  "decode_context": {},
+  "expected": {
+    "event_kind": "message.text",
+    "source_adapter": "irc_conf",
+    "source_transport_id": "irc",
+    "source_channel_id": "#medre",
+    "source_native_ref": {
+      "adapter": "irc_conf",
+      "native_channel_id": "#medre",
+      "native_message_id": "dsg2sdg8sdg"
+    },
+    "payload_shape": {
+      "text": "Hello from IRC"
+    },
+    "relations_count": 0,
+    "metadata_has_native": true,
+    "expected_metadata": {
+      "schema_version": 1,
+      "author_id": "alice",
+      "author_name": "alice",
+      "account": "alice",
+      "userhost": "~alice@irc.example.com"
+    }
+  }
+}
