@@ -253,36 +253,36 @@
       }
     },
     "content_ceiling": {
-      "type": "object",
-      "description": "Operator hard content privacy ceiling declaration (ContentCeilingConfig). Disabled by default: an omitted or disabled section stops installing new content ceilings at admission. Existing immutable ceilings and their read denials remain authoritative, and the independently enabled retry.ceiling_sweep may still enforce them. When enabled, the declaration states one bounded window; the producer derives each event's absolute UTC ceiling from the trusted local admission time plus that window, writes it into the immutable per-event ceiling row and the mandatory content dependency deadline inside the admission transaction, and refuses mismatched existing policies. An enabled section without max_age_seconds is refused.",
+      "type": ["object", "null"],
+      "description": "Operator hard content privacy ceiling declaration (ContentCeilingConfig). Enabled by default: an omitted or null section declares the default 24-hour window (86400 seconds), so admission installs a bounded ceiling and issues the bounded reply_quotes grant; explicit enabled: false opts out and stops installing new content ceilings at admission. Existing immutable ceilings and their read denials remain authoritative, and the independently enabled retry.ceiling_sweep may still enforce them. The producer derives each event's absolute UTC ceiling from the trusted local admission time plus the declared window, writes it into the immutable per-event ceiling row and the mandatory content dependency deadline inside the admission transaction, and refuses mismatched existing policies. An enabled declaration with an explicit null window is refused.",
       "additionalProperties": false,
-      "if": {
-        "properties": { "enabled": { "const": true } },
-        "required": ["enabled"]
-      },
-      "then": {
-        "required": ["max_age_seconds"],
-        "properties": {
-          "max_age_seconds": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 31536000
-          }
-        }
-      },
       "properties": {
         "enabled": {
           "type": "boolean",
-          "default": false,
-          "description": "Master switch for creating hard content ceilings on new admissions. While false, admission produces no content deadline; ceilings already installed on existing events remain in force and the separately enabled ceiling sweep continues to enforce them."
+          "default": true,
+          "description": "Master switch for the hard content privacy ceiling. While false, later admissions produce no content deadline; ceilings already installed on existing events remain in force and the separately enabled ceiling sweep continues to enforce them. An explicit enabled: true with a null window is refused."
         },
         "max_age_seconds": {
           "type": ["integer", "null"],
           "minimum": 1,
           "maximum": 31536000,
-          "description": "Bounded window between the trusted local admission time and the absolute UTC content ceiling (1..31536000 seconds). Null is accepted only while enabled is false; an enabled ceiling requires an integer window, and an unbounded ceiling is refused."
+          "default": 86400,
+          "description": "Bounded window between the trusted local admission time and the absolute UTC content ceiling (1..31536000 seconds; null only with enabled: false). When omitted and enabled, the default 24-hour window (86400 seconds) applies; an explicit null window with enabled: true is refused."
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "type": "object",
+            "properties": {
+              "enabled": { "const": true },
+              "max_age_seconds": { "type": "null" }
+            },
+            "required": ["max_age_seconds"]
+          },
+          "then": false
+        }
+      ]
     },
     "adapters": {
       "type": "object",

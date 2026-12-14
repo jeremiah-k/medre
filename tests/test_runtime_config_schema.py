@@ -30,6 +30,9 @@ from typing import Any
 
 import pytest
 
+from medre.config.errors import ConfigValidationError
+from medre.config.loader import load_config
+
 _ROOT = Path(__file__).resolve().parent.parent
 _SCHEMAS_DIR = _ROOT / "docs" / "schemas"
 _EXAMPLES_CONFIGS_DIR = _ROOT / "examples" / "configs"
@@ -122,41 +125,58 @@ def test_current_runtime_schema_adds_the_optional_ceiling_sweep() -> None:
     ]["context_map"]
     context_map["additionalProperties"]["type"] = "object"
 
-    content_ceiling = expected["properties"]["content_ceiling"]
-    content_ceiling["properties"]["max_age_seconds"]["type"] = ["integer", "null"]
-    content_ceiling["properties"]["max_age_seconds"]["description"] = (
-        "Bounded window between the trusted local admission time and the"
-        " absolute UTC content ceiling (1..31536000 seconds). Null is accepted"
-        " only while enabled is false; an enabled ceiling requires an integer"
-        " window, and an unbounded ceiling is refused."
-    )
-    content_ceiling["properties"]["enabled"]["description"] = (
-        "Master switch for creating hard content ceilings on new admissions."
-        " While false, admission produces no content deadline; ceilings already"
-        " installed on existing events remain in force and the separately"
-        " enabled ceiling sweep continues to enforce them."
-    )
-    content_ceiling["description"] = (
-        "Operator hard content privacy ceiling declaration"
-        " (ContentCeilingConfig). Disabled by default: an omitted or disabled"
-        " section stops installing new content ceilings at admission. Existing"
-        " immutable ceilings and their read denials remain authoritative, and"
-        " the independently enabled retry.ceiling_sweep may still enforce"
-        " them. When enabled, the declaration states one bounded window; the"
+    # The released root schema is immutable. Only the current document
+    # describes the new default and the loader's null-section convention.
+    ceiling = expected["properties"]["content_ceiling"]
+    ceiling["type"] = ["object", "null"]
+    ceiling.pop("if")
+    ceiling.pop("then")
+    ceiling["description"] = (
+        "Operator hard content privacy ceiling declaration (ContentCeilingConfig)."
+        " Enabled by default: an omitted or null section declares the default"
+        " 24-hour window (86400 seconds), so admission installs a bounded ceiling"
+        " and issues the bounded reply_quotes grant; explicit enabled: false opts"
+        " out and stops installing new content ceilings at admission. Existing"
+        " immutable ceilings and their read denials remain authoritative, and the"
+        " independently enabled retry.ceiling_sweep may still enforce them. The"
         " producer derives each event's absolute UTC ceiling from the trusted"
-        " local admission time plus that window, writes it into the immutable"
-        " per-event ceiling row and the mandatory content dependency deadline"
-        " inside the admission transaction, and refuses mismatched existing"
-        " policies. An enabled section without max_age_seconds is refused."
+        " local admission time plus the declared window, writes it into the"
+        " immutable per-event ceiling row and the mandatory content dependency"
+        " deadline inside the admission transaction, and refuses mismatched"
+        " existing policies. An enabled declaration with an explicit null window"
+        " is refused."
     )
-    accepted_window = (
-        content_ceiling["then"]
-        .setdefault("properties", {})
-        .setdefault("max_age_seconds", {})
+    enabled = ceiling["properties"]["enabled"]
+    enabled["default"] = True
+    enabled["description"] = (
+        "Master switch for the hard content privacy ceiling. While false, later"
+        " admissions produce no content deadline; ceilings already installed on"
+        " existing events remain in force and the separately enabled ceiling"
+        " sweep continues to enforce them. An explicit enabled: true with a null"
+        " window is refused."
     )
-    accepted_window["type"] = "integer"
-    accepted_window["minimum"] = 1
-    accepted_window["maximum"] = 31536000
+    window = ceiling["properties"]["max_age_seconds"]
+    window["type"] = ["integer", "null"]
+    window["default"] = 86400
+    window["description"] = (
+        "Bounded window between the trusted local admission time and the absolute"
+        " UTC content ceiling (1..31536000 seconds; null only with enabled: false)."
+        " When omitted and enabled, the default 24-hour window (86400 seconds)"
+        " applies; an explicit null window with enabled: true is refused."
+    )
+    ceiling["allOf"] = [
+        {
+            "if": {
+                "type": "object",
+                "properties": {
+                    "enabled": {"const": True},
+                    "max_age_seconds": {"type": "null"},
+                },
+                "required": ["max_age_seconds"],
+            },
+            "then": False,
+        }
+    ]
     # Description-only rewordings at named leaves: the adapter and transport
     # vocabulary replaces the retired provider wording. Each delta names the
     # leaf it replaces with the pinned new literal.
@@ -207,6 +227,10 @@ def test_current_runtime_schema_adds_the_optional_ceiling_sweep() -> None:
     assert (
         frozen["properties"]["content_ceiling"]["properties"]["max_age_seconds"]["type"]
         == "integer"
+    )
+    assert (
+        frozen["properties"]["content_ceiling"]["properties"]["enabled"]["default"]
+        is False
     )
     assert current["properties"]["content_ceiling"]["properties"]["max_age_seconds"][
         "type"
@@ -432,3 +456,98 @@ def test_route_entry_with_only_required_fields_validates() -> None:
         }
     }
     jsonschema.validate(instance=config, schema=schema)
+
+
+# ---------------------------------------------------------------------------
+# Loader vs schema behavioral parity for content_ceiling declarations
+# ---------------------------------------------------------------------------
+
+
+def _ceiling_loader_outcome(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    document: dict[str, object],
+):
+    """Load the same document the current schema validates."""
+    import yaml
+
+    monkeypatch.delenv("MEDRE_CONTENT_CEILING__ENABLED", raising=False)
+    monkeypatch.delenv("MEDRE_CONTENT_CEILING__MAX_AGE_SECONDS", raising=False)
+    config_file = tmp_path / "parity.yaml"
+    config_file.write_text(yaml.safe_dump(document), encoding="utf-8")
+    try:
+        config, _source, _paths = load_config(str(config_file))
+    except ConfigValidationError:
+        return False, None
+    return True, config
+
+
+@pytest.mark.parametrize(
+    ("name", "ceiling", "expect_valid", "enabled", "max_age"),
+    [
+        ("omitted", None, True, True, 86400),
+        ("empty", {}, True, True, 86400),
+        ("null_section", None, True, True, 86400),
+        ("list_section", [], False, None, None),
+        ("unknown_key", {"window": 5}, False, None, None),
+        ("boolean_window", {"max_age_seconds": True}, False, None, None),
+        ("maximum", {"max_age_seconds": 31536000}, True, True, 31536000),
+        ("enabled_only", {"enabled": True}, True, True, 86400),
+        ("age_only", {"max_age_seconds": 3600}, True, True, 3600),
+        ("disabled", {"enabled": False}, True, False, 86400),
+        (
+            "disabled_null",
+            {"enabled": False, "max_age_seconds": None},
+            True,
+            False,
+            None,
+        ),
+        ("custom", {"enabled": True, "max_age_seconds": 7200}, True, True, 7200),
+        ("enabled_null", {"enabled": True, "max_age_seconds": None}, False, None, None),
+        (
+            "implicit_enabled_null",
+            {"max_age_seconds": None},
+            False,
+            None,
+            None,
+        ),
+        ("zero_window", {"enabled": True, "max_age_seconds": 0}, False, None, None),
+        (
+            "over_max",
+            {"enabled": True, "max_age_seconds": 31536001},
+            False,
+            None,
+            None,
+        ),
+        ("non_boolean", {"enabled": "true"}, False, None, None),
+    ],
+)
+def test_loader_and_schema_agree_on_ceiling_declarations(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    ceiling: object,
+    expect_valid: bool,
+    enabled: bool | None,
+    max_age: int | None,
+) -> None:
+    """Current schema and real loader agree; the released schema stays frozen."""
+    if not _HAS_JSONSCHEMA:
+        pytest.skip("jsonschema not installed")
+    from jsonschema import Draft202012Validator
+
+    validator = Draft202012Validator(
+        json.loads(
+            (_SCHEMAS_DIR / "current" / _SCHEMA_PATH.name).read_text(encoding="utf-8")
+        )
+    )
+    document = {} if name == "omitted" else {"content_ceiling": ceiling}
+    schema_ok = validator.is_valid(document)
+    loader_valid, config = _ceiling_loader_outcome(tmp_path, monkeypatch, document)
+
+    assert schema_ok == expect_valid
+    assert loader_valid == expect_valid
+    if expect_valid:
+        assert config is not None
+        assert config.content_ceiling.enabled is enabled
+        assert config.content_ceiling.max_age_seconds == max_age
