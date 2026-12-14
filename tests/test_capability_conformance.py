@@ -147,6 +147,13 @@ def _get_adapter_capabilities(transport: str) -> AdapterCapabilities:
 
         return discord_caps
 
+    if transport == "session":
+        try:
+            distribution("medre-adapter-session")
+        except PackageNotFoundError:
+            pytest.skip("Session provider is outside this adapter selection")
+        return default_provider_capabilities(transport)
+
     if transport == "meshcore":
         try:
             from medre.adapters.meshcore.adapter import MeshCoreAdapter
@@ -173,7 +180,7 @@ def _get_adapter_capabilities(transport: str) -> AdapterCapabilities:
 #: provider package, but no curated compatibility pin: the distribution is
 #: unpublished, so release registration empties the entry and adds the
 #: transport to the compatibility snapshot.
-UNRELEASED_DOCUMENTED_PROVIDERS = frozenset()
+UNRELEASED_DOCUMENTED_PROVIDERS = frozenset({"session"})
 
 
 def test_profiles_cover_qualified_providers() -> None:
@@ -201,7 +208,7 @@ def test_capability_values_match_code(transport: str) -> None:
                 f"  {key}: documented but absent from AdapterCapabilities"
             )
             continue
-        if actual != json_val:
+        if type(actual) is not type(json_val) or actual != json_val:
             mismatches.append(f"  {key}: json={json_val!r}, code={actual!r}")
 
     msg_lines = [f"Capability value mismatches for {transport}:"]
@@ -213,7 +220,6 @@ def test_capability_values_match_code(transport: str) -> None:
 def test_no_undocumented_capabilities(transport: str) -> None:
     """Every AdapterCapabilities field must appear in the JSON."""
     json_caps = _load_capabilities_json(transport)
-    _ = _get_adapter_capabilities(transport)  # triggers pytest.skip if SDK unavailable
 
     missing = []
     for field in dataclass_fields(AdapterCapabilities):

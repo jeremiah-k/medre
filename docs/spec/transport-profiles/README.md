@@ -18,6 +18,9 @@ adapter does not imply that its network supports every message feature.
 | [Telegram](telegram.md)        | Allowed chats and forum topics             | [JSON](telegram-capabilities.json)    |
 | [XMPP](xmpp.md)                | Multi-user rooms and direct peers          | [JSON](xmpp-capabilities.json)        |
 
+The [Session prototype profile](session.md) ([JSON](session-capabilities.json))
+is documented separately; it is not a released or curated provider yet.
+
 Capability declarations describe default instances. Configuration can further
 restrict behavior or change a text budget; the adapter's reported capabilities
 MUST govern delivery planning. Unsupported features MUST retain the specified
