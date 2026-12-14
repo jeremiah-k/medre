@@ -2,7 +2,7 @@
   {
     "transport": "matrix",
     "repository": "jeremiah-k/medre-adapter-matrix",
-    "ref": "33049fe7ca363d22580d8c6c1092ae0aac253f98",
+    "ref": "249b87001405740f84e38ba5c0089c3e379d9115",
     "extras": "e2e",
     "local_integration": false,
     "distribution": "medre-adapter-matrix",
@@ -11,7 +11,7 @@
   {
     "transport": "meshtastic",
     "repository": "jeremiah-k/medre-adapter-meshtastic",
-    "ref": "27ca986d6b15e1f72c90c9b74a43442d8cac3d13",
+    "ref": "eb14d9224035cf7e92aa09b4cbddb67514d1d7b0",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-meshtastic"
@@ -19,7 +19,7 @@
   {
     "transport": "meshcore",
     "repository": "jeremiah-k/medre-adapter-meshcore",
-    "ref": "5542bb0515e86f1085a6ab5201baff7a48eda64f",
+    "ref": "6669623decc9c052a330e238eba029906151b94a",
     "extras": "",
     "local_integration": true,
     "distribution": "medre-adapter-meshcore"
@@ -27,7 +27,7 @@
   {
     "transport": "lxmf",
     "repository": "jeremiah-k/medre-adapter-lxmf",
-    "ref": "aabd5a429f6330ddbbc25845ef8b88ab71da382b",
+    "ref": "2ff66b58c672d51327333ee9ccbe7e446ebb0396",
     "extras": "",
     "local_integration": true,
     "distribution": "medre-adapter-lxmf"
@@ -60,7 +60,7 @@
   {
     "transport": "telegram",
     "repository": "jeremiah-k/medre-adapter-telegram",
-    "ref": "33d49916ccd5c0495f72c38a4d0a2f2310b9ec0f",
+    "ref": "b93ec3284e9d2d32512813c499d935805c0aa98e",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-telegram"
@@ -68,7 +68,7 @@
   {
     "transport": "discord",
     "repository": "jeremiah-k/medre-adapter-discord",
-    "ref": "460c906f2a3594ee9ed9539b63d390f8acacfe45",
+    "ref": "ec126b2ec14d19d3a0259af31a749166a3dda660",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-discord"
@@ -76,7 +76,7 @@
   {
     "transport": "bitchat",
     "repository": "jeremiah-k/medre-adapter-bitchat",
-    "ref": "c266a3ea4faf07ae2ae6c7745562d8f4d4930f0f",
+    "ref": "7c2df42e7bc614709dc09584d493ec1a420fb588",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-bitchat"

@@ -64,6 +64,7 @@ from medre.runtime.smoke_ingress import (
     eligible_smoke_sources,
     expected_smoke_deliveries,
     make_smoke_event,
+    opt_out_content_ceiling_for_direct_ingress,
     pick_source_adapter,
     validate_fake_smoke,
 )
@@ -307,6 +308,13 @@ async def run_fake_bridge_smoke(
         # Env overrides share the config-error boundary: a rejected
         # identifier must become a sanitized failed report, not a crash.
         config = apply_env_overrides(config, paths)
+        # The direct-pipeline injection below is the one path a content
+        # ceiling refuses; the fake bridge compiles the documented opt-out
+        # for its own runtime and reports it. Loaded files and environment
+        # validation stay untouched.
+        ceiling_before = config.content_ceiling.enabled
+        config = opt_out_content_ceiling_for_direct_ingress(config)
+        ceiling_opted_out = ceiling_before and not config.content_ceiling.enabled
         validate_fake_smoke(config)
     except Exception as exc:
         return {
@@ -619,6 +627,11 @@ async def run_fake_bridge_smoke(
             "timestamp": _now().isoformat(),
             "generated_at": _now().isoformat(),
             "config_source": config_source_value,
+            **(
+                {"content_ceiling": "opted-out-for-direct-ingress"}
+                if ceiling_opted_out
+                else {}
+            ),
             "storage_backend": config.storage.backend,
             **(
                 {"storage_path": resolved_storage_path}

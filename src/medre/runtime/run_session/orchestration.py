@@ -41,6 +41,7 @@ from medre.runtime.reporting import delivery_receipt_to_report_dict
 from medre.runtime.smoke_ingress import (
     expected_smoke_deliveries,
     make_smoke_event,
+    opt_out_content_ceiling_for_direct_ingress,
     pick_source_adapter,
     validate_fake_smoke,
 )
@@ -258,6 +259,13 @@ async def run_bridge_session(
         # Env overrides share the config-error boundary: a rejected
         # identifier must become a sanitized failed report, not a crash.
         config = apply_env_overrides(config, paths)
+        # Both ingress modes inject through handle_ingress (the adapter
+        # callback wraps the same inline seam), the one path a content
+        # ceiling refuses; compile the documented opt-out for the session's
+        # own runtime so the fake-bridge session keeps its evidence flow.
+        ceiling_before = config.content_ceiling.enabled
+        config = opt_out_content_ceiling_for_direct_ingress(config)
+        ceiling_opted_out = ceiling_before and not config.content_ceiling.enabled
         validate_fake_smoke(config)
     except Exception as exc:
         _discard_unused_ephemeral_storage(paths_resolved)
@@ -693,6 +701,11 @@ async def run_bridge_session(
             "timestamp": _now().isoformat(),
             "generated_at": _now().isoformat(),
             "config_source": config_source_value,
+            **(
+                {"content_ceiling": "opted-out-for-direct-ingress"}
+                if ceiling_opted_out
+                else {}
+            ),
             "storage_path": storage_path,
             "storage_ephemeral": not storage_provided,
             "final_snapshot_path": snapshot_path,

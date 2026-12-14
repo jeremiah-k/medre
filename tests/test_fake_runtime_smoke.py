@@ -33,6 +33,7 @@ from medre.config.adapters.matrix_runtime import MatrixRuntimeConfig
 from medre.config.adapters.meshtastic_runtime import MeshtasticRuntimeConfig
 from medre.config.model import (
     AdapterConfigSet,
+    ContentCeilingConfig,
     LoggingConfig,
     RuntimeConfig,
     RuntimeLimits,
@@ -92,7 +93,10 @@ def _make_pipeline_failure_config(
     target_platform: str = "matrix",
 ) -> tuple[RuntimeConfig, Route]:
     """Config with mx_alpha → target route for failure testing."""
+    # These tests drive the direct pipeline paths (handle_ingress/store_event),
+    # which an active content ceiling refuses; opt this inline config out.
     config = RuntimeConfig(
+        content_ceiling=ContentCeilingConfig(enabled=False),
         runtime=RuntimeOptions(name="failure-test"),
         logging=LoggingConfig(level="DEBUG"),
         storage=StorageConfig(backend="memory"),
@@ -285,6 +289,7 @@ class TestSyntheticEventRoutesThroughPipeline:
 
 def _startup_skipped_route_config() -> RuntimeConfig:
     return RuntimeConfig(
+        content_ceiling=ContentCeilingConfig(enabled=False),
         runtime=RuntimeOptions(name="skipped-route-enforcement"),
         logging=LoggingConfig(level="DEBUG"),
         storage=StorageConfig(backend="memory"),
@@ -765,6 +770,7 @@ class TestFailureKindIntegration:
         from medre.adapters.fakes.meshtastic import FakeMeshtasticAdapter
 
         config = RuntimeConfig(
+            content_ceiling=ContentCeilingConfig(enabled=False),
             runtime=RuntimeOptions(name="transient-test"),
             logging=LoggingConfig(level="DEBUG"),
             storage=StorageConfig(backend="memory"),
@@ -984,6 +990,7 @@ class TestFailureKindIntegration:
     async def test_capacity_rejection(self, tmp_paths: MedrePaths) -> None:
         """CAPACITY_REJECTION: semaphore exhausted, delivery rejected."""
         config = RuntimeConfig(
+            content_ceiling=ContentCeilingConfig(enabled=False),
             runtime=RuntimeOptions(name="capacity-test"),
             logging=LoggingConfig(level="DEBUG"),
             storage=StorageConfig(backend="memory"),

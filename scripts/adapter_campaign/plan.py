@@ -207,6 +207,10 @@ def runtime_config(plan: Plan, directory: Path, *, fake: bool = False):
     data["storage"] = {"backend": "sqlite", "path": str(directory / "medre.sqlite3")}
     data["retry"] = {"enabled": False}
     data["logging"] = {"level": "WARNING"}
+    if fake:
+        # The fake lab drives handle_ingress directly, the inline pipeline
+        # path a content ceiling refuses; opt the lab config out.
+        data["content_ceiling"] = {"enabled": False}
     data["routes"] = {
         f"{source}_to_{target}": {
             "source_adapters": [source],

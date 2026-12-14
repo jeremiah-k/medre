@@ -92,6 +92,9 @@ def _runtime_for(
             "adapters": groups,
             "storage": {"backend": "sqlite", "path": str(tmp_path / "medre.sqlite")},
             "retry": {"enabled": False},
+            # Injects through handle_ingress, the inline path a content
+            # ceiling refuses; opt the lab config out.
+            "content_ceiling": {"enabled": False},
             "routes": {
                 "attribution": {
                     "source_adapters": ["source"],

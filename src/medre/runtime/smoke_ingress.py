@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 from medre.config.model import RuntimeConfig
@@ -23,6 +24,24 @@ def validate_fake_smoke(config: RuntimeConfig) -> None:
         raise ValueError(
             f"Fake smoke requires adapter_kind: fake for every enabled adapter; real adapter(s): {real}"
         )
+
+
+def opt_out_content_ceiling_for_direct_ingress(config: RuntimeConfig) -> RuntimeConfig:
+    """Compile the documented ``enabled: false`` ceiling opt-out for a harness run.
+
+    The fake-bridge harnesses inject through ``handle_ingress`` — the inline
+    pipeline path a content ceiling refuses, because only durable admission
+    can install one. Diagnostic runs must keep flowing under the
+    enabled-by-default ceiling, so each harness compiles this opt-out for its
+    own runtime only: loaded operator files and environment validation stay
+    untouched, and a live runtime keeps the operator's ceiling.
+    """
+    if not config.content_ceiling.enabled:
+        return config
+    return dataclasses.replace(
+        config,
+        content_ceiling=dataclasses.replace(config.content_ceiling, enabled=False),
+    )
 
 
 def expected_smoke_deliveries(

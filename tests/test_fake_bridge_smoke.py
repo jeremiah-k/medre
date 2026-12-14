@@ -44,6 +44,7 @@ from medre.config.adapters.meshcore_runtime import MeshCoreRuntimeConfig
 from medre.config.adapters.meshtastic_runtime import MeshtasticRuntimeConfig
 from medre.config.model import (
     AdapterConfigSet,
+    ContentCeilingConfig,
     LoggingConfig,
     RuntimeConfig,
     RuntimeOptions,
@@ -127,6 +128,9 @@ def _mx_mesh_config(
 ) -> RuntimeConfig:
     """Two-adapter config: fake Matrix + fake Meshtastic."""
     return RuntimeConfig(
+        # Drives the direct handle_ingress path, which an active content
+        # ceiling refuses; opt this inline config out.
+        content_ceiling=ContentCeilingConfig(enabled=False),
         runtime=RuntimeOptions(name="bridge-mx-mesh"),
         logging=LoggingConfig(level="DEBUG"),
         storage=StorageConfig(backend="memory"),
@@ -152,6 +156,7 @@ def _mx_mesh_config(
 def _mx_mesh_core_config() -> RuntimeConfig:
     """Three-adapter config for fanout: Matrix + Meshtastic + MeshCore."""
     return RuntimeConfig(
+        content_ceiling=ContentCeilingConfig(enabled=False),
         runtime=RuntimeOptions(name="bridge-fanout"),
         logging=LoggingConfig(level="DEBUG"),
         storage=StorageConfig(backend="memory"),
@@ -517,6 +522,7 @@ class TestBidirectionalBridge:
             runtime=config.runtime,
             logging=config.logging,
             storage=config.storage,
+            content_ceiling=config.content_ceiling,
             limits=config.limits,
             adapters=config.adapters,
             routes=RouteConfigSet(routes=(route_config,)),
@@ -755,6 +761,7 @@ class TestLoopPrevention:
         ``_deliver_to_targets_fan_out`` catches this at runtime.
         """
         config = RuntimeConfig(
+            content_ceiling=ContentCeilingConfig(enabled=False),
             runtime=RuntimeOptions(name="loop-test"),
             logging=LoggingConfig(level="DEBUG"),
             storage=StorageConfig(backend="memory"),
@@ -1195,6 +1202,7 @@ class TestRouteConfigThroughRuntime:
             runtime=config.runtime,
             logging=config.logging,
             storage=config.storage,
+            content_ceiling=config.content_ceiling,
             limits=config.limits,
             adapters=config.adapters,
             routes=RouteConfigSet(routes=(route_config,)),
@@ -1239,6 +1247,7 @@ class TestRouteConfigThroughRuntime:
             runtime=config.runtime,
             logging=config.logging,
             storage=config.storage,
+            content_ceiling=config.content_ceiling,
             limits=config.limits,
             adapters=config.adapters,
             routes=RouteConfigSet(routes=(route_config,)),
@@ -1289,6 +1298,7 @@ class TestRouteConfigThroughRuntime:
             runtime=config.runtime,
             logging=config.logging,
             storage=config.storage,
+            content_ceiling=config.content_ceiling,
             limits=config.limits,
             adapters=config.adapters,
             routes=RouteConfigSet(routes=(route_config,)),
@@ -1352,6 +1362,7 @@ class TestRouteConfigThroughRuntime:
             runtime=config.runtime,
             logging=config.logging,
             storage=config.storage,
+            content_ceiling=config.content_ceiling,
             limits=config.limits,
             adapters=config.adapters,
             routes=RouteConfigSet(routes=(route_config,)),

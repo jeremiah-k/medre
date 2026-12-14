@@ -384,8 +384,8 @@ transition.
 ## Opt-in rollout profile
 
 The sweep stays disabled until an operator declares it. The profile below
-is the bounded starting point; it is opt-in, and the loader default
-remains `enabled: false`:
+is the bounded starting point; it is opt-in, and the loader default for
+the sweep remains `enabled: false`:
 
 ```yaml
 retry:

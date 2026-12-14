@@ -16,6 +16,7 @@ from medre.config.adapters.meshcore_runtime import MeshCoreRuntimeConfig
 from medre.config.adapters.meshtastic_runtime import MeshtasticRuntimeConfig
 from medre.config.model import (
     AdapterConfigSet,
+    ContentCeilingConfig,
     LoggingConfig,
     RuntimeConfig,
     RuntimeOptions,
@@ -68,6 +69,7 @@ def make_multi_adapter_config() -> RuntimeConfig:
     All four adapter types enabled with ``adapter_kind="fake"``.
     """
     return RuntimeConfig(
+        content_ceiling=ContentCeilingConfig(enabled=False),
         runtime=RuntimeOptions(name="fake-multi-dev"),
         logging=LoggingConfig(level="DEBUG"),
         storage=StorageConfig(backend="memory"),
@@ -106,7 +108,10 @@ def make_multi_adapter_config() -> RuntimeConfig:
 
 def make_two_adapter_config_with_route() -> tuple[RuntimeConfig, Route]:
     """Config with two fake Matrix adapters + a route from one to the other."""
+    # These configs feed tests driving the direct pipeline paths
+    # (handle_ingress), which an active content ceiling refuses.
     config = RuntimeConfig(
+        content_ceiling=ContentCeilingConfig(enabled=False),
         runtime=RuntimeOptions(name="smoke-routing"),
         logging=LoggingConfig(level="DEBUG"),
         storage=StorageConfig(backend="memory"),
@@ -140,6 +145,7 @@ def make_two_adapter_config_with_route() -> tuple[RuntimeConfig, Route]:
 def make_cross_transport_config_with_route() -> tuple[RuntimeConfig, Route]:
     """Config with Matrix + Meshtastic adapters and a cross-transport route."""
     config = RuntimeConfig(
+        content_ceiling=ContentCeilingConfig(enabled=False),
         runtime=RuntimeOptions(name="smoke-cross-transport"),
         logging=LoggingConfig(level="DEBUG"),
         storage=StorageConfig(backend="memory"),

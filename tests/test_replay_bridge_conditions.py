@@ -28,7 +28,12 @@ from typing import Any
 import pytest
 
 from medre.config.adapters.matrix_runtime import MatrixRuntimeConfig
-from medre.config.model import AdapterConfigSet, RuntimeConfig, StorageConfig
+from medre.config.model import (
+    AdapterConfigSet,
+    ContentCeilingConfig,
+    RuntimeConfig,
+    StorageConfig,
+)
 from medre.config.paths import MedrePaths
 from medre.config.routes import RouteConfig, RouteConfigSet
 from medre.core.engine.replay.engine import ReplayEngine
@@ -79,6 +84,7 @@ def _make_paths(tmp: Path) -> MedrePaths:
 def _make_config() -> RuntimeConfig:
     """Two fake Matrix adapters: main → secondary (route_a)."""
     return RuntimeConfig(
+        content_ceiling=ContentCeilingConfig(enabled=False),
         storage=StorageConfig(backend="memory"),
         adapters=AdapterConfigSet(
             matrix={

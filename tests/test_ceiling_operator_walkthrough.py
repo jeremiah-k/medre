@@ -8,8 +8,9 @@ observe and run:
   distinctly (``not_elapsed``, ``elapsed_pending``, ``enforced_clean``,
   ``unknown``), every report denies physical erasure, and ``verify``
   passes only receipted, clean events and fails closed otherwise.
-- The documented opt-in rollout profile loads through ``load_config``
-  with the intended values while the loader default stays disabled.
+- The documented opt-in rollout profile loads through ``load_config`` with
+  the intended values while the loader default is the enabled 24-hour
+  ceiling and the sweep stays default-off.
 - A failed enforcement tick leaves the store observably expired-not-purged
   (audit ``elapsed_pending``, verify exit 1, body rows intact, no partial
   purge) and the next pass completes it.
@@ -208,10 +209,12 @@ def _load(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, text: str):
     return config
 
 
-def test_opt_in_profile_loads_and_loader_default_stays_disabled(
+def test_opt_in_profile_loads_and_loader_default_is_enabled_24h(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     default = _load(tmp_path, monkeypatch, "runtime: {}\n")
+    assert default.content_ceiling.enabled is True
+    assert default.content_ceiling.max_age_seconds == 86400
     assert default.retry.ceiling_sweep.enabled is False
     assert default.retry.ceiling_sweep.limit == 50
     assert default.retry.ceiling_sweep.interval_seconds == 60.0

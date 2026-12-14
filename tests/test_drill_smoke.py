@@ -1356,3 +1356,28 @@ class TestDrillStorageCrossCheck:
             evidence = json.loads(ev_output)
             assert evidence["sections"]["storage"]["status"] == "passed"
             assert evidence["sections"]["storage"]["data"]["db_exists"] is True
+
+
+@pytest.mark.parametrize("disabled", [False, True])
+async def test_drill_reports_ceiling_opt_out_only_when_changed(
+    tmp_path, monkeypatch, disabled
+):
+    """A load-based drill reports its effective override, not a live policy."""
+    import yaml
+
+    monkeypatch.delenv("MEDRE_CONTENT_CEILING__ENABLED", raising=False)
+    monkeypatch.delenv("MEDRE_CONTENT_CEILING__MAX_AGE_SECONDS", raising=False)
+    config = yaml.safe_load(Path(_smoke_config_path()).read_text(encoding="utf-8"))
+    if disabled:
+        config["content_ceiling"] = {"enabled": False}
+    path = tmp_path / "drill.yaml"
+    original = yaml.safe_dump(config)
+    path.write_text(original, encoding="utf-8")
+    report = await run_drill("renderer_failure", config_path=str(path))
+    assert report["status"] == "passed", report.get("fail_reasons")
+    if disabled:
+        assert "content_ceiling" not in report
+    else:
+        assert report["content_ceiling"] == "opted-out-for-direct-ingress"
+    assert path.read_text(encoding="utf-8") == original
+    assert json.loads(json.dumps(report))["status"] == "passed"

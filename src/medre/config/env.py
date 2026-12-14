@@ -1708,7 +1708,7 @@ def apply_content_ceiling_overrides(
 
     Returns a new RuntimeConfig with content-ceiling overrides applied and
     revalidated as a whole (cross-field rules included, so an enabled
-    ceiling without a declared window fails here too).
+    ceiling with an explicit null window fails here too).
     Raises ConfigValidationError if values fail type coercion or
     validation.
     """
