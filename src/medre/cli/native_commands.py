@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import json
 import os
 import sys
 import warnings
@@ -286,6 +287,23 @@ def _config_native(args: argparse.Namespace) -> None:
                     except ValueError:
                         print(f"{field.label} must be an integer.", file=sys.stderr)
                         continue
+                elif field.secret:
+                    value = entered
+                elif field.choices:
+                    # A provider-declared choice is stored verbatim even when
+                    # it looks like JSON (for example "[1]"); dependent
+                    # active_when comparisons match the declared choice text.
+                    value = entered
+                elif entered.lstrip().startswith("["):
+                    # Providers may document a field (for example a backend
+                    # command vector) as a JSON array. Store a valid array as
+                    # a list; anything else stays verbatim text so literal
+                    # bracketed values remain enterable, and a mistyped array
+                    # is reported by the provider's validation at save time.
+                    try:
+                        value = json.loads(entered)
+                    except ValueError:
+                        value = entered
                 else:
                     value = entered
                 values[field.name] = value

@@ -5,13 +5,13 @@ from __future__ import annotations
 import io
 import os
 from argparse import Namespace
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from unittest.mock import patch
 
 import pytest
 
 from medre import adapter_registry
-from medre.adapter_spec import NativeSetupField
+from medre.adapter_spec import NativeSetupField, SymbolRef
 from medre.config._yaml import dump_yaml_config, parse_yaml_config
 from medre.config.errors import ConfigValidationError
 from medre.config.loader import parse_runtime_config
@@ -19,6 +19,7 @@ from medre.config.paths import resolve
 from medre.config.routes import RouteDirectionality
 from medre.runtime.bridge_setup import BridgeRequest, draft_bridge
 from medre.runtime.route_explain import explain_routes
+from tests.helpers.adapter_spec import make_adapter_spec
 from tests.helpers.bridge_setup import CONFIG, install_provider
 from tests.helpers.cli import _run_cli_raw
 
@@ -44,6 +45,55 @@ def provider(monkeypatch, tmp_path):
 class Terminal(io.StringIO):
     def isatty(self):
         return True
+
+
+@dataclass(frozen=True)
+class CommandConfig:
+    """Provider config with a command-vector field entered as a JSON array."""
+
+    adapter_id: str
+    origin_label: str = ""
+    credential: str = ""
+    unlock_phrase: str = ""
+    store_path: str = ""
+    allowed_contexts: tuple[str, ...] = ()
+    backend_command: tuple[str, ...] = ()
+
+    def validate(self):
+        return self
+
+
+@dataclass(frozen=True)
+class ModeConfig:
+    """Provider config whose declared choice text looks like JSON."""
+
+    adapter_id: str
+    mode_select: str = ""
+    fallback_label: str = ""
+
+    def validate(self):
+        return self
+
+
+def command_provider_spec(*fields: NativeSetupField):
+    return replace(
+        make_adapter_spec("independent_chat"),
+        config=SymbolRef(__name__, "CommandConfig"),
+        fake_adapter=SymbolRef(
+            "medre.adapters.fakes.transport", "FakeTransportAdapter"
+        ),
+        sample_config=SymbolRef("tests.helpers.bridge_setup", "sample"),
+        support_secret_fields=("credential", "unlock_phrase"),
+        native_setup_fields=fields,
+    )
+
+
+def install_command_provider(monkeypatch, *fields: NativeSetupField) -> None:
+    monkeypatch.setattr(
+        adapter_registry,
+        "ADAPTER_REGISTRY",
+        adapter_registry.AdapterTypeRegistry((command_provider_spec(*fields),)),
+    )
 
 
 def test_guided_route_edit_retains_source_and_unrelated_data(tmp_path):
@@ -265,6 +315,162 @@ def test_native_wizard_uses_provider_metadata_and_secret_input(tmp_path, monkeyp
     if os.name == "posix":
         assert output.stat().st_mode & 0o777 == 0o600
     assert not (tmp_path / "state").exists()
+
+
+def test_native_wizard_stores_json_array_answer_as_list(tmp_path, monkeypatch):
+    from medre.cli import native_commands
+
+    install_command_provider(
+        monkeypatch, NativeSetupField("backend_command", "Backend command")
+    )
+    output = tmp_path / "native.yaml"
+    monkeypatch.setattr("sys.stdin", Terminal('["bun", "run", "app.js"]\n'))
+    with patch("medre.cli.bridge_commands._confirm_save", return_value=True):
+        native_commands._config_native(
+            Namespace(
+                transport="independent_chat",
+                adapter_id="cmd_app",
+                config=None,
+                output=str(output),
+            )
+        )
+    raw = parse_yaml_config(output.read_text())
+    assert raw["adapters"]["independent_chat"]["cmd_app"]["backend_command"] == [
+        "bun",
+        "run",
+        "app.js",
+    ]
+
+
+def test_native_wizard_keeps_malformed_json_array_text_verbatim(tmp_path, monkeypatch):
+    from medre.cli import native_commands
+
+    install_command_provider(
+        monkeypatch, NativeSetupField("backend_command", "Backend command")
+    )
+    output = tmp_path / "native.yaml"
+    monkeypatch.setattr("sys.stdin", Terminal('["bun"\n'))
+    with patch("medre.cli.bridge_commands._confirm_save", return_value=True):
+        native_commands._config_native(
+            Namespace(
+                transport="independent_chat",
+                adapter_id="cmd_app",
+                config=None,
+                output=str(output),
+            )
+        )
+    raw = parse_yaml_config(output.read_text())
+    assert raw["adapters"]["independent_chat"]["cmd_app"]["backend_command"] == '["bun"'
+
+
+def test_native_wizard_keeps_plain_text_answer_verbatim(tmp_path, monkeypatch):
+    from medre.cli import native_commands
+
+    install_command_provider(
+        monkeypatch, NativeSetupField("backend_command", "Backend command")
+    )
+    output = tmp_path / "native.yaml"
+    monkeypatch.setattr("sys.stdin", Terminal("/usr/bin/bitchat --headless\n"))
+    with patch("medre.cli.bridge_commands._confirm_save", return_value=True):
+        native_commands._config_native(
+            Namespace(
+                transport="independent_chat",
+                adapter_id="cmd_app",
+                config=None,
+                output=str(output),
+            )
+        )
+    raw = parse_yaml_config(output.read_text())
+    assert (
+        raw["adapters"]["independent_chat"]["cmd_app"]["backend_command"]
+        == "/usr/bin/bitchat --headless"
+    )
+
+
+def test_native_wizard_keeps_bracketed_choice_and_fires_active_when(
+    tmp_path, monkeypatch
+):
+    """A choice that looks like JSON stays text and still gates active_when."""
+    from medre.cli import native_commands
+
+    spec = replace(
+        command_provider_spec(),
+        config=SymbolRef(__name__, "ModeConfig"),
+        native_setup_fields=(
+            NativeSetupField("mode_select", "Select mode", choices=("[1]", "2")),
+            NativeSetupField(
+                "fallback_label", "Fallback label", active_when=("mode_select", "[1]")
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        adapter_registry,
+        "ADAPTER_REGISTRY",
+        adapter_registry.AdapterTypeRegistry((spec,)),
+    )
+    output = tmp_path / "native.yaml"
+    monkeypatch.setattr("sys.stdin", Terminal("[1]\nfrom-fallback\n"))
+    with patch("medre.cli.bridge_commands._confirm_save", return_value=True):
+        native_commands._config_native(
+            Namespace(
+                transport="independent_chat",
+                adapter_id="mode_app",
+                config=None,
+                output=str(output),
+            )
+        )
+    group = parse_yaml_config(output.read_text())["adapters"]["independent_chat"][
+        "mode_app"
+    ]
+    assert group["mode_select"] == "[1]"
+    assert group["fallback_label"] == "from-fallback"
+
+
+def test_native_wizard_leaves_optional_blank_answer_unset(tmp_path, monkeypatch):
+    from medre.cli import native_commands
+
+    install_command_provider(
+        monkeypatch, NativeSetupField("origin_label", "Origin name", required=False)
+    )
+    output = tmp_path / "native.yaml"
+    monkeypatch.setattr("sys.stdin", Terminal("\n"))
+    with patch("medre.cli.bridge_commands._confirm_save", return_value=True):
+        native_commands._config_native(
+            Namespace(
+                transport="independent_chat",
+                adapter_id="quiet",
+                config=None,
+                output=str(output),
+            )
+        )
+    raw = parse_yaml_config(output.read_text())
+    group = raw["adapters"]["independent_chat"]["quiet"]
+    assert "origin_label" not in group
+    assert group["adapter_kind"] == "real"
+
+
+def test_native_wizard_retries_required_blank_answer(tmp_path, monkeypatch, capsys):
+    from medre.cli import native_commands
+
+    output = tmp_path / "native.yaml"
+    monkeypatch.setattr("sys.stdin", Terminal("\nShown from A\n"))
+    with (
+        patch.object(native_commands.getpass, "getpass", return_value="tok"),
+        patch("medre.cli.bridge_commands._confirm_save", return_value=True),
+    ):
+        native_commands._config_native(
+            Namespace(
+                transport="independent_chat",
+                adapter_id="named",
+                config=None,
+                output=str(output),
+            )
+        )
+    assert "required; try again" in capsys.readouterr().err
+    raw = parse_yaml_config(output.read_text())
+    assert (
+        raw["adapters"]["independent_chat"]["named"]["origin_label"] == "Shown from A"
+    )
 
 
 def test_native_wizard_refuses_replacing_output_or_existing_adapter(

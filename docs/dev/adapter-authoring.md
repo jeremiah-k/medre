@@ -39,7 +39,10 @@ An adapter may expose `AdapterSpec.native_setup_fields` as a tuple of
 names a field in the adapter-owned configuration model and its operator
 prompt; `secret=True` hides terminal input, `choices` provides valid choices,
 `active_when=(field, value)` selects dependent inputs, and `numeric=True`
-parses an integer. The core does **not** hardcode native connection fields.
+parses an integer. A non-secret text answer that parses as a JSON array is
+stored as a list, so a provider may document a list-shaped field (a backend
+command vector, for example) and say so in its label. The core does **not**
+hardcode native connection fields.
 The wizard calls the usual typed loader and pure runtime preflight; it never
 imports an SDK or starts an adapter. The adapter remains responsible for
 validation, runtime prerequisites, address formats, and documentation. Do not

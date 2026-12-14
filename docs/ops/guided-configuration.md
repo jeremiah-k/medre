@@ -126,6 +126,14 @@ never creates one. Consult the
 Use `medre adapter chatmail` and `medre adapter simplexchat` to provision those
 profiles. Provisioning contacts the native service.
 
+Providers decide each field's expected shape and say so in the prompt. When a
+provider documents a field as a list (for example a backend command vector),
+enter it as a JSON array such as `["command", "--flag"]`: the wizard stores a
+valid array as a list and keeps any other answer verbatim, so a mistyped array
+is reported by the adapter's own validation when saving. A blank answer to an
+optional field leaves it unset; blank answers to required fields are asked
+again.
+
 Adapters that cannot offer a form may instead declare a typed setup journey.
 Running **`medre config native`** against such an adapter prints that
 adapter-owned journey offline with an `informational_only` classification:
