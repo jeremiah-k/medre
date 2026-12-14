@@ -113,6 +113,7 @@ _ORIGIN_CODES: dict[str, str] = {
     "simplexchat": "SC",
     "chatmail": "CM",
     "irc": "IR",
+    "session": "SS",
 }
 
 

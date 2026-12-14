@@ -233,6 +233,7 @@ def test_platform_variable() -> None:
         ("simplexchat", "SC"),
         ("chatmail", "CM"),
         ("irc", "IR"),
+        ("session", "SS"),
     ],
 )
 def test_origin_code_variable(platform: str, expected: str) -> None:
