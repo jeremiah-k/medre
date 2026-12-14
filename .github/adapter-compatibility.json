@@ -2,7 +2,7 @@
   {
     "transport": "matrix",
     "repository": "jeremiah-k/medre-adapter-matrix",
-    "ref": "33049fe7ca363d22580d8c6c1092ae0aac253f98",
+    "ref": "249b87001405740f84e38ba5c0089c3e379d9115",
     "extras": "e2e",
     "local_integration": false,
     "distribution": "medre-adapter-matrix",
@@ -76,7 +76,7 @@
   {
     "transport": "bitchat",
     "repository": "jeremiah-k/medre-adapter-bitchat",
-    "ref": "c266a3ea4faf07ae2ae6c7745562d8f4d4930f0f",
+    "ref": "7c2df42e7bc614709dc09584d493ec1a420fb588",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-bitchat"
