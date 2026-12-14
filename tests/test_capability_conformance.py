@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from dataclasses import fields as dataclass_fields
 from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args, get_type_hints
 from unittest.mock import patch
 
 import pytest
@@ -147,6 +147,13 @@ def _get_adapter_capabilities(transport: str) -> AdapterCapabilities:
 
         return discord_caps
 
+    if transport == "session":
+        try:
+            distribution("medre-adapter-session")
+        except PackageNotFoundError:
+            pytest.skip("Session provider is outside this adapter selection")
+        return default_provider_capabilities(transport)
+
     if transport == "meshcore":
         try:
             from medre.adapters.meshcore.adapter import MeshCoreAdapter
@@ -173,7 +180,7 @@ def _get_adapter_capabilities(transport: str) -> AdapterCapabilities:
 #: provider package, but no curated compatibility pin: the distribution is
 #: unpublished, so release registration empties the entry and adds the
 #: transport to the compatibility snapshot.
-UNRELEASED_DOCUMENTED_PROVIDERS = frozenset()
+UNRELEASED_DOCUMENTED_PROVIDERS = frozenset({"session"})
 
 
 def test_profiles_cover_qualified_providers() -> None:
@@ -201,7 +208,7 @@ def test_capability_values_match_code(transport: str) -> None:
                 f"  {key}: documented but absent from AdapterCapabilities"
             )
             continue
-        if actual != json_val:
+        if type(actual) is not type(json_val) or actual != json_val:
             mismatches.append(f"  {key}: json={json_val!r}, code={actual!r}")
 
     msg_lines = [f"Capability value mismatches for {transport}:"]
@@ -213,7 +220,6 @@ def test_capability_values_match_code(transport: str) -> None:
 def test_no_undocumented_capabilities(transport: str) -> None:
     """Every AdapterCapabilities field must appear in the JSON."""
     json_caps = _load_capabilities_json(transport)
-    _ = _get_adapter_capabilities(transport)  # triggers pytest.skip if SDK unavailable
 
     missing = []
     for field in dataclass_fields(AdapterCapabilities):
@@ -236,6 +242,49 @@ def test_json_keys_are_valid_capability_fields(transport: str) -> None:
         f"Unknown capability keys in {transport}-capabilities.json: {invalid}\n"
         f"Valid fields: {sorted(valid_fields)}"
     )
+
+
+def _valid_capability_value(field: str, value: object) -> bool:
+    """Validate declaration scalars even when the provider is not installed."""
+    annotation = get_type_hints(AdapterCapabilities)[field]
+    types = get_args(annotation) or (annotation,)
+    if type(value) not in types:
+        return False
+    if annotation is str:
+        return value in ("native", "fallback", "unsupported")
+    if type(value) is int:
+        return value > 0
+    return True
+
+
+@pytest.mark.parametrize("transport", TRANSPORTS)
+def test_capability_declaration_values_are_valid(transport: str) -> None:
+    """SDK-free checks must reject invalid types and capability modes."""
+    caps = _load_capabilities_json(transport)
+    fields = {field.name for field in dataclass_fields(AdapterCapabilities)}
+    invalid = [
+        key
+        for key, value in caps.items()
+        if key not in fields or not _valid_capability_value(key, value)
+    ]
+    assert not invalid, f"{transport}: invalid capability values: {invalid}"
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("text", 1),
+        ("text", "true"),
+        ("max_text_bytes", True),
+        ("max_text_bytes", 8192.0),
+        ("max_text_bytes", 0),
+        ("replies", "yes"),
+    ],
+)
+def test_capability_declaration_refuses_invalid_scalars(
+    field: str, value: object
+) -> None:
+    assert not _valid_capability_value(field, value)
 
 
 @pytest.mark.parametrize("transport", TRANSPORTS)
