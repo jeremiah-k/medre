@@ -392,3 +392,77 @@ are deterministically degraded to inline fallback text.
 | Library    | Purpose                                                           | Optional                       |
 | ---------- | ----------------------------------------------------------------- | ------------------------------ |
 | `meshcore` | MeshCore Python SDK (`MeshCore` factory, `EventType`, `commands`) | Yes (`medre-adapter-meshcore`) |
+
+## Contract floor
+
+These requirements apply to every MEDRE deployment of the MeshCore adapter.
+
+### Native admission
+
+The accepted native input is a `CHANNEL_MSG_RECV` (group) or
+`CONTACT_MSG_RECV` (direct) payload dict carrying `text`, `type`
+(`"CHAN"`/`"PRIV"`), `sender_timestamp`, `txt_type`, `channel_idx` (group) or
+`pubkey_prefix`, decoded only when the classifier relays it: ACK packets
+(`code` present), empty or whitespace text, unrecognised types, and malformed
+packets are ignored, deferred, or dropped and MUST NOT enter the canonical
+stream. There is no SDK message identifier: the native identity is the
+MEDRE-derived `mc1-` SHA-256 digest over the identity-bearing fields (direct
+flag, sender prefix, channel index, `sender_timestamp`, `txt_type`, text),
+which deliberately excludes reception-volatile fields (`RSSI`, `SNR`,
+`recv_time`, `attempt`, `path`) so a genuine retransmission keeps one
+identity. A packet without `sender_timestamp` claims no native identity — no
+native ref and no dedup key. The `pubkey_prefix` is a 6-byte hex truncation
+and is not globally unique; the raw `sender_timestamp` stays recorded as
+`packet_id` metadata, never as an invented message id. Core storage keyed by
+the digest, scoped by adapter and channel, is the durable admission boundary.
+
+### Startup suppression
+
+The SDK's connect-time auto-fetch can deliver a device-buffered frame before
+the adapter marks itself started; such payloads are held in a bounded (64),
+snapshotted, order-preserving pre-start buffer and flushed through the normal
+inbound path once started. The drain applies no age filter — radio sender
+clocks do not establish a reliable cutoff — and buffered frames MUST NOT
+bypass classification, decode, or admission. Overflow drops are counted and
+warned without content, and callbacks installed by a stopped or superseded
+session MUST NOT enter a replacement lifecycle's buffer or admission path.
+The adapter keeps no checkpoint or replay of historical mesh traffic;
+backlogged native facts MUST NOT be replayed into the canonical stream.
+
+### Destination and relation identity
+
+Group sends address the exact channel index; direct sends address the
+contact's `pubkey_prefix` resolved through the session's local contact state.
+A 6-byte prefix MUST NOT be treated as a globally unique identity, and
+trusted targets MUST NOT be reconstructed from message text or metadata. The
+firmware-embedded `"<name>: "` group prefix is lifted into attribution labels
+only; removing a leading automatic address to the local node never infers a
+reply relation. Replies and threads are `fallback` inline text; reactions,
+edits, and deletes are `unsupported` planning-time skips, so relation-bearing
+events beyond that degrade or suppress per capabilities and no native
+relation capability is claimed.
+
+### Cancellation, retry, and uncertain outcomes
+
+Under the core-delivery plan a granted packet makes at most one SDK command;
+timeout, disconnect, or cancellation after the grant MUST retain uncertainty
+instead of resubmitting. Pre-handoff transient failures (SDK `timeout` and
+`no_event_received` responses) stay on the bounded retry path (3 attempts);
+oversized native sends are rejected permanently before SDK I/O, and an empty
+effective budget fails before dispatch. Session-level retry cannot
+distinguish a lost response from an undelivered first attempt, so duplicate
+radio delivery remains possible and no application-level idempotent send ID
+exists. `asyncio.CancelledError` propagates without being swallowed.
+
+### Evidence ceiling
+
+A successful send reports `disposition="transport_handoff"` with
+`metadata["meshcore"]["local_acceptance"]=True`: acceptance by the local SDK
+only. There is no qualified recipient-ACK producer for channel messages, and
+a DM's `expected_ack` is captured as a native id without delivery-confirmation
+tracking, so neither channel nor DM results MAY be reported as RF
+end-to-end delivery or recipient read state. Radio metadata (`SNR`/`RSSI`)
+exists only for V3 protocol messages and is observational, never delivery
+evidence. The exercised evidence ceiling is local SDK handoff (with local TCP
+integration coverage of the pinned SDK); physical RF propagation and hardware
+qualification remain separate and outside any delivery claim.

@@ -575,3 +575,83 @@ pins; `uv.lock` records the resolved artifact graph. The local integration tier
 records runtime-resolved versions in its result payload and checks them against
 the declarations, so environment drift surfaces as a named failure instead of
 silent evidence skew.
+
+## Contract floor
+
+These requirements apply to every MEDRE deployment of the LXMF adapter.
+
+### Native admission
+
+The accepted native input is an LXMF message payload dict; only the `text`
+category (non-empty `content` as str, bytes, or bytearray) decodes to
+`MESSAGE_CREATED`. Attachment-only packets (`fields` without `content`) are
+classified `unsupported`, and packets with neither content nor recognizable
+structure are `unknown`; both MUST NOT enter the canonical stream. The native
+identity is the hex-encoded LXMF message hash as the `NativeRef` message id
+with `native_channel_id=None`; the sender is the 16-byte `source_hash` (32 hex
+characters) and the routing channel key is that same sender hash. Relation
+data is admitted only from the MEDRE fields envelope under `fields[0xFD]` with
+`schema_version` 1; the LXMF native thread field (`FIELD_THREAD`, `0x08`) is
+never read, and corrupt or invalid envelope entries are skipped rather than
+discarding the text. Core storage persistence keyed by the native message
+hash is the durable admission boundary.
+
+### Startup suppression
+
+Session start brings up the worker process and the owned `LXMRouter`; no
+checkpoint, baseline, or replay of prior mesh traffic exists. Inbound
+messages enter only through the live delivery-callback path (router thread →
+normalize → `call_soon_threadsafe` → adapter callback) and are admitted only
+after classification and decode. Historical or backlogged native facts MUST
+NOT bypass admission and MUST NOT be replayed into the canonical stream at
+startup. Announce-cache display-name enrichment at ingress is observational
+only and never substitutes for the admission path.
+
+### Destination and relation identity
+
+Outbound addressing is the exact 16-byte LXMF delivery destination hash (32
+hex characters), taken from a structured `dest_destination` or, failing that,
+the route's `dest_channel` selector; a route with neither keeps the empty
+destination and delivery fails permanently ("cannot recall identity") rather
+than guessing a recipient. Inbound channel identity is the sender hash; LXMF
+has no channel concept, so `native_channel_id` is always `None`. Relations
+decodable at ingress come exclusively from the MEDRE envelope
+(`relation_type`, target ref or event id, key, fallback text) for
+cross-transport round-trip; delivery of replies and threads remains
+`fallback` inline text and reactions, edits, and deletes remain
+`unsupported` planning-time skips, so no native relation capability is
+claimed. Received envelope claims MUST NOT override native identity or local
+relation binding authority, and the opaque `source_hash` MUST NOT be promoted
+to a sender label.
+
+### Cancellation, retry, and uncertain outcomes
+
+Production adapters run the SDK inside an adapter-owned worker process; the
+parent session is SDK-free and never imports or exposes SDK state. One Submit
+exchange is bounded above the child's worst-case pre-handoff duration (the
+stamped cold destination-discovery budget of 150 seconds plus pacing plus
+margin); an exchange timeout maps to a handoff-unknown outcome, which is
+never retryable — after the message enters the router the native outcome is
+uncertain and MUST NOT be blindly replayed. Pre-handoff transient errors stay
+on the bounded retry path (3 attempts, linear backoff); permanent payload or
+refusal errors do not retry. Terminal facts arrive as exact-attempt
+observations for the specific outbox attempt; retained attempt contexts
+expire after 900 seconds, after which a late update is intentionally unmatched
+and never attributed to a different attempt, and core owns the durable
+delivery decision. Process shutdown and worker stop are cooperative;
+teardown never shuts down a shared Reticulum service.
+
+### Evidence ceiling
+
+Local `LXMRouter` acceptance reports `disposition="transport_handoff"` with
+`confirmation_level="local_queue"` and the initial delivery state
+(`outbound` or `generating`); it does not confirm delivery to the recipient.
+SDK delivery-state updates become post-handoff observations for the exact
+attempt; even an SDK-reported `delivered` state is persisted with
+`confirmation_level="unknown"` and MUST NOT be upgraded to end-to-end
+confirmation, since transport terminology and MEDRE evidence strength are
+separate claims. Peer reachability is always reported `unknown`; absent
+failure callbacks establish nothing. The exercised evidence ceiling is local
+SDK loopback (the two-instance relation roundtrip tier); multi-hop
+asynchronous delivery, live networks, and hardware remain outside any
+delivery or receipt claim.
