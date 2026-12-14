@@ -2,7 +2,10 @@
 
 Session is an unreleased provider, not part of the curated compatibility
 snapshot. This profile describes its peer-only sample configuration, not a
-claim of live qualification or distribution availability.
+claim of live qualification or distribution availability. The shared `SS`
+origin code identifies Session as a source on builds containing the core
+attribution change. Older core builds omit the unknown origin code; a
+destination renderer must not substitute its own transport tag.
 
 Machine-readable capability declaration: [`session-capabilities.json`](session-capabilities.json).
 
