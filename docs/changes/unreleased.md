@@ -14,7 +14,17 @@ multi-PR explanation would otherwise be hard to find. See the
   invalid-config and `MEDRE_CONTENT_CEILING__*` environment validation.
   Ceilings apply to later admissions only — previously admitted events keep
   their existing (possibly absent) ceilings, and deliveries already pending
-  before the change keep their prior deadlines.
+  before the change keep their prior deadlines. The SDK-free diagnostic
+  harnesses (`medre smoke`, `medre session`, failure drills, and the fake
+  adapter campaign) inject through the direct pipeline path a ceiling
+  refuses, so each compiles an explicit `enabled: false` opt-out for its own
+  runtime. Smoke, session and load-based failure drills report
+  `content_ceiling: opted-out-for-direct-ingress` when they change the flag.
+  The fake adapter campaign writes the opt-out into its generated config;
+  live runtimes keep the operator ceiling. Expired content is
+  denied and new delivery submissions are bounded by the stored deadline;
+  automatic logical purge (`retry.ceiling_sweep`) and deadline retirement
+  (`retry.deadline_sweep`) remain separate, default-off policies.
 - **Upgrade flag:** a section that previously only declared
   `max_age_seconds` relied on the old disabled default and stayed dormant;
   it now ENABLES that custom window at admission. Add `enabled: false` to

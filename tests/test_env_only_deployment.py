@@ -29,6 +29,9 @@ from medre.config.env import apply_env_overrides
 from medre.config.loader import load_config
 from medre.core.events.canonical import CanonicalEvent
 from medre.runtime.builder import RuntimeBuilder
+from medre.runtime.smoke_ingress import (
+    opt_out_content_ceiling_for_direct_ingress,
+)
 
 # ---------------------------------------------------------------------------
 # Env isolation
@@ -121,6 +124,9 @@ def _load_with_env(
     config_path = _write_config(tmp_path, db_path)
     config, source, paths = load_config(str(config_path))
     config = apply_env_overrides(config)
+    # These tests inject through handle_ingress, the inline path a content
+    # ceiling refuses; compile the documented opt-out for the test runtime.
+    config = opt_out_content_ceiling_for_direct_ingress(config)
     return config, source, paths
 
 

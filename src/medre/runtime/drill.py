@@ -129,6 +129,7 @@ from medre.runtime.smoke import (
 )
 from medre.runtime.smoke_ingress import (
     make_smoke_event,
+    opt_out_content_ceiling_for_direct_ingress,
     pick_source_adapter,
     validate_fake_smoke,
 )
@@ -234,7 +235,7 @@ async def _build_smoke_runtime(
     config_path: str | None,
     storage_path: str | None,
 ) -> tuple[MedreApp, dict[str, Any], str, dict[str, Any]]:
-    """Load config, build runtime, start it.  Returns (app, preflight, config_source, paths).
+    """Load config, build runtime, start it.  Returns (app, preflight, config_source, context).
 
     Raises on config/build/start errors; the runner returns the failed report.
     """
@@ -251,6 +252,12 @@ async def _build_smoke_runtime(
         # Env overrides share the config-error boundary so identifier
         # rejections surface as a drill failure report, not a crash.
         config = apply_env_overrides(config, paths)
+        # Failure drills inject through handle_ingress, the inline pipeline
+        # path a content ceiling refuses; compile the documented opt-out for
+        # the drill's own runtime so the drills exercise their real subject.
+        ceiling_before = config.content_ceiling.enabled
+        config = opt_out_content_ceiling_for_direct_ingress(config)
+        ceiling_opted_out = ceiling_before and not config.content_ceiling.enabled
         validate_fake_smoke(config)
     except Exception as exc:
         raise RuntimeError(f"Config load error: {exc}") from exc
@@ -275,7 +282,16 @@ async def _build_smoke_runtime(
     except BaseException:
         await _clean_stop(app, {})
         raise
-    return app, preflight, config_source_value, {"config": config, "paths": paths}
+    return (
+        app,
+        preflight,
+        config_source_value,
+        {
+            "config": config,
+            "paths": paths,
+            "ceiling_opted_out": ceiling_opted_out,
+        },
+    )
 
 
 async def _clean_stop(app: MedreApp, report: dict[str, Any]) -> None:
@@ -334,13 +350,15 @@ async def _drill_renderer_failure(
     steps: list[dict[str, Any]] = []
 
     try:
-        app, preflight, cs, _ = await _build_smoke_runtime(config_path, storage_path)
+        app, preflight, cs, ctx = await _build_smoke_runtime(config_path, storage_path)
     except Exception as exc:
         report["status"] = "failed"
         report["fail_reasons"] = [str(exc)]
         return report
 
     report["config_source"] = cs
+    if ctx["ceiling_opted_out"]:
+        report["content_ceiling"] = "opted-out-for-direct-ingress"
     report["preflight"] = preflight
     steps.append(_step("runtime_start", "ok"))
 
@@ -438,13 +456,15 @@ async def _drill_adapter_permanent_failure(
     steps: list[dict[str, Any]] = []
 
     try:
-        app, preflight, cs, _ = await _build_smoke_runtime(config_path, storage_path)
+        app, preflight, cs, ctx = await _build_smoke_runtime(config_path, storage_path)
     except Exception as exc:
         report["status"] = "failed"
         report["fail_reasons"] = [str(exc)]
         return report
 
     report["config_source"] = cs
+    if ctx["ceiling_opted_out"]:
+        report["content_ceiling"] = "opted-out-for-direct-ingress"
     report["preflight"] = preflight
     steps.append(_step("runtime_start", "ok"))
 
@@ -565,13 +585,15 @@ async def _drill_adapter_transient_failure(
     steps: list[dict[str, Any]] = []
 
     try:
-        app, preflight, cs, _ = await _build_smoke_runtime(config_path, storage_path)
+        app, preflight, cs, ctx = await _build_smoke_runtime(config_path, storage_path)
     except Exception as exc:
         report["status"] = "failed"
         report["fail_reasons"] = [str(exc)]
         return report
 
     report["config_source"] = cs
+    if ctx["ceiling_opted_out"]:
+        report["content_ceiling"] = "opted-out-for-direct-ingress"
     report["preflight"] = preflight
     steps.append(
         _step(
@@ -778,6 +800,8 @@ async def _drill_capacity_rejection(
         return report
 
     report["config_source"] = cs
+    if ctx["ceiling_opted_out"]:
+        report["content_ceiling"] = "opted-out-for-direct-ingress"
     report["preflight"] = preflight
     steps.append(_step("runtime_start", "ok"))
     synthetic_capacity_controller: CapacityController | None = None
@@ -900,13 +924,15 @@ async def _drill_shutdown_rejection(
     steps: list[dict[str, Any]] = []
 
     try:
-        app, preflight, cs, _ = await _build_smoke_runtime(config_path, storage_path)
+        app, preflight, cs, ctx = await _build_smoke_runtime(config_path, storage_path)
     except Exception as exc:
         report["status"] = "failed"
         report["fail_reasons"] = [str(exc)]
         return report
 
     report["config_source"] = cs
+    if ctx["ceiling_opted_out"]:
+        report["content_ceiling"] = "opted-out-for-direct-ingress"
     report["preflight"] = preflight
     steps.append(
         _step(
@@ -1053,13 +1079,15 @@ async def _drill_replay_duplicate_risk(
     steps: list[dict[str, Any]] = []
 
     try:
-        app, preflight, cs, _ = await _build_smoke_runtime(config_path, storage_path)
+        app, preflight, cs, ctx = await _build_smoke_runtime(config_path, storage_path)
     except Exception as exc:
         report["status"] = "failed"
         report["fail_reasons"] = [str(exc)]
         return report
 
     report["config_source"] = cs
+    if ctx["ceiling_opted_out"]:
+        report["content_ceiling"] = "opted-out-for-direct-ingress"
     report["preflight"] = preflight
     steps.append(
         _step(
@@ -1210,13 +1238,15 @@ async def _drill_degraded_live_health(
     steps: list[dict[str, Any]] = []
 
     try:
-        app, preflight, cs, _ = await _build_smoke_runtime(config_path, storage_path)
+        app, preflight, cs, ctx = await _build_smoke_runtime(config_path, storage_path)
     except Exception as exc:
         report["status"] = "failed"
         report["fail_reasons"] = [str(exc)]
         return report
 
     report["config_source"] = cs
+    if ctx["ceiling_opted_out"]:
+        report["content_ceiling"] = "opted-out-for-direct-ingress"
     report["preflight"] = preflight
     steps.append(
         _step(

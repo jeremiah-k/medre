@@ -34,6 +34,7 @@ class TestRetryScenario:
         from medre.config.adapters.matrix_runtime import MatrixRuntimeConfig
         from medre.config.model import (
             AdapterConfigSet,
+            ContentCeilingConfig,
             RetryConfig,
             RuntimeConfig,
             StorageConfig,
@@ -70,6 +71,7 @@ class TestRetryScenario:
 
         # -- Config with retry enabled and two fake adapters --
         config = RuntimeConfig(
+            content_ceiling=ContentCeilingConfig(enabled=False),
             storage=StorageConfig(backend="memory"),
             retry=RetryConfig(enabled=True, interval_seconds=1.0),
             adapters=AdapterConfigSet(
@@ -188,7 +190,12 @@ class TestReplayScenario:
     @pytest.mark.asyncio
     async def test_replay_walkthrough(self, tmp_path: Path) -> None:
         from medre.config.adapters.matrix_runtime import MatrixRuntimeConfig
-        from medre.config.model import AdapterConfigSet, RuntimeConfig, StorageConfig
+        from medre.config.model import (
+            AdapterConfigSet,
+            ContentCeilingConfig,
+            RuntimeConfig,
+            StorageConfig,
+        )
         from medre.config.paths import MedrePaths
         from medre.core.engine.replay.engine import ReplayEngine
         from medre.core.engine.replay.summary import collect_replay_summary
@@ -209,6 +216,7 @@ class TestReplayScenario:
             d.mkdir(parents=True, exist_ok=True)
 
         config = RuntimeConfig(
+            content_ceiling=ContentCeilingConfig(enabled=False),
             storage=StorageConfig(backend="memory"),
             adapters=AdapterConfigSet(
                 matrix={
