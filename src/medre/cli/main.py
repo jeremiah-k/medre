@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import platform
 import sys
+from typing import Any
 
 # Lightweight imports only — command modules are imported lazily inside
 # dispatch branches so that ``--help``, ``version``, and ``config sample``
@@ -31,6 +32,32 @@ def _version() -> None:
         print("Source   unknown")
     print(f"Python  {platform.python_version()}")
     print(f"Platform {platform.system()} {platform.release()} ({platform.machine()})")
+
+
+class _VersionFlag(argparse.Action):
+    """``--version``: print the ``medre version`` report and exit successfully.
+
+    A custom action rather than ``action="version"`` so the flag prints the
+    exact multi-line report (the built-in action reflows text through the
+    help formatter) and defers provenance imports until the flag is used.
+    """
+
+    def __init__(
+        self, option_strings: list[str], dest: str = argparse.SUPPRESS, **kwargs: Any
+    ) -> None:
+        kwargs.setdefault("nargs", 0)
+        kwargs.setdefault("default", argparse.SUPPRESS)
+        super().__init__(option_strings=option_strings, dest=dest, **kwargs)
+
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: object,
+        option_string: str | None = None,
+    ) -> None:
+        _version()
+        parser.exit()
 
 
 def _since_iso8601(value: str) -> str:
@@ -108,6 +135,11 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
         description="Modular Event-driven Routing Engine",
         epilog="Try 'medre help routes diagram' or 'medre config use PATH' to get started.",
         allow_abbrev=False,
+    )
+    parser.add_argument(
+        "--version",
+        action=_VersionFlag,
+        help="Print the version report and exit (same output as 'medre version')",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -402,6 +434,7 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
             "reset",
             "pin",
             "unpin",
+            "list",
         ),
         default=None,
     )
@@ -1441,6 +1474,11 @@ def main(argv: list[str] | None = None) -> None:
             parser.error("--sources requires selected adapters or --sync-sources")
 
     if args.command == "adapters":
+        if args.action == "list":
+            # ``list`` is an accepted spelling of the no-action adapter
+            # inventory; normalize it so validation and dispatch treat the
+            # alias exactly like bare ``medre adapters``.
+            args.action = None
         managing = args.action in ("install", "remove")
         locking = args.action in ("pin", "unpin")
         upgrading = args.action in ("upgrade", "update")

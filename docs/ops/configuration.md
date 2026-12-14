@@ -1412,9 +1412,16 @@ medre paths
 medre version
     Print the MEDRE version and the installed core package source label.
 
+medre --version
+    Print the same version report as 'medre version' without a subcommand.
+
 medre adapters
     List available adapter kinds and SDK dependency status, plus installed
     adapter packages with versions and source labels when any are installed.
+
+medre adapters list
+    Print the same inventory as 'medre adapters'; 'list' is an accepted
+    action alias, including with --json.
 
 medre init [--sources PATH]
     Create an adapter source catalog; preserve an existing valid catalog.
