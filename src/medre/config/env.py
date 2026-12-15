@@ -279,7 +279,7 @@ class ProvenanceEntry:
 
     env_var_name: str
     source_kind: str  # "core", "instance", or "route"
-    raw_value: str
+    raw_value: str = field(repr=False)
     target_adapter_token: str | None = None
     target_route_token: str | None = None
     target_transport: str | None = None
@@ -548,7 +548,7 @@ class ParsedAdapterEnvValue:
     """A single parsed ``MEDRE_ADAPTER__<TOKEN>__<FIELD>`` value."""
 
     env_var_name: str
-    raw_value: str
+    raw_value: str = field(repr=False)
 
 
 def _parse_adapter_env_vars(
