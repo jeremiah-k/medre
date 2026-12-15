@@ -46,7 +46,7 @@ public-body bound bounds the application text budget; the renderer truncates
 within the configured budget before submission.
 
 Attachments are declared `False` for the default instance, and that default
-does not change: the bundled backend relays public text only. Adapter
+does not change: without file negotiation, the adapter relays public text only. Adapter
 releases from 0.3.2 relay public files when the operator starts the backend
 with `--headless-public-files` and the negotiated hello frame advertises a
 file limit; core's `attachments.enabled` then retains and delivers the

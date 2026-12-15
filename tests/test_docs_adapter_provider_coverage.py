@@ -55,7 +55,13 @@ def _manifest_transports() -> list[str]:
 def test_readme_adapters_table_covers_manifest_provider(transport: str) -> None:
     """Every manifest provider is listed in the root README adapters table."""
     repository = f"https://github.com/jeremiah-k/medre-adapter-{transport}"
-    assert repository in _README_TEXT, f"README adapters table misses {transport}"
+    rows = _README_TEXT.split("## Adapters\n", 1)[1].split("\n## ", 1)[0]
+    matches = re.findall(
+        rf"^\|\s*\[[^\]]+\]\({re.escape(repository)}\)\s*\|", rows, re.MULTILINE
+    )
+    assert (
+        len(matches) == 1
+    ), f"README adapters table needs exactly one row for {transport}"
 
 
 @pytest.mark.parametrize("transport", sorted(set(_manifest_transports())))
@@ -104,3 +110,13 @@ def test_profiles_index_labels_session_as_not_released() -> None:
     """The profiles index keeps Session outside the curated provider set."""
     assert "Session prototype profile" in _PROFILES_INDEX_TEXT
     assert "not a released or curated provider yet" in _PROFILES_INDEX_TEXT
+
+
+def test_readme_adapters_table_matches_manifest_exactly() -> None:
+    rows = _README_TEXT.split("## Adapters\n", 1)[1].split("\n## ", 1)[0]
+    listed = re.findall(
+        r"^\|\s*\[[^\]]+\]\(https://github\.com/jeremiah-k/medre-adapter-([^/)]+)\)\s*\|",
+        rows,
+        re.MULTILINE,
+    )
+    assert sorted(listed) == sorted(_manifest_transports())

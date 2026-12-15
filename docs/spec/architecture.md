@@ -164,7 +164,7 @@ bodies, and includes immediately invoked lambda bodies exactly once.
 
 ## 6. Cross-Transport Comparison
 
-All separately installed adapters published in `.github/adapter-compatibility.json`
+All separately installed adapters selected by `.github/adapter-compatibility.json`
 use the same core contracts. The roles below describe their native interface; they
 do not determine support priority. See the [transport profiles](transport-profiles/README.md)
 for capabilities and [delivery lifecycle](delivery-lifecycle.md) for confirmation
