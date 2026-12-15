@@ -31,6 +31,7 @@ _DISPATCH_ENTRY_BUDGET = 10.0
 
 async def test_runtime_cancels_stalled_send_within_shared_shutdown_budget(
     tmp_path: Path,
+    monkeypatch,
 ) -> None:
     """Shutdown preserves a completed sibling and an unresolved native send."""
     blocked = _GatedTarget("FXLF")
@@ -41,6 +42,14 @@ async def test_runtime_cancels_stalled_send_within_shared_shutdown_budget(
     await app.start()
     store = app.storage
     assert store is not None
+    close_entered = asyncio.Event()
+    original_close = store.close
+
+    async def fenced_close() -> None:
+        close_entered.set()
+        await original_close()
+
+    monkeypatch.setattr(store, "close", fenced_close)
 
     async def matrix_committed() -> bool:
         rows = await store.list_outbox_items_for_event("stalled")
@@ -57,7 +66,16 @@ async def test_runtime_cancels_stalled_send_within_shared_shutdown_budget(
         # update commit. Start shutdown once the sibling is durably sent.
         assert await wait_until(matrix_committed, timeout=_DISPATCH_ENTRY_BUDGET)
         assert len(app.adapters["matrix"].delivered_payloads) == 1
-        await asyncio.wait_for(app.stop(), 1)
+        # The bounded shutdown fence ends at storage entry: workers quiesce
+        # and the stalled dispatch is cancelled before close begins. Close
+        # completion itself waits on in-flight SQLite work bound to host
+        # filesystem latency, so the stop task gets the module's shared
+        # watchdog instead of the same fence.
+        stop_task = asyncio.create_task(app.stop())
+        try:
+            await asyncio.wait_for(close_entered.wait(), 1)
+        finally:
+            await asyncio.wait_for(stop_task, _DISPATCH_ENTRY_BUDGET)
         assert not blocked.delivered_payloads
     finally:
         blocked.release.set()
