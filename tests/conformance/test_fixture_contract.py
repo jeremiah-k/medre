@@ -138,7 +138,7 @@ def _validate_expected(provider: str, name: str, expected: Any) -> None:
             first.get("target_native_ref"),
             "first_relation.target_native_ref",
         )
-    elif first is not None:
+    elif "first_relation" in expected:
         _fail(
             provider,
             name,
@@ -155,7 +155,8 @@ def _validate_fixture(provider: str, fixture: Any, seen: set[str]) -> None:
     if name in seen:
         _fail(provider, name, "duplicate fixture name within the provider directory")
     seen.add(name)
-    if fixture.get("fixture_version") != 1:
+    version = fixture.get("fixture_version")
+    if type(version) is not int or version != 1:
         _fail(provider, name, "'fixture_version' must be 1")
     if fixture.get("adapter") != provider:
         _fail(
@@ -192,3 +193,23 @@ class TestProviderFixtureShapeContract:
         seen: set[str] = set()
         for fixture in fixtures:
             _validate_fixture(provider, fixture, seen)
+
+
+def test_every_normative_profile_has_ingress_fixtures() -> None:
+    profiles = FIXTURES_DIR.parents[2] / "docs/spec/transport-profiles"
+    required = {"matrix", "meshtastic"} | {
+        path.stem
+        for path in profiles.glob("*.md")
+        if "## Contract floor" in path.read_text(encoding="utf-8").splitlines()
+    }
+    assert required <= set(
+        _provider_directories()
+    ), f"Missing ingress fixtures: {sorted(required - set(_provider_directories()))}"
+
+
+@pytest.mark.parametrize("version", [True, 1.0, "1", None, 2])
+def test_fixture_version_requires_exact_integer(version: object) -> None:
+    fixture = load_all_fixtures("matrix")[0]
+    fixture["fixture_version"] = version
+    with pytest.raises(pytest.fail.Exception, match="fixture_version"):
+        _validate_fixture("matrix", fixture, set())

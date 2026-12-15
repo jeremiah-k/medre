@@ -33,14 +33,16 @@ MEDRE-owned fact.
    MUST NOT masquerade as canonical text. Each provider's documented
    classifier policy governs which native shapes are relayed, ignored,
    deferred, or dropped.
-4. A transport cursor or checkpoint MUST NOT advance past an event until
-   that event has crossed the durable admission boundary. A rejected
-   admission MUST leave the native event retryable where the transport can
-   retain or redispatch it.
-5. Inbound admission capacity is bounded. A gate refusal is counted, durable
-   pressure evidence; it MUST NOT be reported as durable admission, and
-   there is no second delivery queue or adapter-side admission path that
-   bypasses the gate.
+4. A transport cursor or checkpoint MUST NOT advance past a routable event
+   until durable admission succeeds. Explicitly filtered native records may
+   be settled according to the provider's classifier and startup policy;
+   durably suppressed events still require their documented admission record.
+   A rejected or deferred admission MUST leave the native event retryable
+   where the transport can retain or redispatch it.
+5. Inbound admission capacity is bounded. A gate refusal MUST NOT be reported
+   as durable admission. Report pressure at the boundary actually observed;
+   a local counter is not a durable record unless it was persisted. No
+   adapter-side queue or admission path may bypass the gate.
 6. Admission means MEDRE has retained the ingress fact and that downstream
    work remains. It MUST NOT be presented as external delivery.
 
@@ -103,20 +105,24 @@ converts an unknown outcome into an invented one.
    scheduler MUST NOT be reported as release of native ownership while a
    dispatch is active, and cancellation without accepted evidence MUST
    preserve the durable attempt reservation.
-2. A failure before transport hand-off is retryable within the provider's
-   bounded retry budget, with delivery identity — event, plan, route,
-   target, outbox attempt — preserved across the entire retry chain.
+2. A retryable failure before transport hand-off may be retried within the
+   provider's bounded retry budget. A definitive permanent refusal is not
+   retryable merely because it precedes hand-off. Preserve delivery identity
+   — event, plan, route, target, outbox attempt — across the retry chain.
 3. After transport hand-off, later transport facts are append-only
    observations. They MUST NOT rewrite receipts, outbox state, or attempt
    numbering, and a late observation arriving for a superseded attempt does
    not validate that attempt.
 4. An uncertain outcome — timeout, lost response, cancellation after a
    granted send, expired observation window, ambiguous queue state — MUST
-   be retained as uncertainty. Automatic replay MUST NOT be launched from an
-   uncertain handoff: adapters that cannot prove a submission stood either
-   way fence the attempt and defer to explicit operator or workflow
-   reconciliation. Providers with recoverable local work abandon it for
-   inspection instead of resending.
+   be retained as uncertainty. An uncertain handoff MUST NOT authorize a
+   fresh automatic replay. A provider may perform a bounded retry of the
+   same operation only where its documented native idempotency contract
+   covers that retry (for example, Matrix's transaction identity), the
+   original attempt and operation identity are preserved, and no unresolved
+   native ownership is bypassed. Otherwise fence the attempt and defer to
+   explicit operator or workflow reconciliation. A later refusal alone does
+   not disprove an earlier possibly accepted submission.
 5. Attempt identity is preserved through retries and replay via
    `DeliveryAttemptProvenance`; replay does not mutate live recovery state,
    and same-run replay admission is idempotent per durable generation, not
@@ -144,21 +150,25 @@ exercised.
 3. Evidence tiers do not substitute for one another
    ([evidence-levels.md](evidence-levels.md),
    [native-evidence.md](../native-evidence.md)). A lower tier
-   (`fake_pipeline`, `sdk_contract`, `local_integration`, `docker`) never
-   establishes a transport acceptance, recipient observation, or hardware
-   claim that belongs to a higher tier. Conformance fixtures are
-   SDK-free evidence and carry no transport-side claim at all.
+   (`fake_pipeline`, `sdk_contract`, `local_integration`, `docker`) cannot
+   establish claims beyond the exercised topology and boundary. A real
+   service observation in a local or Docker test is evidence for that exact
+   service and attempt, not a production, federation, radio, or hardware
+   qualification. Conformance fixtures are SDK-free evidence and carry no
+   transport-side claim at all.
 4. `unresolved` and `not_observed` are real results. Absence of evidence
    never proves rejection or delivery, and neither result licenses a resend.
-5. Attribution prefixes, embedded metadata envelopes, relay claims, and
-   stored receipts are provenance records, not delivery evidence, and MUST
-   NOT override native identity or relation-binding authority.
+5. Attribution prefixes, embedded metadata envelopes and relay claims are
+   not independent delivery evidence. Stored receipts record the specific
+   hand-off boundary established by the adapter; they do not establish a
+   stronger boundary or substitute for later observations. None may override
+   native identity or relation-binding authority.
 
 ## 6. Core obligations
 
 The floor reduces to five obligations every provider shares:
 
-1. **Durable admission path.** Every inbound event crosses the atomic
+1. **Durable admission path.** Every admitted inbound event crosses the atomic
    durable admission boundary with native-identity idempotency.
 2. **No history bypass.** Startup and backlogged native facts follow the
    provider's suppression, baseline, or checkpoint mechanism and are never
