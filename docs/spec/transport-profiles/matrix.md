@@ -277,7 +277,11 @@ The Matrix renderer (`MatrixRenderer`) produces:
 
 ## Delivery Semantics
 
-**Local acceptance:** `deliver()` performs a synchronous `room_send` with bounded retry (up to 3 attempts, exponential backoff 500 ms → 1 s → 2 s with ±25 % jitter). Success means the homeserver accepted the event and returned an `event_id`.
+**Local acceptance:** `deliver()` awaits `room_send`. Exceptions after native
+submission may be retried with the same transaction ID (up to 3 attempts,
+500 ms then 1 s backoff with ±25 % jitter). Structured unconfirmed responses
+instead defer to the durable scheduler. Acceptance requires a valid `event_id`
+and HTTP 2xx transport evidence.
 
 **Remote delivery:** The homeserver is responsible for fan-out. MEDRE treats a valid returned `event_id` with HTTP 2xx transport evidence
 as confirmation of _local acceptance only_ — it does not track whether other federation servers or clients received the event.
