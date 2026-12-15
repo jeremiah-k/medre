@@ -13,6 +13,7 @@ import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -303,28 +304,48 @@ class TestGateOutcomeRecording:
             max_inflight_inbound_admissions=1,
             inbound_admission_timeout_seconds=5.0,
         )
+        release = asyncio.Event()
+
+        class GatedRunner(_RecordingRunner):
+            async def admit_ingress(self, *args: Any, **kwargs: Any) -> Any:
+                await release.wait()
+                return await super().admit_ingress(*args, **kwargs)
+
+        app.pipeline_runner = GatedRunner()
         publish = app._make_publish_inbound("radio")
+        tasks: list[asyncio.Task[Any]] = []
         try:
             first = asyncio.create_task(publish("event-1"))
+            tasks.append(first)
             assert await wait_until(
                 lambda: app._capacity_controller.inbound_current == 1
             )
             queued = asyncio.create_task(publish("event-2"))
+            tasks.append(queued)
             assert await wait_until(
                 lambda: app._capacity_controller.snapshot()["inbound_admission_waiting"]
                 == 1
             )
             with pytest.raises(InboundAdmissionRejected):
                 await publish("event-3")
-            await _await_pressure_flush(app)
+            # The first admission still owns the slot. Cancellation is tested
+            # before allowing it to finish or awaiting the durable flush.
             queued.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await queued
+            release.set()
             await first
+            await _await_pressure_flush(app)
 
             rows = await storage.list_inbound_pressure_observations(source="radio")
             assert [(r["outcome"], r["count"]) for r in rows] == [("rejected", 1)]
         finally:
+            release.set()
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            await _await_pressure_flush(app)
             await storage.close()
 
     async def test_cursor_aware_refusal_records_deferred(self, tmp_path: Path) -> None:
