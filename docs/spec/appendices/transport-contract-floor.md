@@ -3,9 +3,11 @@
 This appendix defines the shared contract floor for MEDRE transport
 providers. It applies to every MEDRE deployment, for every published and
 prototype provider, before broad capability expansion. The floor states the
-minimum behavior every provider MUST already satisfy; transport profiles
-remain the per-provider authority for exact values, and where a profile is
-more specific, the profile governs that provider.
+minimum behavior every provider MUST satisfy; transport profiles remain
+the per-provider authority for exact values. More specific profile facts
+may identify an implementation gap rather than an exemption from the
+shared requirements. A documented requirement does not establish its
+implementation or native qualification.
 
 The five pillars are: native admission, startup suppression, exact
 destination and relation identity, cancellation/retry/uncertain outcomes,
@@ -184,7 +186,7 @@ The floor reduces to five obligations every provider shares:
 ## 7. Per-provider matrix
 
 The matrix records the documented current behavior per provider at the
-pinned compatibility revisions. It is factual, not aspirational; cells name
+pinned compatibility revisions, including known gaps. It is factual, not aspirational; cells name
 mechanisms, not qualified hardware or service outcomes. The
 [Session prototype](../transport-profiles/session.md) is unpublished and
 provisional, sits outside the curated compatibility manifest, and carries no

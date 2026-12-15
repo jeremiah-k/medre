@@ -21,7 +21,9 @@ and a `msgid` upgrades the handoff to `remote_service` with that `msgid`. A
 matched echo without a `msgid`, or an echo window that expires on a live
 connection, reports `local_transport` with a note that recipient delivery is
 unconfirmed. A socket loss before any correlated echo reports a transient
-failure so core retries a line the server may have missed.
+failure so core retries a line the server may have missed or already
+processed. This is an at-least-once duplicate risk, not evidence of a
+definitive pre-write refusal. See the contract-floor gap below.
 
 ---
 
@@ -46,7 +48,7 @@ failure so core retries a line the server may have missed.
 | `send_timeout_seconds`        | `float`          | `8.0`        | Bound for a pace slot and the write; the echo window is separate                |
 | `send_pace_seconds`           | `float`          | `1.0`        | Minimum spacing between outbound wire lines                                     |
 | `echo_window_seconds`         | `float`          | `5.0`        | How long a write waits for its correlated echo                                  |
-| `max_text_bytes`              | `int`            | `440`        | UTF-8 byte budget for outbound bodies inside the 512-byte wire line             |
+| `max_text_bytes`              | `int`            | `400`        | UTF-8 byte budget for outbound bodies inside the 512-byte wire line             |
 | `inbound_queue_size`          | `int`            | `100`        | Bounded ingress queue depth; overflow drops with a counted warning              |
 | `origin_label`                | `str`            | `""`         | Platform-neutral operator-defined source label for relay prefixes               |
 | `relay_prefix`                | `str \| None`    | `None`       | Composed attribution by default, empty to disable, or a strict custom template  |
@@ -79,8 +81,9 @@ configured list are admitted.
 
 ## Capabilities
 
-The configured `max_text_bytes` budget is exposed to planning and health; the
-declared value describes the default instance.
+The renderer and delivery gate use the configured `max_text_bytes` budget.
+The current static capability and health declaration instead reports the
+440-byte hard ceiling; it does not yet expose a lower instance limit.
 
 Machine-readable capability declaration: [`irc-capabilities.json`](irc-capabilities.json)
 
@@ -113,9 +116,9 @@ Machine-readable capability declaration: [`irc-capabilities.json`](irc-capabilit
 
 ---
 
-The configured default text budget is 440 UTF-8 bytes inside the IRC line
-limit. The capability profile describes that default instance budget; an
-explicit configuration override is reflected in runtime capabilities.
+The configured default text budget is 400 UTF-8 bytes; the hard body ceiling
+is 440 bytes inside the IRC line limit. The current static capability
+profile reports that ceiling, not the effective configured instance budget.
 
 ## Protocol Boundaries
 
@@ -221,12 +224,16 @@ adapter implements it.
   an echo window that expires on a live connection, reports
   `local_transport` with a note that recipient delivery is unconfirmed; a
   socket loss before any correlated echo reports a transient failure so
-  core retries a line the server may have missed.
+  core retries a line the server may have missed or already processed.
+  A drain failure after a transport write is also currently retryable.
+  These paths do not establish native idempotency and are a known gap
+  against the shared requirement to fence uncertain handoffs.
 - A send cancelled after the transport write reports an exact-attempt
   checkpoint carrying whatever echo evidence was observed — a correlated
   `msgid` when present, local-transport evidence otherwise — and re-raises
   the cancellation; an observed write MUST NOT be represented as definitely
-  unsent, and no outcome is replayed blind.
+  unsent. The cancellation checkpoint is distinct from the uncertain
+  transport-failure paths described above.
 - The adapter never invents a native identity: only a correlated echo
   yields a native message ID.
 
