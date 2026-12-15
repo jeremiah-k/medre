@@ -1,0 +1,64 @@
+{
+  "fixture_version": 1,
+  "name": "simplexchat_text_message",
+  "adapter": "simplexchat",
+  "description": "Ordinary received SimpleX group text item from an allowed member, with no quote relation.",
+  "native_input": {
+    "info": {
+      "type": "group",
+      "groupInfo": {
+        "groupId": 1,
+        "membership": {
+          "memberStatus": "connected"
+        }
+      }
+    },
+    "item": {
+      "meta": {
+        "itemId": 20,
+        "itemTs": "2026-10-18T00:00:00Z",
+        "itemEdited": false
+      },
+      "chatDir": {
+        "type": "groupRcv",
+        "groupMember": {
+          "groupMemberId": 2,
+          "localDisplayName": "Alice",
+          "blockedByAdmin": false
+        }
+      },
+      "content": {
+        "type": "rcvMsgContent",
+        "msgContent": {
+          "type": "text",
+          "text": "Hello from SimpleX"
+        }
+      }
+    }
+  },
+  "decode_context": {},
+  "expected": {
+    "event_kind": "message.created",
+    "source_adapter": "simplexchat_conf",
+    "source_transport_id": "conf-simplex:user:1:group:1:member:2",
+    "source_channel_id": "group:1",
+    "source_native_ref": {
+      "adapter": "simplexchat_conf",
+      "native_channel_id": "group:1",
+      "native_message_id": "conf-simplex:user:1:group:1:item:20"
+    },
+    "payload_shape": {
+      "body": "Hello from SimpleX"
+    },
+    "relations_count": 0,
+    "metadata_has_native": true,
+    "expected_metadata": {
+      "schema_version": 1,
+      "profile_id": "conf-simplex",
+      "user_id": 1,
+      "conversation": "group:1",
+      "item_id": 20,
+      "sender_label": "Alice"
+    }
+  }
+}

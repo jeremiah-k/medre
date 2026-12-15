@@ -1,0 +1,79 @@
+{
+  "fixture_version": 1,
+  "name": "simplexchat_reply_message",
+  "adapter": "simplexchat",
+  "description": "Received SimpleX group text carrying a native quote of an earlier item in the same conversation.",
+  "native_input": {
+    "info": {
+      "type": "group",
+      "groupInfo": {
+        "groupId": 1,
+        "membership": {
+          "memberStatus": "connected"
+        }
+      }
+    },
+    "item": {
+      "meta": {
+        "itemId": 21,
+        "itemTs": "2026-10-18T00:00:00Z",
+        "itemEdited": false
+      },
+      "chatDir": {
+        "type": "groupRcv",
+        "groupMember": {
+          "groupMemberId": 2,
+          "localDisplayName": "Alice",
+          "blockedByAdmin": false
+        }
+      },
+      "content": {
+        "type": "rcvMsgContent",
+        "msgContent": {
+          "type": "text",
+          "text": "Reply from SimpleX"
+        }
+      },
+      "quotedItem": {
+        "itemId": 19,
+        "content": {
+          "type": "text",
+          "text": "quoted native text"
+        }
+      }
+    }
+  },
+  "decode_context": {},
+  "expected": {
+    "event_kind": "message.created",
+    "source_adapter": "simplexchat_conf",
+    "source_transport_id": "conf-simplex:user:1:group:1:member:2",
+    "source_channel_id": "group:1",
+    "source_native_ref": {
+      "adapter": "simplexchat_conf",
+      "native_channel_id": "group:1",
+      "native_message_id": "conf-simplex:user:1:group:1:item:21"
+    },
+    "payload_shape": {
+      "body": "Reply from SimpleX"
+    },
+    "relations_count": 1,
+    "first_relation": {
+      "relation_type": "reply",
+      "target_native_ref": {
+        "adapter": "simplexchat_conf",
+        "native_channel_id": "group:1",
+        "native_message_id": "conf-simplex:user:1:group:1:item:19"
+      }
+    },
+    "metadata_has_native": true,
+    "expected_metadata": {
+      "schema_version": 1,
+      "profile_id": "conf-simplex",
+      "user_id": 1,
+      "conversation": "group:1",
+      "item_id": 21,
+      "sender_label": "Alice"
+    }
+  }
+}

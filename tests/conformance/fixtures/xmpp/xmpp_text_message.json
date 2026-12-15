@@ -1,0 +1,63 @@
+{
+  "fixture_version": 1,
+  "name": "xmpp_text_message",
+  "adapter": "xmpp",
+  "description": "Live MUC groupchat text from a room occupant, carrying a room-issued XEP-0359 stanza-id and no relations.",
+  "native_input": {
+    "xml": {
+      "tag": "{jabber:client}message",
+      "attrib": {
+        "from": "room@conference.example.org/alice",
+        "type": "groupchat",
+        "id": "sender-1"
+      },
+      "children": [
+        {
+          "tag": "{jabber:client}body",
+          "text": "Hello from XMPP"
+        },
+        {
+          "tag": "{urn:xmpp:sid:0}stanza-id",
+          "attrib": {
+            "by": "room@conference.example.org",
+            "id": "room-stanza-1"
+          }
+        }
+      ]
+    }
+  },
+  "decode_context": {
+    "timestamp": "2026-10-17T00:00:00Z",
+    "trusted_rooms": ["room@conference.example.org"],
+    "transport_encrypted": true
+  },
+  "expected": {
+    "event_kind": "message.created",
+    "source_adapter": "xmpp_conf",
+    "source_transport_id": "room@conference.example.org/alice",
+    "source_channel_id": "room@conference.example.org",
+    "source_native_ref": {
+      "adapter": "xmpp_conf",
+      "native_channel_id": "room@conference.example.org",
+      "native_message_id": "room-stanza-1"
+    },
+    "payload_shape": {
+      "body": "Hello from XMPP"
+    },
+    "relations_count": 0,
+    "metadata_has_native": true,
+    "expected_metadata": {
+      "sender_jid": "room@conference.example.org/alice",
+      "nickname": "alice",
+      "message_type": "groupchat",
+      "stanza_id": "sender-1",
+      "origin_id": null,
+      "room_stanza_id": "room-stanza-1",
+      "occupant_id": null,
+      "public_facts": {
+        "message_type": "groupchat",
+        "stanza_id_trusted": true
+      }
+    }
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "fixture_version": 1,
+  "name": "chatmail_text_message",
+  "adapter": "chatmail",
+  "description": "Ordinary received Chatmail text snapshot of a configured chat, with no quote relation.",
+  "native_input": {
+    "id": 20,
+    "chatId": 10,
+    "fromId": 12,
+    "state": 10,
+    "downloadState": "Done",
+    "viewType": "Text",
+    "isInfo": false,
+    "isEdited": false,
+    "text": "Hello from Chatmail",
+    "showPadlock": true,
+    "timestamp": 1729200000,
+    "receivedTimestamp": 1729200002,
+    "sender": {
+      "isBlocked": false,
+      "displayName": "Alice",
+      "address": "alice@example.org"
+    }
+  },
+  "decode_context": {
+    "timestamp": "2026-10-18T00:00:00Z"
+  },
+  "expected": {
+    "event_kind": "message.created",
+    "source_adapter": "chatmail_conf",
+    "source_transport_id": "conf-chatmail:contact:12",
+    "source_channel_id": "10",
+    "source_native_ref": {
+      "adapter": "chatmail_conf",
+      "native_channel_id": "10",
+      "native_message_id": "conf-chatmail:20"
+    },
+    "payload_shape": {
+      "body": "Hello from Chatmail"
+    },
+    "relations_count": 0,
+    "metadata_has_native": true,
+    "expected_metadata": {
+      "schema_version": 1,
+      "profile_id": "conf-chatmail",
+      "account_id": 1,
+      "chat_id": 10,
+      "message_id": 20,
+      "contact_id": 12,
+      "sender_label": "Alice",
+      "encrypted_and_signed": true,
+      "timestamp_sent": 1729200000,
+      "timestamp_received": 1729200002,
+      "sender_address": "alice@example.org",
+      "public_facts": {
+        "encrypted_and_signed": true
+      }
+    }
+  }
+}
