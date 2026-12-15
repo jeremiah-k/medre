@@ -40,10 +40,20 @@ The values below bind directly to the [machine-readable capability declaration](
 
 The [machine-readable declaration](bitchat-capabilities.json) is checked
 against the real adapter and SDK-free fake. Plain text on the single public
-channel is supported. Replies, reactions, edits, deletes, attachments,
-typing, presence, direct messages, and store-and-forward are unsupported.
-The backend's 32 KiB public-body bound bounds the application text budget;
-the renderer truncates within the configured budget before submission.
+channel is supported. Replies, reactions, edits, deletes, typing, presence,
+direct messages, and store-and-forward are unsupported. The backend's 32 KiB
+public-body bound bounds the application text budget; the renderer truncates
+within the configured budget before submission.
+
+Attachments are declared `False` for the default instance, and that default
+does not change: the bundled backend relays public text only. Adapter
+releases from 0.3.2 relay public files when the operator starts the backend
+with `--headless-public-files` and the negotiated hello frame advertises a
+file limit; core's `attachments.enabled` then retains and delivers the
+content up to that advertised ceiling. The wire command carries no
+author-caption field, so a captioned file requires a caption-capable
+destination route. Stock-client file exchange and live Matrix-to-Bitchat
+delivery remain pending qualification on the LitChat release.
 
 The renderer composes cross-transport attribution from the shared relay
 prefix variables, tagging foreign origins with their two-letter origin code.
@@ -68,7 +78,8 @@ or read confirmation.
 
 The core compatibility suite starts the real adapter with its bundled fake
 backend. The adapter repository documents its
-[tested LitChat revision and Android interoperability](https://github.com/jeremiah-k/medre-adapter-bitchat/blob/88f8789690de3318259e9bd50aa87857095f7726/docs/BACKEND.md).
+[tested LitChat revision and Android interoperability](https://github.com/jeremiah-k/medre-adapter-bitchat/blob/2dfd3a359f847f1d03b3c5942daf2c8301f02a2c/docs/BACKEND.md)
+at the compatibility manifest pin.
 Physical BLE recipient evidence applies to the specific builds and peers observed.
 
 ## Contract floor
