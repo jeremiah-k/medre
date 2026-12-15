@@ -66,7 +66,12 @@ async def assert_durable_admission(
     await reopened.initialize()
     try:
         runner = PipelineRunner(make_pipeline_config_for_pipeline(reopened, Router([])))
-        for repeated in (event, msgspec.structs.replace(event, event_id=str(uuid4()))):
+        regenerated = msgspec.structs.replace(
+            event,
+            event_id=str(uuid4()),
+            payload={**event.payload, "body": "different duplicate content"},
+        )
+        for repeated in (event, regenerated):
             duplicate = await runner.admit_ingress(repeated, "recovered")
             assert duplicate.duplicate and not duplicate.created
             assert duplicate.event_id == event.event_id
