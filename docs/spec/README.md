@@ -72,14 +72,22 @@ Transport profiles include machine-readable capability declarations
 
 ### Appendices
 
-| Document                                                                   | Purpose                                    |
-| -------------------------------------------------------------------------- | ------------------------------------------ |
-| [appendices/glossary.md](appendices/glossary.md)                           | Term definitions and authority map         |
-| [appendices/failure-taxonomy.md](appendices/failure-taxonomy.md)           | Per-transport failure classification       |
-| [appendices/evidence-levels.md](appendices/evidence-levels.md)             | Evidence provenance tiers                  |
-| [appendices/transport-limitations.md](appendices/transport-limitations.md) | Cross-transport limitation summary         |
-| [appendices/transport-realism.md](appendices/transport-realism.md)         | Required evidence ladder and coverage      |
-| [appendices/known-limitations.md](appendices/known-limitations.md)         | Limitations surfaced from test annotations |
+| Document                                                                         | Purpose                                                                                 |
+| -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| [appendices/glossary.md](appendices/glossary.md)                                 | Term definitions and authority map                                                      |
+| [appendices/failure-taxonomy.md](appendices/failure-taxonomy.md)                 | Per-transport failure classification                                                    |
+| [appendices/evidence-levels.md](appendices/evidence-levels.md)                   | Evidence provenance tiers                                                               |
+| [appendices/transport-limitations.md](appendices/transport-limitations.md)       | Cross-transport limitation summary                                                      |
+| [appendices/transport-contract-floor.md](appendices/transport-contract-floor.md) | Shared provider contract floor: admission, suppression, identity, uncertainty, evidence |
+| [appendices/transport-realism.md](appendices/transport-realism.md)               | Required evidence ladder and coverage                                                   |
+| [appendices/known-limitations.md](appendices/known-limitations.md)               | Limitations surfaced from test annotations                                              |
+
+The [transport contract floor](appendices/transport-contract-floor.md) binds
+every provider together with the
+[limitation summary](appendices/transport-limitations.md) and
+[evidence tiers](appendices/evidence-levels.md); profiles and the
+[realism ladder](appendices/transport-realism.md) describe each provider
+against that floor.
 
 The [synthetic message preview](synthetic-message-preview.md) is a read-only
 operator presentation boundary, not live delivery evidence.

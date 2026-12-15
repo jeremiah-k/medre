@@ -186,6 +186,10 @@ The runtime conformance harness lives under `tests/conformance/` and asserts
 MEDRE runtime contracts — ingress, rendering, capability decisions,
 delivery/evidence, and replay — using deterministic JSON fixtures and real
 codecs/renderers/services. It does **not** use real SDK network or hardware.
+Every provider owns a fixture directory under `tests/conformance/fixtures/`,
+and a shared fixture-shape contract test
+(`test_fixture_contract.py`) validates every directory against the version-1
+shape, so provider fixtures added by other lanes are validated automatically.
 
 Runtime conformance tests are distinct from:
 
@@ -201,7 +205,10 @@ Fixtures live under:
 
 ```text
 tests/conformance/fixtures/
-├── loader.py            # load_fixture() / load_all_fixtures()
+├── loader.py              # load_fixture() / load_all_fixtures()
+├── <provider>/            # one directory per provider: bitchat, chatmail,
+│   ├── __init__.py        #   discord, irc, lxmf, matrix, meshcore,
+│   └── <provider>_*.json  #   meshtastic, simplexchat, telegram, xmpp, …
 ├── matrix/
 │   ├── matrix_text_message.json
 │   ├── matrix_reply_message.json
@@ -214,39 +221,59 @@ tests/conformance/fixtures/
 
 Each fixture is a self-describing JSON file with these fields:
 
-| Field             | Purpose                                            |
-| ----------------- | -------------------------------------------------- |
-| `fixture_version` | Schema version (currently `1`).                    |
-| `name`            | Human-readable fixture name.                       |
-| `adapter`         | Adapter identifier (`"matrix"` or `"meshtastic"`). |
-| `description`     | What the fixture exercises.                        |
-| `native_input`    | The native dict payload consumed by the codec.     |
-| `decode_context`  | Extra kwargs passed to `codec.decode()`.           |
-| `expected`        | Assertions about the resulting `CanonicalEvent`.   |
+| Field             | Purpose                                                               |
+| ----------------- | --------------------------------------------------------------------- |
+| `fixture_version` | Schema version (currently `1`).                                       |
+| `name`            | Human-readable fixture name.                                          |
+| `adapter`         | Adapter identifier; MUST equal the fixture directory (provider) name. |
+| `description`     | What the fixture exercises.                                           |
+| `native_input`    | The native dict payload consumed by the codec.                        |
+| `decode_context`  | Extra kwargs passed to `codec.decode()`.                              |
+| `expected`        | Assertions about the resulting `CanonicalEvent`.                      |
 
 The `expected` block specifies:
 
 - `event_kind` — the expected event kind string.
-- `source_adapter`, `source_transport_id`, `source_channel_id`.
-- `source_native_ref` — adapter, channel, and message ID.
+- `source_adapter`, `source_transport_id`, `source_channel_id` (the
+  channel may be `None` for transports without a channel concept).
+- `source_native_ref` — adapter, channel, and message ID; add
+  `native_thread_id` when the provider carries a native thread identity.
 - `payload_shape` — key-value pairs that must appear in the payload.
-- `relations_count` and optionally `first_relation` with type, key,
-  and target_native_ref.
+- `relations_count` and, when nonzero, `first_relation` with type, an
+  optional key, and `target_native_ref`.
 - `metadata_has_native` — whether native metadata must be present.
+- `expected_metadata` — the provider-namespace metadata values that must
+  appear on the decoded event.
 
-### 6.3 Adding a New Adapter Fixture
+### 6.3 Provider Fixture Convention
 
-To add fixtures for a new adapter (e.g. LXMF, MeshCore):
+Every provider publishes conformance fixtures under its own directory, and
+`test_fixture_contract.py` validates the shared shape: directory/provider
+match, required fields, unique names per directory, and
+`relations_count`/`first_relation` consistency. Adding provider fixtures
+requires no new shape-validation code:
 
-1. Create `tests/conformance/fixtures/<adapter>/` directory with an
-   `__init__.py`.
-2. Write JSON fixture files following the format in §6.2.
-3. Write ingress conformance tests (or extend
-   `test_ingress_conformance.py`) that load fixtures via
-   `load_fixture()` or `load_all_fixtures()`, decode through the
-   adapter's codec, and assert the expected fields.
-4. Add rendering conformance tests if the adapter has a renderer.
+1. Create `tests/conformance/fixtures/<provider>/` with an `__init__.py`
+   and version-1 fixtures following §6.2.
+2. Write a provider test module that loads fixtures via `load_fixture()` /
+   `load_all_fixtures()` and exercises the real SDK-free conversion path:
+   the adapter codec's `decode`, or — for providers whose SDK-free inbound
+   mapping is the canonical message-event builder — that real builder
+   called with the fixture inputs. Optional SDK-backed modules MUST NOT be
+   imported.
+3. Assert the decoded canonical event fields and the exact
+   destination/relation native references; `expected_metadata` pins the
+   provider-namespace metadata values. Assertions target decoded values,
+   never source strings or file text.
+4. Declare any new test module with `# medre-test-tier: compatibility`
+   within its first ten lines per
+   [testing.md](../dev/testing.md#adapter-free-and-compatibility-ownership).
 5. Run `pytest tests/conformance/ -v` to verify.
+6. Fixture conformance is SDK-free evidence at the `conformance` tier. It
+   MUST NOT be cited as transport, service, or hardware acceptance; the
+   evidence ceiling in the
+   [transport contract floor](appendices/transport-contract-floor.md)
+   governs what fixture results may claim.
 
 ### 6.4 What Must Be True for MEDRE Runtime Conformance
 
@@ -288,19 +315,20 @@ asserts all of the following for its fixtures:
 
 ### 6.5 Conformance Test Modules
 
-| Module                                        | Coverage                                                                                                                                                                                  |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `test_ingress_conformance.py`                 | Codec decode → CanonicalEvent contracts                                                                                                                                                   |
-| `test_rendering_conformance.py`               | Renderer output + RenderingEvidence                                                                                                                                                       |
-| `test_capability_runtime_conformance.py`      | CapabilityDecisionResolver transport profiles                                                                                                                                             |
-| `test_delivery_lifecycle_conformance.py`      | Receipt lifecycle and evidence contracts: shape characterization (manually-constructed receipts) and service-path conformance (TargetDeliveryService + RenderingPipeline + fake adapters) |
-| `test_replay_conformance.py`                  | DRY_RUN parity, BEST_EFFORT stub conformance, BEST_EFFORT capability filtering via real PipelineRunner, replay evidence                                                                   |
-| `test_evidence_bundle_conformance.py`         | EvidenceBundle assembly conformance: sent, queued, queued→sent, suppressed, replay-origin, invalid rendering_evidence, schema version, deterministic JSON                                 |
-| `test_pipeline_live_replay_parity.py`         | Live/replay plan and receipt parity: deterministic plan IDs, strategy equivalence, capability field parity, receipt field matching after normalisation                                    |
-| `test_pipeline_suppression_no_send.py`        | Suppression gate conformance: capability skip, loop suppression, plan-level skip never call adapter send; suppressed receipts distinct from failed sends; no retryable outbox work        |
-| `test_receipt_lineage_retry_parity.py`        | Receipt lineage and retry conformance: delivery_plan_id/route_id/target preservation across retry chain; evidence append semantics; dead_lettered durability                              |
-| `test_pipeline_native_ref_loop_prevention.py` | Native ref persistence, dedup, bridge loop prevention, and suppression evidence completeness                                                                                              |
-| `test_evidence_operator_diagnostics.py`       | Operator-facing evidence bundle field coverage: all pipeline stages, all status values, capability/strategy/failure traceability, live vs replay source distinction                       |
+| Module                                        | Coverage                                                                                                                                                                                                |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `test_fixture_contract.py`                    | Version-1 fixture-shape contract for every provider directory: directory/provider match, required fields, unique names per directory, `expected` key and `relations_count`/`first_relation` consistency |
+| `test_ingress_conformance.py`                 | Codec decode → CanonicalEvent contracts                                                                                                                                                                 |
+| `test_rendering_conformance.py`               | Renderer output + RenderingEvidence                                                                                                                                                                     |
+| `test_capability_runtime_conformance.py`      | CapabilityDecisionResolver transport profiles                                                                                                                                                           |
+| `test_delivery_lifecycle_conformance.py`      | Receipt lifecycle and evidence contracts: shape characterization (manually-constructed receipts) and service-path conformance (TargetDeliveryService + RenderingPipeline + fake adapters)               |
+| `test_replay_conformance.py`                  | DRY_RUN parity, BEST_EFFORT stub conformance, BEST_EFFORT capability filtering via real PipelineRunner, replay evidence                                                                                 |
+| `test_evidence_bundle_conformance.py`         | EvidenceBundle assembly conformance: sent, queued, queued→sent, suppressed, replay-origin, invalid rendering_evidence, schema version, deterministic JSON                                               |
+| `test_pipeline_live_replay_parity.py`         | Live/replay plan and receipt parity: deterministic plan IDs, strategy equivalence, capability field parity, receipt field matching after normalisation                                                  |
+| `test_pipeline_suppression_no_send.py`        | Suppression gate conformance: capability skip, loop suppression, plan-level skip never call adapter send; suppressed receipts distinct from failed sends; no retryable outbox work                      |
+| `test_receipt_lineage_retry_parity.py`        | Receipt lineage and retry conformance: delivery_plan_id/route_id/target preservation across retry chain; evidence append semantics; dead_lettered durability                                            |
+| `test_pipeline_native_ref_loop_prevention.py` | Native ref persistence, dedup, bridge loop prevention, and suppression evidence completeness                                                                                                            |
+| `test_evidence_operator_diagnostics.py`       | Operator-facing evidence bundle field coverage: all pipeline stages, all status values, capability/strategy/failure traceability, live vs replay source distinction                                     |
 
 ## 7. Transport Capability Semantics and Delivery Evidence Conformance
 

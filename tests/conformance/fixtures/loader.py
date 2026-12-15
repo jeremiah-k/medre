@@ -4,11 +4,15 @@ Loads JSON fixture files from ``tests/conformance/fixtures/<adapter>/``
 and returns them as plain dicts.  Each fixture file includes:
 
 - ``fixture_version``: schema version (currently ``1``).
-- ``name``: human-readable fixture name.
-- ``adapter``: adapter identifier (``"matrix"`` or ``"meshtastic"``).
+- ``name``: human-readable fixture name, unique per adapter directory.
+- ``adapter``: adapter identifier; it MUST equal the fixture directory
+  (provider) name.
 - ``native_input``: the native dict payload consumed by the codec.
 - ``decode_context``: extra kwargs passed to the codec decode method.
 - ``expected``: assertions about the resulting CanonicalEvent.
+
+``tests/conformance/test_fixture_contract.py`` validates every provider
+directory against this shape; the loader itself performs no shape checks.
 
 Usage::
 
