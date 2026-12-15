@@ -32,6 +32,7 @@ from medre.adapters.discord import events as discord_events
 from medre.adapters.irc import events as irc_events
 from medre.adapters.telegram import events as telegram_events
 
+from .durable_admission import DurableAdmissionContract
 from .fixtures.loader import load_all_fixtures
 
 TELEGRAM_ADAPTER_ID = "telegram_conf"
@@ -93,7 +94,7 @@ def event(fixture: dict[str, Any]):
     return _build_event(fixture)
 
 
-class TestMessagePlatformIngressConformance:
+class TestMessagePlatformIngressConformance(DurableAdmissionContract):
     """Assert the shared ingress contracts across the three adapters.
 
     All three adapters map native facts through ``events.message_event``
@@ -101,6 +102,10 @@ class TestMessagePlatformIngressConformance:
     shared contract and the fixtures carry each provider's exact identity
     values (address form, thread identity, native namespace metadata).
     """
+
+    @pytest.fixture
+    def decoded_event(self, event):
+        return event
 
     def test_event_kind_matches(self, event, fixture):
         """The builder produces the expected event_kind."""

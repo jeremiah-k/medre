@@ -17,7 +17,8 @@ from datetime import UTC, datetime
 
 import pytest
 
-from .fixtures.loader import load_fixture
+from .durable_admission import DurableAdmissionContract
+from .fixtures.loader import load_all_fixtures, load_fixture
 
 # The Session adapter ships separately from the curated compatibility
 # manifest; skip the whole module when it is absent instead of failing.
@@ -41,13 +42,13 @@ def expected_timestamp(timestamp_ms: int) -> datetime:
     )
 
 
-class TestSessionIngressConformance:
+class TestSessionIngressConformance(DurableAdmissionContract):
     """Assert the SDK-free swarm-message mapping against the JSON fixture."""
 
-    @pytest.fixture
-    def fixture(self) -> dict:
-        """Load the single Session ingress fixture."""
-        return load_fixture("session", "session_text_message")
+    @pytest.fixture(params=load_all_fixtures("session"))
+    def fixture(self, request: pytest.FixtureRequest) -> dict:
+        """Parameterise over the Session ingress fixtures."""
+        return request.param
 
     @pytest.fixture
     def decoded_event(self, fixture):

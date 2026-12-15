@@ -36,6 +36,7 @@ from medre.adapters.meshcore.codec import MeshCoreCodec
 from medre.config.adapters.lxmf import LxmfConfig
 from medre.config.adapters.meshcore import MeshCoreConfig
 
+from .durable_admission import DurableAdmissionContract
 from .fixtures.loader import load_all_fixtures
 
 BITCHAT_ADAPTER_ID = "bitchat_conf"
@@ -128,7 +129,7 @@ def _assert_native_metadata(decoded_event, namespace: str, expected: Mapping) ->
 # ---------------------------------------------------------------------------
 
 
-class TestBitchatIngressConformance:
+class TestBitchatIngressConformance(DurableAdmissionContract):
     """Assert BitchatCodec decode contracts against JSON fixtures.
 
     The native input is the backend's wire ``message`` frame; the real
@@ -184,7 +185,7 @@ class TestBitchatIngressConformance:
 # ---------------------------------------------------------------------------
 
 
-class TestLxmfIngressConformance:
+class TestLxmfIngressConformance(DurableAdmissionContract):
     """Assert LxmfCodec decode contracts against JSON fixtures.
 
     The codec reconstructs relations only from the MEDRE fields envelope
@@ -248,7 +249,7 @@ class TestLxmfIngressConformance:
 # ---------------------------------------------------------------------------
 
 
-class TestMeshCoreIngressConformance:
+class TestMeshCoreIngressConformance(DurableAdmissionContract):
     """Assert MeshCoreCodec decode contracts against JSON fixtures.
 
     The derived ``mc1-`` identity digest is pinned as a fixture literal,

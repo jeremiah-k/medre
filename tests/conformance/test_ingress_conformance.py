@@ -24,6 +24,7 @@ from collections.abc import Mapping
 import pytest
 
 from .conftest import MATRIX_ADAPTER_ID, MESHTASTIC_ADAPTER_ID
+from .durable_admission import DurableAdmissionContract
 from .fixtures.loader import load_all_fixtures
 
 # ---------------------------------------------------------------------------
@@ -31,7 +32,7 @@ from .fixtures.loader import load_all_fixtures
 # ---------------------------------------------------------------------------
 
 
-class TestMatrixIngressConformance:
+class TestMatrixIngressConformance(DurableAdmissionContract):
     """Assert Matrix codec decode contracts against JSON fixtures.
 
     Structurally mirrors ``TestMeshtasticIngressConformance``: both
@@ -141,7 +142,7 @@ class TestMatrixIngressConformance:
 # ---------------------------------------------------------------------------
 
 
-class TestMeshtasticIngressConformance:
+class TestMeshtasticIngressConformance(DurableAdmissionContract):
     """Assert Meshtastic codec decode contracts against JSON fixtures.
 
     Structurally mirrors ``TestMatrixIngressConformance``: both

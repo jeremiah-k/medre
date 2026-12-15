@@ -269,7 +269,15 @@ requires no new shape-validation code:
    within its first ten lines per
    [testing.md](../dev/testing.md#adapter-free-and-compatibility-ownership).
 5. Run `pytest tests/conformance/ -v` to verify.
-6. Fixture conformance is SDK-free evidence at the `conformance` tier. It
+6. The shared durable-admission contract uses each decoded fixture at the
+   real core ingress boundary with an isolated SQLite store. It checks
+   live and suppressed-history admission, exact native correlation,
+   content-free inspection versus owner-authorized reads, duplicate
+   admission after reopen (including a regenerated canonical identity),
+   and work claim and completion without reopening suppressed history.
+   This establishes core storage behavior for the fixture, not native
+   cursor settlement or provider-level startup classification.
+7. Fixture conformance is SDK-free evidence at the `conformance` tier. It
    MUST NOT be cited as transport, service, or hardware acceptance; the
    evidence ceiling in the
    [transport contract floor](appendices/transport-contract-floor.md)
