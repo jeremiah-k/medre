@@ -279,7 +279,8 @@ The Matrix renderer (`MatrixRenderer`) produces:
 
 **Local acceptance:** `deliver()` performs a synchronous `room_send` with bounded retry (up to 3 attempts, exponential backoff 500 ms → 1 s → 2 s with ±25 % jitter). Success means the homeserver accepted the event and returned an `event_id`.
 
-**Remote delivery:** The homeserver is responsible for fan-out. MEDRE treats the returned `event_id` as confirmation of _local acceptance only_ — it does not track whether other federation servers or clients received the event.
+**Remote delivery:** The homeserver is responsible for fan-out. MEDRE treats a valid returned `event_id` with HTTP 2xx transport evidence
+as confirmation of _local acceptance only_ — it does not track whether other federation servers or clients received the event.
 
 **Rate-limit handling:** `M_LIMIT_EXCEEDED` / HTTP 429 raises
 `AdapterSendError(transient=True)` immediately so the pipeline retry worker can
@@ -288,7 +289,11 @@ transport failures are also transient even when nio reports the generic
 `M_UNKNOWN` errcode; the HTTP status/transport failure remains the classification
 authority for retryable server/network failures.
 
-**Permanent errors** (`M_FORBIDDEN`, `M_NOT_FOUND`, encrypted-room without crypto, etc.) raise `AdapterPermanentError` without retry.
+**Definitive refusals:** non-rate-limited HTTP 4xx or definitive Matrix
+error evidence may establish refusal; transport 5xx and unconfirmed response
+shapes do not. A later refusal cannot establish that an earlier uncertain
+submission was rejected. Known plaintext-policy violations and unavailable
+required crypto can refuse before submission.
 
 ---
 
@@ -821,8 +826,8 @@ the Matrix adapter.
   ownership, and MEDRE never overlaps two sync owners on one client.
 - Room-send `M_LIMIT_EXCEEDED` responses classify as transient and feed the
   core retry scheduler with a server-directed `retry_after_ms` hint and a
-  shared cooldown, both bounded to 30 days; permanent errcodes raise without
-  retry.
+  shared cooldown, both bounded to 30 days. Definitive refusal is distinguished
+  from a transport failure or a later refusal after earlier uncertain handoff.
 - The deterministic transaction ID deduplicates only within the homeserver's
   window; duplicates remain possible across restarts, replay, or changed
   delivery identity, and the adapter MUST NOT blind-replay a send whose
