@@ -40,6 +40,7 @@ from medre.adapters.simplexchat.config import SimplexChatConfig
 from medre.adapters.xmpp.codec import XMPPCodec
 from medre.adapters.xmpp.config import XMPPConfig
 
+from .durable_admission import DurableAdmissionContract
 from .fixtures.loader import load_all_fixtures
 
 XMPP_ADAPTER_ID = "xmpp_conf"
@@ -131,7 +132,7 @@ def decode_fixture_event(directory: str, fixture: Mapping[str, Any], codec: Any)
 # ---------------------------------------------------------------------------
 
 
-class ChatIngressContract:
+class ChatIngressContract(DurableAdmissionContract):
     """Assertion categories shared by the chat-transport ingress suites.
 
     Subclasses bind the fixture directory, the codec fixture, the adapter ID,
