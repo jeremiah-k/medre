@@ -180,9 +180,11 @@ def build_mock_nio_module() -> MagicMock:
     async def _room_send(
         room_id: str, message_type: str, content: dict, **kwargs: object
     ) -> SimpleNamespace:
+        # The real adapter confirms delivery only on a usable event ID
+        # carried over a 2xx transport response.
         return SimpleNamespace(
             event_id=f"$sent-{content.get('body', 'msg')[:12]}",
-            transport_response=None,
+            transport_response=SimpleNamespace(status=200),
         )
 
     client.room_send = AsyncMock(side_effect=_room_send)

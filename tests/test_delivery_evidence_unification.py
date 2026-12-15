@@ -31,6 +31,7 @@ import asyncio
 import logging
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -171,6 +172,9 @@ def _adapter_context(adapter_id: str = "matrix-unif") -> AdapterContext:
 def _mock_send_response(event_id: str = "$sent-unif-001") -> MagicMock:
     resp = MagicMock()
     resp.event_id = event_id
+    # The real adapter confirms delivery only on a usable event ID
+    # carried over a 2xx transport response.
+    resp.transport_response = SimpleNamespace(status=200)
     return resp
 
 

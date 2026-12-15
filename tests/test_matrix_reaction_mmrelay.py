@@ -14,6 +14,7 @@ Tests cover:
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -359,7 +360,14 @@ class TestMatrixAdapterEventType:
         adapter = await self._make_adapter()
         mock_client = MagicMock()
         mock_client.room_send = AsyncMock(
-            return_value=type("Resp", (), {"event_id": "$evt-1"})()
+            return_value=type(
+                "Resp",
+                (),
+                {
+                    "event_id": "$evt-1",
+                    "transport_response": SimpleNamespace(status=200),
+                },
+            )()
         )
         _wire_mock_session(adapter, mock_client)
 
@@ -386,7 +394,14 @@ class TestMatrixAdapterEventType:
         adapter = await self._make_adapter()
         mock_client = MagicMock()
         mock_client.room_send = AsyncMock(
-            return_value=type("Resp", (), {"event_id": "$evt-2"})()
+            return_value=type(
+                "Resp",
+                (),
+                {
+                    "event_id": "$evt-2",
+                    "transport_response": SimpleNamespace(status=200),
+                },
+            )()
         )
         _wire_mock_session(adapter, mock_client)
 

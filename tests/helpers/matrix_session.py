@@ -11,6 +11,7 @@ import logging
 import sys
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -121,7 +122,14 @@ def build_mock_nio_module() -> MagicMock:
             await asyncio.sleep(0)
 
     client.sync_forever = _sync_forever_stub
-    client.room_send = AsyncMock()
+    # The real adapter confirms delivery only on a usable event ID carried
+    # over a 2xx transport response; hand back a sendable success shape.
+    client.room_send = AsyncMock(
+        return_value=SimpleNamespace(
+            event_id="$session-sent",
+            transport_response=SimpleNamespace(status=200),
+        )
+    )
     client.rooms = {}
     # whoami() returns a response with device_id for device discovery.
     whoami_resp = MagicMock(name="whoami_response")
