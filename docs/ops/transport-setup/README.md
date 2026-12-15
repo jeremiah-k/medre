@@ -2,41 +2,49 @@
 
 Install each adapter in the same environment as MEDRE. A persistent tool uses
 `medre adapters install ALIAS`; a deployment project uses its locked dependency
-selection. Each guide covers the account, device, or profile you need before
-creating a route.
+selection. Adapter repositories own the per-transport setup guides: each guide
+covers the account, device, or profile you need before creating a route.
 
-Follow **Before you begin**, **Set up**, and **Verify** for your adapter. When
-both connections are ready, use [Getting Started](../getting-started.md#4-choose-which-conversations-to-connect)
-to connect their conversations.
+Follow the setup guide for your adapter, then use
+[Getting Started](../getting-started.md#4-choose-which-conversations-to-connect)
+to connect its conversations with another transport.
 
-| Adapter                        | Prepare                                                             | Room, chat, or channel value                   |
-| ------------------------------ | ------------------------------------------------------------------- | ---------------------------------------------- |
-| [Chatmail](chatmail.md)        | Dedicated account and accepted chats                                | Profile-local decimal chat ID                  |
-| [IRC](irc.md)                  | Repository checkout, TLS account with SASL, and configured channels | Configured channel, such as `#medre`           |
-| [LXMF](lxmf.md)                | Reticulum configuration and persistent identity                     | LXMF destination hash                          |
-| [Matrix](matrix.md)            | Dedicated account, joined rooms, optional E2EE                      | Canonical room ID, such as `!room:example.org` |
-| [MeshCore](meshcore.md)        | Companion node, contacts and channels                               | Configured channel or contact                  |
-| [Meshtastic](meshtastic.md)    | Serial, TCP or BLE node and radio channels                          | Channel index, such as `0`                     |
-| [SimpleX Chat](simplexchat.md) | Dedicated profile and active conversations                          | Profile-local `group:ID` or `contact:ID`       |
-| [XMPP](xmpp.md)                | TLS account, allowed MUC rooms and peers                            | Bare room or contact JID                       |
+| Adapter                                                                 | Route context                                  | Setup guide                                                                                           |
+| ----------------------------------------------------------------------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| [Bitchat](https://github.com/jeremiah-k/medre-adapter-bitchat)          | Public mesh channel, typically `#mesh`         | [Bitchat setup](https://github.com/jeremiah-k/medre-adapter-bitchat#set-up-a-bridge)                  |
+| [Chatmail](https://github.com/jeremiah-k/medre-adapter-chatmail)        | Profile-local decimal chat ID                  | [Chatmail setup](https://github.com/jeremiah-k/medre-adapter-chatmail/blob/main/docs/setup.md)        |
+| [Discord](https://github.com/jeremiah-k/medre-adapter-discord)          | Channel snowflake ID                           | [Discord setup](https://github.com/jeremiah-k/medre-adapter-discord/blob/main/docs/setup.md)          |
+| [IRC](https://github.com/jeremiah-k/medre-adapter-irc)                  | Configured channel, such as `#medre`           | [IRC setup](https://github.com/jeremiah-k/medre-adapter-irc/blob/main/docs/setup.md)                  |
+| [LXMF](https://github.com/jeremiah-k/medre-adapter-lxmf)                | LXMF destination hash                          | [LXMF setup](https://github.com/jeremiah-k/medre-adapter-lxmf/blob/main/docs/setup.md)                |
+| [Matrix](https://github.com/jeremiah-k/medre-adapter-matrix)            | Canonical room ID, such as `!room:example.org` | [Matrix setup](https://github.com/jeremiah-k/medre-adapter-matrix/blob/main/docs/setup.md)            |
+| [MeshCore](https://github.com/jeremiah-k/medre-adapter-meshcore)        | Configured channel or contact                  | [MeshCore setup](https://github.com/jeremiah-k/medre-adapter-meshcore/blob/main/docs/setup.md)        |
+| [Meshtastic](https://github.com/jeremiah-k/medre-adapter-meshtastic)    | Channel index, such as `0`                     | [Meshtastic setup](https://github.com/jeremiah-k/medre-adapter-meshtastic/blob/main/docs/setup.md)    |
+| [SimpleX Chat](https://github.com/jeremiah-k/medre-adapter-simplexchat) | Profile-local `group:ID` or `contact:ID`       | [SimpleX Chat setup](https://github.com/jeremiah-k/medre-adapter-simplexchat/blob/main/docs/setup.md) |
+| [Telegram](https://github.com/jeremiah-k/medre-adapter-telegram)        | Chat ID or `CHAT_ID/TOPIC_ID`                  | [Telegram setup](https://github.com/jeremiah-k/medre-adapter-telegram/blob/main/docs/setup.md)        |
+| [XMPP](https://github.com/jeremiah-k/medre-adapter-xmpp)                | Bare room or contact JID                       | [XMPP setup](https://github.com/jeremiah-k/medre-adapter-xmpp/blob/main/docs/setup.md)                |
 
-Use `medre adapters` to inspect the installed adapters. A generated
+## Session prototype
+
+[Session](https://github.com/jeremiah-k/medre-adapter-session) is a prototype
+adapter, not a released distribution. Its
+[Session setup](https://github.com/jeremiah-k/medre-adapter-session/blob/main/docs/setup.md)
+page is a prototype guide and may change without a release.
+
+## Source installs
+
+All curated adapters have published distributions. Prefer the compatible
+released packages for normal deployments; use an explicit pinned source
+install when intentionally qualifying unreleased work. Select compatible
+core and adapter revisions in a
+[locked deployment project](../adapter-installation.md#recommended-one-locked-deployment-project-per-bridge).
+The links above follow the owning repositories' main branches; consult the
+release tag for the version actually installed when configuration differs.
+
+Use `medre adapters list` to inspect the installed adapters. A generated
 `medre config sample` includes their SDK-free fakes. A fake smoke test checks
 routing and evidence locally; validate native delivery from an independent
 recipient before relying on a bridge. See the
 [transport profiles](../../spec/transport-profiles/README.md) for capabilities
 and [SDK parity](../../dev/adapter-sdk-parity.md) for qualification boundaries.
-Adapter internals behind these guides are indexed under
+Adapter internals pages are indexed under
 [transport internals](../../dev/transport-internals/README.md).
-
-## Source evaluation
-
-Use pinned source installs for Telegram, Discord, and Bitchat. Select
-compatible core and adapter revisions in a
-[locked deployment project](../adapter-installation.md#recommended-one-locked-deployment-project-per-bridge).
-
-| Adapter                                                                                  | Prepare                                                                   | Route context                          |
-| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | -------------------------------------- |
-| [Bitchat](https://github.com/jeremiah-k/medre-adapter-bitchat/blob/main/docs/BACKEND.md) | A qualified LitChat headless executable and Bluetooth access for live BLE | Public mesh channel, typically `#mesh` |
-| [Discord](https://github.com/jeremiah-k/medre-adapter-discord/blob/main/docs/setup.md)   | Bot token, message-content intent, and an allowed guild text channel      | Channel snowflake ID                   |
-| [Telegram](https://github.com/jeremiah-k/medre-adapter-telegram/blob/main/docs/setup.md) | Bot token and an allowed chat or forum topic                              | Chat ID or `CHAT_ID/TOPIC_ID`          |

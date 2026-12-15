@@ -252,6 +252,6 @@ typically completes in a few seconds on commodity hardware.
 ## See Also
 
 - [examples/configs/live-matrix-meshtastic.yaml](../../../examples/configs/live-matrix-meshtastic.yaml) — canonical real-device bridge config
-- [transport-setup/matrix.md](../transport-setup/matrix.md) — Matrix transport setup guide
-- [transport-setup/meshtastic.md](../transport-setup/meshtastic.md) — Meshtastic transport setup guide
+- [Matrix transport setup guide](https://github.com/jeremiah-k/medre-adapter-matrix/blob/main/docs/setup.md)
+- [Meshtastic transport setup guide](https://github.com/jeremiah-k/medre-adapter-meshtastic/blob/main/docs/setup.md)
 - [diagnostics-and-evidence.md](../diagnostics-and-evidence.md) — evidence provenance and bundle collection
