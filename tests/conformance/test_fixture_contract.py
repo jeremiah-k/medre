@@ -85,6 +85,12 @@ def _validate_native_ref(provider: str, name: str, ref: Any, label: str) -> None
         )
     if not _is_nonempty_str(ref["native_message_id"]):
         _fail(provider, name, f"{label}.native_message_id must be a non-empty string")
+    if not _is_channel_id(ref.get("native_thread_id")):
+        _fail(
+            provider,
+            name,
+            f"{label}.native_thread_id must be a non-empty string or null",
+        )
 
 
 def _validate_expected(provider: str, name: str, expected: Any) -> None:
@@ -195,16 +201,33 @@ class TestProviderFixtureShapeContract:
             _validate_fixture(provider, fixture, seen)
 
 
-def test_every_normative_profile_has_ingress_fixtures() -> None:
-    profiles = FIXTURES_DIR.parents[2] / "docs/spec/transport-profiles"
-    required = {"matrix", "meshtastic"} | {
-        path.stem
-        for path in profiles.glob("*.md")
-        if "## Contract floor" in path.read_text(encoding="utf-8").splitlines()
-    }
-    assert required <= set(
-        _provider_directories()
-    ), f"Missing ingress fixtures: {sorted(required - set(_provider_directories()))}"
+def test_every_provider_has_a_complete_floor_and_ingress_fixtures() -> None:
+    root = FIXTURES_DIR.parents[2]
+    profiles = root / "docs/spec/transport-profiles"
+    manifest = json.loads(
+        (root / ".github/adapter-compatibility.json").read_text(encoding="utf-8")
+    )
+    # Do not derive coverage from the headings under test: removing a whole
+    # profile or its floor must not make its fixture obligation disappear.
+    required = {row["transport"] for row in manifest} | {"session"}
+    assert set(_provider_directories()) == required
+    headings = [
+        "### Native admission",
+        "### Startup suppression",
+        "### Destination and relation identity",
+        "### Cancellation, retry, and uncertain outcomes",
+        "### Evidence ceiling",
+    ]
+    for provider in sorted(required):
+        lines = (profiles / f"{provider}.md").read_text(encoding="utf-8").splitlines()
+        assert lines.count("## Contract floor") == 1, provider
+        floor = lines[lines.index("## Contract floor") + 1 :]
+        end = next(
+            (i for i, line in enumerate(floor) if line.startswith("## ")), len(floor)
+        )
+        assert [
+            line for line in floor[:end] if line.startswith("### ")
+        ] == headings, provider
 
 
 @pytest.mark.parametrize("version", [True, 1.0, "1", None, 2])
@@ -213,3 +236,11 @@ def test_fixture_version_requires_exact_integer(version: object) -> None:
     fixture["fixture_version"] = version
     with pytest.raises(pytest.fail.Exception, match="fixture_version"):
         _validate_fixture("matrix", fixture, set())
+
+
+@pytest.mark.parametrize("thread", [True, 42, "", []])
+def test_fixture_native_thread_identity_is_typed(thread: object) -> None:
+    fixture = load_all_fixtures("telegram")[0]
+    fixture["expected"]["source_native_ref"]["native_thread_id"] = thread
+    with pytest.raises(pytest.fail.Exception, match="native_thread_id"):
+        _validate_fixture("telegram", fixture, set())
