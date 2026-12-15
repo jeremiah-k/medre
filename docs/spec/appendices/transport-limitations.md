@@ -2,14 +2,16 @@
 
 Cross-transport limitation summary, inherent constraints, and known gaps.
 
-Transport-specific claims are verified against the **seven transport pins
-recorded in `.github/adapter-compatibility.json`** (the pin authority — the
-inspected commits listed in
-[`known-limitations.md`](known-limitations.md) are exactly those manifest
-refs) and the adapter repositories at those commits; "the inspected pin" in
-a section refers to that commit. See
-[`known-limitations.md`](known-limitations.md) for the full provenance table
-and SDK pins.
+Transport-specific claims are verified against the **provider pins recorded in
+`.github/adapter-compatibility.json`** — that manifest is the pin authority —
+and the adapter repositories at those refs; "the manifest pin" in a section
+refers to that provider's current ref there. The commit table in
+[`known-limitations.md`](known-limitations.md) records an older historical
+inspection pass over seven adapter repositories; the Telegram, Discord,
+Bitchat, and IRC sections below were added after that pass and cite the
+committed transport profiles and adapter repositories at their manifest pins.
+See [`known-limitations.md`](known-limitations.md) for the full provenance
+table and SDK pins.
 
 ---
 
@@ -370,6 +372,90 @@ and SDK pins.
   not global SimpleX identities — and unrelated SimpleX clients do not
   honor the profile's exclusive MEDRE lock.
 
+### 2.8 Bitchat
+
+- One adapter instance serves exactly one public mesh room (default `#mesh`);
+  routes address that channel and nothing else (transport profile and
+  `medre-adapter-bitchat` `docs/BACKEND.md` at the manifest pin).
+- Default builds relay public text only. Public files require an adapter
+  release from 0.3.2, the backend started with `--headless-public-files`, and
+  a hello-negotiated file limit; the wire command has no author-caption field,
+  so a captioned file needs a caption-capable destination route
+  (`docs/BACKEND.md`).
+- Replies, reactions, edits, deletes, typing, presence, direct messages, and
+  store-and-forward are unsupported. Public broadcast carries no recipient
+  acknowledgement, so nothing beyond a completed local BLE handoff is claimed
+  (transport profile).
+- LitChat owns Bluetooth discovery and node identity; the adapter reports
+  degraded health when the backend radio is unavailable. Only Linux guarantees
+  the backend cannot outlive MEDRE (parent-death exec wrapper); a SIGKILLed
+  MEDRE can orphan the backend on macOS and Windows (`docs/BACKEND.md`).
+- A submitted command with neither queue nor terminal evidence is an
+  uncertain handoff; automatic replay is refused (transport profile).
+- BLE interoperability evidence is dated: a Witchat snapshot passed two-way
+  public text tests against the stock Android client, and hardware
+  qualification for LitChat 0.2.0 is pending (`docs/BACKEND.md`).
+
+### 2.9 Discord
+
+- Routes address exact allowlisted guild channel IDs; direct messages are not
+  routable, and bot creation, Message Content Intent, and channel permissions
+  are explicit operator actions that startup does not perform (transport
+  profile at the manifest pin).
+- Plain text only: replies, reactions, edits, deletes, attachments, typing,
+  presence, and store-and-forward are unsupported, and Discord's documented
+  2,000-character message budget is enforced before native submission
+  (transport profile).
+- Delivery feedback reports native send acceptance or failure; native
+  acceptance MUST NOT be promoted into remote recipient delivery or read
+  confirmation (transport profile).
+- Independent native peer qualification has not been executed for this adapter
+  (transport profile).
+
+### 2.10 IRC
+
+- The adapter package is unreleased: its distribution is not on a package
+  index, so install it from its repository checkout alongside core
+  (`medre-adapter-irc` profile at the manifest pin).
+- The adapter bridges only configured channels on one TLS network; private
+  messages, attachments, edits, reactions, CTCP, and history catch-up are
+  outside this release (transport profile).
+- TLS with system-trust verification is unconditional, and authentication is
+  SASL PLAIN or SASL EXTERNAL; an authentication or TLS identity failure is
+  terminal (transport profile).
+- Outbound success is one paced `PRIVMSG` wire write. A correlated server
+  echo carrying a `msgid` upgrades the handoff to `remote_service`; a matched
+  echo without a `msgid`, or an expired echo window, reports `local_transport`
+  with recipient delivery unconfirmed. A socket loss before any correlated
+  echo reports a transient failure, so core retries a line the server may
+  have missed (transport profile delivery boundary).
+- No offline-message or archive recovery exists; pre-start
+  server-timestamped history is durably suppressed rather than routed
+  (transport profile).
+- Oversized bodies are truncated to the configured budget (440 UTF-8 bytes by
+  default) first; a body that no longer fits the 512-byte wire line is
+  refused before any write (transport profile).
+- Qualification against a real TLS IRC service with an independent recipient
+  has not been executed (transport profile).
+
+### 2.11 Telegram
+
+- Routes address exact allowlisted chat IDs, or `CHAT_ID/TOPIC_ID` for a
+  forum topic; a group migration to a supergroup requires replacing the
+  address before further sends (transport profile at the manifest pin).
+- Plain text only: replies, reactions, edits, deletes, attachments, typing,
+  presence, and store-and-forward are unsupported, and Telegram's documented
+  4,096-character message budget is enforced before native submission
+  (transport profile).
+- Telegram retains pending updates for up to 24 hours, so a restart receives
+  retained updates again and deduplicates them by native identity (transport
+  profile).
+- Delivery feedback reports native send acceptance or failure; native
+  acceptance MUST NOT be promoted into remote recipient delivery or read
+  confirmation (transport profile).
+- Independent native peer qualification has not been executed for this adapter
+  (transport profile).
+
 ## 3. Fire-and-Forget Model
 
 No transport guarantees end-to-end delivery confirmation. An outbound
@@ -377,30 +463,41 @@ No transport guarantees end-to-end delivery confirmation. An outbound
 handed off to the local transport layer. It does not mean the message was
 received by any remote party.
 
-| Transport    | `success=True` means                                                         |
-| ------------ | ---------------------------------------------------------------------------- |
-| Meshtastic   | Local radio accepted the packet (no acknowledgement is requested; see §2.2). |
-| MeshCore     | Local radio accepted the packet.                                             |
-| LXMF         | Message was handed to the LXMRouter in the worker process.                   |
-| Matrix       | Homeserver persisted the event and returned event_id.                        |
-| XMPP         | Stanza was written to the verified TLS stream.                               |
-| Chatmail     | Item was admitted to the adapter's local queue.                              |
-| SimpleX Chat | Native local queue accepted the submission.                                  |
+| Transport    | `success=True` means                                                                                          |
+| ------------ | ------------------------------------------------------------------------------------------------------------- |
+| Bitchat      | Local BLE handoff to the backend completed (see §2.8).                                                        |
+| Chatmail     | Item was admitted to the adapter's local queue.                                                               |
+| Discord      | Native send acceptance was reported (see §2.9).                                                               |
+| IRC          | The paced `PRIVMSG` write completed; a correlated echo may upgrade it to remote-service evidence (see §2.10). |
+| LXMF         | Message was handed to the LXMRouter in the worker process.                                                    |
+| Matrix       | Homeserver persisted the event and returned event_id.                                                         |
+| MeshCore     | Local radio accepted the packet.                                                                              |
+| Meshtastic   | Local radio accepted the packet (no acknowledgement is requested; see §2.2).                                  |
+| SimpleX Chat | Native local queue accepted the submission.                                                                   |
+| Telegram     | Native send acceptance was reported (see §2.11).                                                              |
+| XMPP         | Stanza was written to the verified TLS stream.                                                                |
 
 This is an honest model. MEDRE reports what it knows (local handoff succeeded)
 and does not pretend to know what it cannot verify (remote receipt).
 
 ## 4. Startup Backlog Suppression
 
-| Transport    | Status      | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ------------ | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Meshtastic   | Implemented | Monotonic first-connect drain (`startup_packet_drain_seconds`, default 15.0s) drops relay-classified traffic, including live arrivals; pending startup does not consume it; transparent reconnect retires it. Every receive-ready connection records a per-generation `rxTime` watermark, so queue backlog drained by a reconnected radio is judged against that reconnect; a fixed 5s generation-scoped window drops packets that cannot prove age right after a reconnect, while fresh timestamped traffic is eligible immediately. The cutoff remains active for the generation. Remaining honest gaps: future `rxTime` values are never suppressed, and a missing or malformed timestamp relays unjudged once the reconnect window closes. |
-| MeshCore     | Buffered    | No history or store-and-forward, but the pinned SDK drains a small device buffer at connect; a bounded 64-frame pre-start buffer carries that drain into the started session (counted, order-preserving, discarded on failed or cancelled start). No age filter — radio sender clocks do not establish a reliable cutoff.                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| Matrix       | Implemented | `startup_backlog_suppress_seconds` (default 60s), origin-server-timestamp-based, applied before decode on live, durable catch-up, and recovery paths; covers federation lag and clock skew.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| LXMF         | Deferred    | No reliable receive-time timestamps suitable for suppression.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| XMPP         | Excluded    | MUC joins request zero history; no offline-message or archive recovery exists to suppress.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| Chatmail     | Excluded    | First use baselines existing history; later starts resume from the last durable checkpoint.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| SimpleX Chat | Excluded    | First scan baselines history; restart recovery re-walks retained native history pages against a local processed-ID ledger.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Transport    | Status       | Notes                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------ | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Meshtastic   | Implemented  | Monotonic first-connect drain (`startup_packet_drain_seconds`, default 15.0s) drops relay-classified traffic, including live arrivals; pending startup does not consume it; transparent reconnect retires it. Every receive-ready connection records a per-generation `rxTime` watermark, so queue backlog drained by a reconnected radio is judged against that reconnect; a fixed 5s generation-scoped window drops packets that cannot prove age right after a reconnect, while fresh timestamped traffic is eligible immediately. The cutoff remains active for the generation. Remaining honest gaps: future `rxTime` values are never suppressed, and a missing or malformed timestamp relays unjudged once the reconnect window closes. |
+| MeshCore     | Buffered     | No history or store-and-forward, but the pinned SDK drains a small device buffer at connect; a bounded 64-frame pre-start buffer carries that drain into the started session (counted, order-preserving, discarded on failed or cancelled start). No age filter — radio sender clocks do not establish a reliable cutoff.                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Matrix       | Implemented  | `startup_backlog_suppress_seconds` (default 60s), origin-server-timestamp-based, applied before decode on live, durable catch-up, and recovery paths; covers federation lag and clock skew.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| LXMF         | Deferred     | No reliable receive-time timestamps suitable for suppression.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| XMPP         | Excluded     | MUC joins request zero history; no offline-message or archive recovery exists to suppress.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Chatmail     | Excluded     | First use baselines existing history; later starts resume from the last durable checkpoint.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| SimpleX Chat | Excluded     | First scan baselines history; restart recovery re-walks retained native history pages against a local processed-ID ledger.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| Telegram     | Deduplicated | Telegram retains pending updates for up to 24 hours, so a restart re-receives them and deduplicates them by native identity; there is no age-based suppression.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Discord      | Deduplicated | The gateway reconnect resumes pending work and deduplicates inbound events by native identity.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| IRC          | Implemented  | No history catch-up exists; pre-start server-timestamped history is durably suppressed rather than routed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+
+Bitchat has no server-side history to suppress: the mesh carries no
+store-and-forward, and the adapter suppresses repeated native message keys in
+a bounded window.
 
 ## 5. Protocol-Neutral Abstractions
 
@@ -423,7 +520,7 @@ mechanisms:
   profile and chat; LXMF carries relations in the MEDRE `0xFD` envelope
   fields rather than a native reply reference; SimpleX Chat carries native
   quotes for replies and renders thread fallbacks as plain text; false for
-  MeshCore). Relations
+  MeshCore, Bitchat, IRC, Telegram, and Discord). Relations
   are capability-gated via `CapabilityDecisionResolver`; adapters that lack
   native support for a relation type produce `capability_suppressed` delivery
   outcomes.

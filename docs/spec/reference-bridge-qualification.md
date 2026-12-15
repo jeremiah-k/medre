@@ -64,7 +64,8 @@ production account provisioning, live Internet behavior, attachment parity,
 radio delivery, or permission to resend uncertain native submissions.
 
 The legacy lab `prepare` operation still requires a development profile with
-seven explicit adapter checkouts and an MMRelay candidate; these are build
+seven explicit adapter checkouts — the profile's fixed development set, not the
+current compatibility manifest — and an MMRelay candidate; these are build
 provenance inputs, **not** native prerequisites of `reference-oauth`,
 `reference-provision`, or `reference`. Reducing that historical lab preparation
 requirement is separate from this reference stage.

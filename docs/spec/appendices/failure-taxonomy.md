@@ -51,6 +51,12 @@ implications.
 | **Delivery confirmation** | Server event_id      | None                   | None              | Async state callback  |
 | **Uncertainty window**    | ~0 to one sync cycle | Unbounded              | Unbounded         | Unbounded             |
 
+This summary table covers the four transports with documented failure-detail
+sections below. Chatmail, SimpleX Chat, XMPP, Telegram, Discord, IRC, and
+Bitchat classify through the same cross-transport failure kinds (§12); their
+transport-specific evidence boundaries are owned by their
+[transport profiles](../transport-profiles/README.md).
+
 ## 3. Matrix Failure Detail
 
 ### Connection Failures
@@ -191,8 +197,10 @@ persisted.
 ## 11. Operational Implications
 
 1. Consumers must handle duplicates for Meshtastic and MeshCore.
-2. Delivery confirmation is transport-dependent. Only Matrix provides strong
-   confirmation (server-persisted event_id).
+2. Delivery confirmation is transport-dependent. Matrix provides the strongest
+   confirmation (server-persisted event_id); IRC reports remote-service
+   confirmation when a correlated server echo carries the write's `msgid`
+   (see [transport-limitations.md](transport-limitations.md) §2.10).
 3. Queue-drain retry is bounded in Meshtastic. Exhausted retries are dropped.
 4. E2EE failures in Matrix are recoverable but require operator intervention.
 5. Reconnect policy is transport-specific. Matrix, MeshCore, and LXMF use
@@ -200,8 +208,9 @@ persisted.
    continues for the lifetime of the started adapter with a configured capped
    delay.
 6. No transport provides end-to-end delivery confirmation that MEDRE can
-   observe, except Matrix (server-side event_id) and LXMF (async DELIVERED
-   state callback).
+   observe, except Matrix (server-side event_id), IRC (correlated server
+   echo with `msgid`, which still proves only server-side acceptance), and
+   LXMF (async DELIVERED state callback).
 7. Suppressed deliveries (loop, policy, capability) never invoke the adapter.
    The adapter is not aware of suppressed events — there is no adapter-side
    counter or state change.

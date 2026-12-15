@@ -88,15 +88,35 @@ not a runtime observation API. See
 source, SDK, and harness checks.
 
 The `examples/` directory contains representative JSON payloads validated
-against these schemas.
+against these schemas by `tests/test_docs_schema_examples.py`; each
+`<name>-example.json` file validates against `<name>.schema.json`, and the
+per-transport `adapter-config-*-example.json` files validate against the
+shared `adapter-config.schema.json`.
 
-| Example                                            | Description                        |
-| -------------------------------------------------- | ---------------------------------- |
-| `examples/matrix-native-metadata-example.json`     | Matrix native metadata payload     |
-| `examples/meshtastic-native-metadata-example.json` | Meshtastic native metadata payload |
-| `examples/meshcore-native-metadata-example.json`   | MeshCore native metadata payload   |
-| `examples/lxmf-native-metadata-example.json`       | LXMF native metadata payload       |
-| `examples/delivery-observation-example.json`       | Post-handoff delivery observation  |
+| Example                                  | Description                                     |
+| ---------------------------------------- | ----------------------------------------------- |
+| `examples/adapter-config-example.json`   | Matrix adapter configuration example            |
+| `examples/adapter-config-chatmail-example.json` | Chatmail adapter configuration example   |
+| `examples/adapter-config-lxmf-example.json` | LXMF adapter configuration example          |
+| `examples/adapter-config-meshcore-example.json` | MeshCore adapter configuration example   |
+| `examples/adapter-config-meshtastic-example.json` | Meshtastic adapter configuration example |
+| `examples/adapter-config-simplexchat-example.json` | SimpleX Chat adapter configuration example |
+| `examples/adapter-config-xmpp-example.json` | XMPP adapter configuration example          |
+| `examples/canonical-event-example.json`  | Canonical event record                          |
+| `examples/delivery-observation-example.json` | Post-handoff delivery observation           |
+| `examples/delivery-receipt-example.json` | Append-only delivery status record              |
+| `examples/delivery-result-example.json`  | Successful adapter hand-off fact                |
+| `examples/diagnostics-example.json`      | Diagnostics collector output                    |
+| `examples/evidence-bundle-example.json`  | `medre evidence` bundle                         |
+| `examples/inbound-pressure-example.json` | Pre-admission pressure aggregates               |
+| `examples/readiness-report-example.json` | Offline readiness report                        |
+| `examples/routing-config-example.json`   | Route configuration                             |
+| `examples/runtime-snapshot-example.json` | Runtime snapshot                                |
+| `examples/styled-text-example.json`      | Styled text with semantic spans                 |
+
+Native metadata payloads are deliberately not carried here: each adapter
+publishes its native-metadata schema and validated examples in its own
+repository (see the [metadata ownership contract](../spec/metadata.md#3-adapter-owned-native-metadata)).
 
 ## Generation
 

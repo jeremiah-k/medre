@@ -151,9 +151,10 @@ directories use plain descriptive language.
 
 ## Release and development status
 
-MEDRE has published 0.1.0. The [versioning policy](../dev/versioning-policy.md)
-identifies the released schema baseline and review requirements. Development
-continues, but a change to a published contract requires an explicit
+MEDRE's current published release is 0.3.9; the first release was 0.1.0. The
+[versioning policy](../dev/versioning-policy.md) identifies the released schema
+baseline and review requirements. Development continues, but a change to a
+published contract requires an explicit
 compatibility and versioning review. Update relevant schemas, specifications
 and tests together when intentionally changing a contract; published frozen
 artifacts MUST NOT be rewritten to conceal drift.

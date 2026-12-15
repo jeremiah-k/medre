@@ -95,6 +95,42 @@ limitation instead of relabeling synthetic evidence as integration/live proof.
 - Soak: process-isolated repeated real-router lifecycle is available as a manual
   local-integration soak.
 
+### Bitchat
+
+- Synthetic/wrapper: the core compatibility suite starts the real adapter with
+  its bundled fake backend (transport profile).
+- Installed SDK: none — the backend is a bundled or operator-supplied LitChat
+  process, not a Python SDK (transport profile).
+- Hardware: dated two-way public-text qualification of a Witchat snapshot
+  against the stock Android client; LitChat 0.2.0 hardware qualification is
+  pending (`medre-adapter-bitchat` `docs/BACKEND.md` at the manifest pin).
+
+### Discord
+
+- Synthetic/wrapper: SDK-free configuration, addressing, and fake routing
+  contracts (transport profile at the manifest pin).
+- Installed SDK: the pinned hikari client surface (transport profile).
+- External live: independent native peer qualification has not been executed
+  (transport profile).
+
+### IRC
+
+- Synthetic/wrapper: SDK-free configuration and contract behavior plus the
+  pinned pydle surface exercised against the adapter's in-repo fake IRC
+  server; the released-core route lane qualifies both directions against that
+  fake (transport profile at the manifest pin).
+- External live: qualification against a real TLS IRC service with an
+  independent recipient is a release requirement that has not been executed
+  (transport profile).
+
+### Telegram
+
+- Synthetic/wrapper: SDK-free configuration, addressing, and fake routing
+  contracts (transport profile at the manifest pin).
+- Installed SDK: the pinned aiogram client surface (transport profile).
+- External live: independent native peer qualification has not been executed
+  (transport profile).
+
 ## 4. CI policy
 
 The default unit suite MUST exclude `local_integration`, `soak`, `live`,

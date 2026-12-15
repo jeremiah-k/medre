@@ -53,12 +53,20 @@ contracts in the [registration reference](../dev/adapter-registration.md).
 The transport name is the top-level key inside `NativeMetadata.data`; the
 transport object carries its own positive integer `schema_version`.
 
-| Transport  | Canonical path                       | Machine schema                                                                                                                                                   |
-| ---------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Matrix     | `metadata.native.data["matrix"]`     | [`matrix-native-metadata.schema.json`](https://github.com/jeremiah-k/medre-adapter-matrix/blob/main/docs/schemas/matrix-native-metadata.schema.json)             |
-| Meshtastic | `metadata.native.data["meshtastic"]` | [`meshtastic-native-metadata.schema.json`](https://github.com/jeremiah-k/medre-adapter-meshtastic/blob/main/docs/schemas/meshtastic-native-metadata.schema.json) |
-| MeshCore   | `metadata.native.data["meshcore"]`   | [`meshcore-native-metadata.schema.json`](https://github.com/jeremiah-k/medre-adapter-meshcore/blob/main/docs/schemas/meshcore-native-metadata.schema.json)       |
-| LXMF       | `metadata.native.data["lxmf"]`       | [`lxmf-native-metadata.schema.json`](https://github.com/jeremiah-k/medre-adapter-lxmf/blob/main/docs/schemas/lxmf-native-metadata.schema.json)                   |
+| Transport    | Canonical path                        | Machine schema                                                                                                                                                   |
+| ------------ | ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bitchat      | `metadata.native.data["bitchat"]`     | [`bitchat-native-metadata.schema.json`](https://github.com/jeremiah-k/medre-adapter-bitchat/blob/main/docs/schemas/bitchat-native-metadata.schema.json)          |
+| Chatmail     | `metadata.native.data["chatmail"]`    | [`native.schema.json`](https://github.com/jeremiah-k/medre-adapter-chatmail/blob/main/docs/schemas/native.schema.json)                                           |
+| LXMF         | `metadata.native.data["lxmf"]`        | [`lxmf-native-metadata.schema.json`](https://github.com/jeremiah-k/medre-adapter-lxmf/blob/main/docs/schemas/lxmf-native-metadata.schema.json)                   |
+| Matrix       | `metadata.native.data["matrix"]`      | [`matrix-native-metadata.schema.json`](https://github.com/jeremiah-k/medre-adapter-matrix/blob/main/docs/schemas/matrix-native-metadata.schema.json)             |
+| MeshCore     | `metadata.native.data["meshcore"]`    | [`meshcore-native-metadata.schema.json`](https://github.com/jeremiah-k/medre-adapter-meshcore/blob/main/docs/schemas/meshcore-native-metadata.schema.json)       |
+| Meshtastic   | `metadata.native.data["meshtastic"]`  | [`meshtastic-native-metadata.schema.json`](https://github.com/jeremiah-k/medre-adapter-meshtastic/blob/main/docs/schemas/meshtastic-native-metadata.schema.json) |
+| SimpleX Chat | `metadata.native.data["simplexchat"]` | [`native.schema.json`](https://github.com/jeremiah-k/medre-adapter-simplexchat/blob/main/docs/schemas/native.schema.json)                                        |
+| XMPP         | `metadata.native.data["xmpp"]`        | [`native.schema.json`](https://github.com/jeremiah-k/medre-adapter-xmpp/blob/main/docs/schemas/native.schema.json)                                               |
+
+Discord, IRC, and Telegram carry positively versioned native namespaces
+(`discord`, `irc`, `telegram`) without published machine schemas; each adapter
+remains the vocabulary authority for its own namespace.
 
 A current-version projection helper MUST interpret only the schema version it
 implements. Platform detection MAY recognize a positively versioned future

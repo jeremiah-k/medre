@@ -75,7 +75,8 @@ is also exported by `medre.core.rendering`. The legacy `extract_relation_text`
 entry point retains its existing behavior for pinned MMRelay consumers, including
 its package-level export. New renderers MUST use the shared policy APIs. Removing
 the legacy entry point requires migrating and qualifying all declared downstream
-consumers first; migration of the seven adapters alone is insufficient.
+consumers first; migration of the adapters published in
+`.github/adapter-compatibility.json` alone is insufficient.
 Presence events retain their kind-specific user/status description when
 relation context is added.
 

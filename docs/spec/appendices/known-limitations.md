@@ -13,13 +13,16 @@ behaviour.
 
 ## Evidence provenance and scope
 
-Adapter-provenance claims in this index are checked against the **seven
-transport pins recorded in `.github/adapter-compatibility.json`** — that
-manifest is the pin authority — plus the MEDRE core revision that carries this
-appendix. These are repository-relative paths, not files in the MEDRE core
-checkout:
+Adapter-provenance claims in this index are grounded in the **historical
+inspection pass recorded in the table below** — seven adapter repositories plus
+the MEDRE core revision that carries this appendix. The current pin authority is
+`.github/adapter-compatibility.json`, which now publishes eleven adapters; the
+Telegram, Discord, Bitchat, and IRC providers were added after this pass, so the
+entries below do not speak for them. The inspected commits are historical
+revisions, not the current manifest pins. These are repository-relative paths,
+not files in the MEDRE core checkout:
 
-| Repository                  | Inspected commit                           |
+| Repository                  | Inspected commit (historical)              |
 | --------------------------- | ------------------------------------------ |
 | `medre`                     | `094deabe60864f10ebb4f0fc9cf0cf9e995b7e02` |
 | `medre-adapter-matrix`      | `4579d350ae9b70fb8562b3339f5c6e475170acd7` |
@@ -169,7 +172,11 @@ queues; their diagnostics report other operational counters).
   `medre-adapter-xmpp/src/medre/adapters/xmpp/adapter.py`,
   `medre-adapter-chatmail/src/medre/adapters/chatmail/adapter.py`, and
   `medre-adapter-simplexchat/src/medre/adapters/simplexchat/adapter.py`
-  (the corresponding diagnostics do not expose those queue keys).
+  (the corresponding diagnostics do not expose those queue keys). The later
+  Telegram, Discord, Bitchat, and IRC adapters — checked at their current
+  compatibility-manifest pins — expose no equivalent queue-depth surface
+  either; their diagnostics report their own operational counters without the
+  outbound-queue family.
 
 ## 6. LXMF Envelope Relation Fidelity
 

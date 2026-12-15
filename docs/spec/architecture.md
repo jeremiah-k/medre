@@ -156,28 +156,37 @@ bodies, and includes immediately invoked lambda bodies exactly once.
 
 ## 5. Adapter Roles
 
-| Role             | Description                                                               | Examples                          |
-| ---------------- | ------------------------------------------------------------------------- | --------------------------------- |
-| **TRANSPORT**    | Moves data to/from a physical or logical transport layer.                 | Meshtastic, MeshCore, LXMF, MQTT  |
-| **PRESENTATION** | Presents events to human users. Handles formatting, threading, reactions. | Matrix, Discord, Telegram, Web UI |
-| **HYBRID**       | Both transports and presents simultaneously.                              | IRC, XMPP                         |
+| Role             | Description                                                               | Examples                            |
+| ---------------- | ------------------------------------------------------------------------- | ----------------------------------- |
+| **TRANSPORT**    | Moves data to/from a physical or logical transport layer.                 | Meshtastic, MeshCore, LXMF, Bitchat |
+| **PRESENTATION** | Presents events to human users. Handles formatting, threading, reactions. | Matrix, Discord, Telegram, IRC      |
+| **HYBRID**       | Both transports and presents simultaneously.                              | Chatmail, SimpleX Chat, XMPP        |
 
 ## 6. Cross-Transport Comparison
 
-All seven separately installed adapters use the same core contracts. The roles
-below describe their native interface; they do not determine support priority.
-See the [transport profiles](transport-profiles/README.md) for capabilities and
-[delivery lifecycle](delivery-lifecycle.md) for confirmation authority.
+All separately installed adapters selected by `.github/adapter-compatibility.json`
+use the same core contracts. The roles below describe their native interface; they
+do not determine support priority. See the [transport profiles](transport-profiles/README.md)
+for capabilities and [delivery lifecycle](delivery-lifecycle.md) for confirmation
+authority.
 
-| Adapter      | Role         | Conversation address                 | Native handoff boundary                                                            |
-| ------------ | ------------ | ------------------------------------ | ---------------------------------------------------------------------------------- |
-| Matrix       | Presentation | Room ID                              | Homeserver accepts an event; sync readiness is separate.                           |
-| Meshtastic   | Transport    | Channel index                        | SDK radio handoff; packet observations do not prove recipient delivery.            |
-| MeshCore     | Transport    | Channel or configured contact        | SDK companion handoff; radio feedback has its own evidence scope.                  |
-| LXMF         | Transport    | Destination hash                     | Asynchronous SDK submission; later delivery observations retain destination scope. |
-| XMPP         | Hybrid       | Bare room or peer JID                | Local TLS transport write; an own-room echo is correlation evidence.               |
-| Chatmail     | Hybrid       | Profile-local decimal chat ID        | Native local queue, followed by correlated SMTP acceptance feedback.               |
-| SimpleX Chat | Hybrid       | Profile-local group:ID or contact:ID | Native local queue; no recipient confirmation is inferred.                         |
+| Adapter      | Role         | Conversation address                   | Native handoff boundary                                                                                 |
+| ------------ | ------------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Bitchat      | Transport    | One public mesh room (default `#mesh`) | Local BLE handoff to the backend; public broadcast carries no recipient acknowledgement.                |
+| Chatmail     | Hybrid       | Profile-local decimal chat ID          | Native local queue, followed by correlated SMTP acceptance feedback.                                    |
+| Discord      | Presentation | Allowlisted guild channel ID           | Native send acceptance feedback; no recipient delivery or read evidence.                                |
+| IRC          | Presentation | Configured channel                     | Paced `PRIVMSG` write; a correlated server echo carrying a `msgid` upgrades to remote-service evidence. |
+| LXMF         | Transport    | Destination hash                       | Asynchronous SDK submission; later delivery observations retain destination scope.                      |
+| Matrix       | Presentation | Room ID                                | Homeserver accepts an event; sync readiness is separate.                                                |
+| MeshCore     | Transport    | Channel or configured contact          | SDK companion handoff; radio feedback has its own evidence scope.                                       |
+| Meshtastic   | Transport    | Channel index                          | SDK radio handoff; packet observations do not prove recipient delivery.                                 |
+| SimpleX Chat | Hybrid       | Profile-local group:ID or contact:ID   | Native local queue; no recipient confirmation is inferred.                                              |
+| Telegram     | Presentation | Allowlisted chat ID or chat/topic pair | Native send acceptance feedback; no recipient delivery or read evidence.                                |
+| XMPP         | Hybrid       | Bare room or peer JID                  | Local TLS transport write; an own-room echo is correlation evidence.                                    |
+
+The [Session transport profile](transport-profiles/session.md) documents an
+unreleased prototype adapter outside the curated compatibility snapshot; it is
+not part of this comparison.
 
 Payload budgets, encryption policies and relation support belong to each
 adapter's declared capabilities and configuration. Mesh packet budgets are

@@ -324,7 +324,9 @@ def make_room_send_response(event_id: str = "$evt001") -> SimpleNamespace:
     event_id:
         The event ID returned by the homeserver after a successful send.
     """
-    return SimpleNamespace(event_id=event_id, transport_response=None)
+    return SimpleNamespace(
+        event_id=event_id, transport_response=SimpleNamespace(status=200)
+    )
 
 
 def make_room_send_error(message: str = "Failed to send") -> object:

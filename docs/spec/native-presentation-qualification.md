@@ -37,7 +37,8 @@ independent Slixmpp peer's actual XML stanza, and compare its source claims and
 scoped references with authored expectations and canonical ingress evidence.
 Retained-evidence analysis MUST reject missing or substituted context when it
 was explicitly required. Existing baseline-v1 fixtures remain regression evidence;
-this opt-in property MUST NOT require re-running the seven-platform baseline.
+this opt-in property MUST NOT require re-running the whole baseline-v1
+platform set.
 
 The report's `bridge_context_expectations` map MUST contain only selected adapter
 IDs and boolean values, as described in

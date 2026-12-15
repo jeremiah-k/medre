@@ -102,8 +102,9 @@ selected `--config` and use the same configured inventory and resolved paths.
 Display bounds exist to keep the banner compact and to bound malformed input,
 never to truncate an honest record silently. Core displays at most ten rows
 (flood prevention: rows are the visual unit, per-row fact packing already
-bounds density, and ten packed rows keep a worst-case seven-adapter banner
-readable) and packs at most eight accepted facts per row (line packing:
+bounds density, and ten packed rows keep each adapter block readable, so the
+consolidated banner stays readable across the adapters published in
+`.github/adapter-compatibility.json`) and packs at most eight accepted facts per row (line packing:
 adapters spread more facts across rows instead of overloading one line).
 Omitted source rows beyond the first ten are counted by the `… +N more`
 marker, including rows whose facts were not examined. The count saturates at
