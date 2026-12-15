@@ -123,10 +123,6 @@ def test_operator_sdk_commands_use_the_installed_tool_environment() -> None:
     assert '"$(uv tool dir)/medre/bin/meshtastic"' in install
     assert "medre/Scripts/python.exe" in install
     assert "medre/Scripts/meshtastic.exe" in install
-    assert '"$(uv tool dir)/medre/bin/python"' in _doc("transport-setup/meshcore.md")
-    assert '"$(uv tool dir)/medre/bin/meshtastic"' in _doc(
-        "transport-setup/meshtastic.md"
-    )
 
 
 def test_rejected_store_reset_points_to_wal_safe_backup() -> None:

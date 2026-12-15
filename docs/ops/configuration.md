@@ -451,7 +451,8 @@ Install `xmpp` and configure `jid`, `rooms`, `peers`, and `nickname` for a
 dedicated account. Supply `password` through
 `MEDRE_ADAPTER__<TOKEN>__PASSWORD`. Room and peer allowlists use exact bare JIDs;
 optional `host` and `port` overrides are supplied together. See the
-[XMPP setup guide](transport-setup/xmpp.md) and
+[XMPP setup guide](https://github.com/jeremiah-k/medre-adapter-xmpp/blob/main/docs/setup.md)
+and
 [profile](../spec/transport-profiles/xmpp.md) for native connection and field
 semantics. Routes use the allowed room or contact JID as a channel string.
 
@@ -461,7 +462,9 @@ Install `chatmail` and provision the dedicated profile explicitly through
 `medre adapter chatmail`. Configure `account_id` and integer `chats` from that
 profile's accepted conversations. `accounts_dir` and `state_dir` can override
 per-instance defaults. Routes use decimal channel strings, such as `"12"`.
-See the [Chatmail setup guide](transport-setup/chatmail.md) and
+See the
+[Chatmail setup guide](https://github.com/jeremiah-k/medre-adapter-chatmail/blob/main/docs/setup.md)
+and
 [profile](../spec/transport-profiles/chatmail.md) for preparation, recovery,
 private state, and native delivery boundaries.
 
@@ -472,7 +475,9 @@ dedicated profile and inspect active groups/contacts. Configure `user_id` and
 string `chats`, such as `[group:7, contact:3]`. Profile path overrides use
 `database_prefix`; an encrypted profile's key can be supplied through
 `MEDRE_ADAPTER__<TOKEN>__DATABASE_KEY`. Routes use the exact allowlisted string.
-See the [SimpleX Chat setup guide](transport-setup/simplexchat.md) and
+See the
+[SimpleX Chat setup guide](https://github.com/jeremiah-k/medre-adapter-simplexchat/blob/main/docs/setup.md)
+and
 [profile](../spec/transport-profiles/simplexchat.md) for ownership and startup
 budget considerations.
 

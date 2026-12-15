@@ -52,7 +52,7 @@ encrypted room, keep the default `encryption_mode: e2ee_required` and confirm
 that **both** bridges have working device identity, room keys, and permissions; selecting
 the setting does not prove either bridge can decrypt. For a deliberately
 unencrypted room, use the separate plaintext procedure in the
-[Matrix setup guide](transport-setup/matrix.md).
+[Matrix setup guide](https://github.com/jeremiah-k/medre-adapter-matrix/blob/main/docs/setup.md).
 Connect the room to your other transports with
 [guided configuration](guided-configuration.md) as for any other route.
 
@@ -193,10 +193,10 @@ databases between applications — move only the signing file.
 
 ## Reference
 
-- [Matrix setup guide](transport-setup/matrix.md) — the adapter this page
-  configures
-- [Meshtastic setup guide](transport-setup/meshtastic.md) — MEDRE's own radio
-  side, for deployments where MEDRE owns a mesh
+- [Matrix setup guide](https://github.com/jeremiah-k/medre-adapter-matrix/blob/main/docs/setup.md)
+  — the adapter this page configures
+- [Meshtastic setup guide](https://github.com/jeremiah-k/medre-adapter-meshtastic/blob/main/docs/setup.md)
+  — MEDRE's own radio side, for deployments where MEDRE owns a mesh
 - [Relay attribution and sender claims](../spec/relay-attribution.md) and
   [Matrix event shape, section 6](../spec/matrix-event-shape.md) — the
   envelope and the untrusted-claim boundary

@@ -48,8 +48,9 @@ applies to all transports equally.
 Two refinements keep this matrix honest. First, MeshCore and LXMF also run
 a deterministic local-integration tier — the pinned real SDK against a
 local loopback endpoint, exercised in CI
-([live-validation/meshcore.md](../dev/live-validation/meshcore.md),
-[live-validation/lxmf.md](../dev/live-validation/lxmf.md)). It proves SDK framing
+([MeshCore](https://github.com/jeremiah-k/medre-adapter-meshcore/blob/main/docs/dev/live-validation.md),
+[LXMF](https://github.com/jeremiah-k/medre-adapter-lxmf/blob/main/docs/dev/live-validation.md)).
+It proves SDK framing
 and adapter behavior, not RF propagation or external-peer reachability.
 Second, the matrix records current-tree claims only. Dated records of past
 runs, such as the MeshCore Bluetooth bridge of June 2026 and the Meshtastic
@@ -1007,8 +1008,8 @@ Four finding kinds extend the convergence diagnostics for recovery-specific anom
 
 - [recovery-and-replay.md](recovery-and-replay.md) — crash recovery, orphan detection, replay modes
 - [troubleshooting.md](troubleshooting.md) — failure drill interpretation, routing diagnostics
-- [transport-setup/matrix.md](transport-setup/matrix.md) — Matrix adapter setup and validation
-- [transport-setup/meshtastic.md](transport-setup/meshtastic.md) — Meshtastic adapter setup and validation
+- [Matrix adapter setup](https://github.com/jeremiah-k/medre-adapter-matrix/blob/main/docs/setup.md) and validation
+- [Meshtastic adapter setup](https://github.com/jeremiah-k/medre-adapter-meshtastic/blob/main/docs/setup.md) and validation
 
 ### Optional process status heartbeat
 

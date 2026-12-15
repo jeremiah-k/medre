@@ -63,8 +63,10 @@ If working in a Git project, ignore `matrix.yaml`,
 `connections.yaml`, and `bridge.yaml` **before** running these commands
 (see [locked deployment](install.md#locked-deployment)).
 
-Use the [Matrix setup guide](transport-setup/matrix.md) to prepare the bot account
-and join the room. Use the [Meshtastic setup guide](transport-setup/meshtastic.md)
+Use the
+[Matrix setup guide](https://github.com/jeremiah-k/medre-adapter-matrix/blob/main/docs/setup.md)
+to prepare the bot account and join the room. Use the
+[Meshtastic setup guide](https://github.com/jeremiah-k/medre-adapter-meshtastic/blob/main/docs/setup.md)
 to choose the radio connection and channel.
 
 ## 4. Choose which conversations to connect

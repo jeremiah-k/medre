@@ -90,8 +90,11 @@ matrix expectations. On a different bench, adapt the matrix expectations to
 the actual peer labels before claiming its rendering and provenance results.
 Do not rename device owners merely to satisfy an assertion.
 
-See the transport pages for [Meshtastic](meshtastic.md),
-[MeshCore](meshcore.md), [LXMF](lxmf.md), and [Matrix](matrix.md) setup.
+See the adapter-hosted live-validation pages for
+[Meshtastic](https://github.com/jeremiah-k/medre-adapter-meshtastic/blob/main/docs/dev/live-validation.md),
+[MeshCore](https://github.com/jeremiah-k/medre-adapter-meshcore/blob/main/docs/dev/live-validation.md),
+[LXMF](https://github.com/jeremiah-k/medre-adapter-lxmf/blob/main/docs/dev/live-validation.md),
+and [Matrix](https://github.com/jeremiah-k/medre-adapter-matrix/blob/main/docs/dev/live-validation.md).
 
 ## Keep Evidence for Every Iteration
 

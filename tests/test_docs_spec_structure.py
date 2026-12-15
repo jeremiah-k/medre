@@ -298,31 +298,12 @@ class TestChangesStructure:
 
 
 class TestOpsSubdirectories:
-    """Required files in ops/ subdirectories must exist."""
+    """Required directories under ops/ and dev/ must exist.
 
-    TRANSPORT_SETUP_FILES = [
-        "matrix.md",
-        "meshtastic.md",
-        "meshcore.md",
-        "lxmf.md",
-    ]
-
-    LIVE_VALIDATION_FILES = [
-        "matrix.md",
-        "meshtastic.md",
-        "meshcore.md",
-        "lxmf.md",
-    ]
-
-    @pytest.mark.parametrize(
-        "filename",
-        TRANSPORT_SETUP_FILES,
-        ids=lambda f: f,
-    )
-    def test_transport_setup_file_exists(self, filename: str) -> None:
-        """Transport setup file must exist at docs/ops/transport-setup/<name>."""
-        path = OPS_DIR / "transport-setup" / filename
-        _check_exists(path, f"transport-setup file '{filename}'")
+    Per-adapter setup guides, per-transport internals pages, and
+    per-transport live-validation pages are owned by the adapter
+    repositories; core keeps only the index pages.
+    """
 
     def test_transport_setup_directory_exists(self) -> None:
         """docs/ops/transport-setup/ directory must exist."""
@@ -331,6 +312,13 @@ class TestOpsSubdirectories:
             ts_dir.is_dir()
         ), f"Required directory missing: {ts_dir.relative_to(_ROOT)}"
 
+    def test_transport_setup_index_exists(self) -> None:
+        """docs/ops/transport-setup/README.md index must exist."""
+        _check_exists(
+            OPS_DIR / "transport-setup" / "README.md",
+            "transport setup index",
+        )
+
     def test_live_validation_directory_exists(self) -> None:
         """docs/ops/live-validation/ directory must exist."""
         lv_dir = OPS_DIR / "live-validation"
@@ -338,16 +326,12 @@ class TestOpsSubdirectories:
             lv_dir.is_dir()
         ), f"Required directory missing: {lv_dir.relative_to(_ROOT)}"
 
-    @pytest.mark.parametrize(
-        "filename",
-        LIVE_VALIDATION_FILES,
-        ids=lambda f: f,
-    )
-    def test_live_validation_file_exists(self, filename: str) -> None:
-        """Per-transport smoke page must exist at
-        docs/dev/live-validation/<name>."""
-        path = DEV_DIR / "live-validation" / filename
-        _check_exists(path, f"live-validation file '{filename}'")
+    def test_dev_transport_internals_index_exists(self) -> None:
+        """docs/dev/transport-internals/README.md index must exist."""
+        _check_exists(
+            DEV_DIR / "transport-internals" / "README.md",
+            "transport internals index",
+        )
 
 
 # ===========================================================================
