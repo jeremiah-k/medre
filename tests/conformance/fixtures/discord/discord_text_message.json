@@ -1,0 +1,38 @@
+{
+  "fixture_version": 1,
+  "name": "discord_text_message",
+  "adapter": "discord",
+  "description": "Ordinary text message from an allowlisted guild text channel.",
+  "native_input": {
+    "channel": "111222333444555666",
+    "message_id": "222333444555666777",
+    "text": "Hello from Discord",
+    "timestamp": "2026-12-14T12:34:56+00:00",
+    "guild_id": "555666777888999000",
+    "author_id": "999888777666555444",
+    "author_name": "Grace Hopper"
+  },
+  "decode_context": {},
+  "expected": {
+    "event_kind": "message.text",
+    "source_adapter": "discord_conf",
+    "source_transport_id": "discord",
+    "source_channel_id": "111222333444555666",
+    "source_native_ref": {
+      "adapter": "discord_conf",
+      "native_channel_id": "111222333444555666",
+      "native_message_id": "222333444555666777"
+    },
+    "payload_shape": {
+      "text": "Hello from Discord"
+    },
+    "relations_count": 0,
+    "metadata_has_native": true,
+    "expected_metadata": {
+      "schema_version": 1,
+      "guild_id": "555666777888999000",
+      "author_id": "999888777666555444",
+      "author_name": "Grace Hopper"
+    }
+  }
+}

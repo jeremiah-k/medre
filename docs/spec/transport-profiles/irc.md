@@ -147,11 +147,95 @@ catch-up stay outside this release.
 
 ## Status and qualification limits
 
-The adapter package is unreleased: its distribution is not on any package
-index, and no `medre adapters install` alias exists for it yet. Install it
-from its repository checkout alongside core. The adapter's owned suites cover
-SDK-free configuration and contract behavior plus the pinned pydle 1.2.0
-surface against the adapter's in-repo fake IRC server, and the released-core
-route lane qualifies both directions against that fake. Qualification against
-a real TLS IRC service with an independent recipient is a release requirement
-that has not been executed.
+The adapter package is published as `medre-adapter-irc` 0.3.1 on the package
+index, and `medre adapters install irc` resolves it like the other adapters.
+The adapter's owned suites cover SDK-free configuration and contract behavior
+plus the pinned pydle 1.2.0 surface against the adapter's in-repo fake IRC
+server, and the released-core route lane qualifies both directions against
+that fake. Qualification against a real TLS IRC service with an independent
+recipient is a release requirement that has not been executed.
+
+## Contract floor
+
+These requirements apply to every MEDRE deployment bridging IRC; they pin
+admission, suppression, identity, and evidence behavior exactly as the
+adapter implements it.
+
+### Native admission
+
+- Only channel `PRIVMSG` facts whose target folds (RFC 1459) onto exactly
+  one configured channel and whose channel the adapter has joined are
+  admitted; private messages and unjoined or unconfigured targets never
+  become canonical events.
+- Own lines and CTCP payloads (including `ACTION`) are filtered before the
+  bounded ingress queue and re-checked at the admission boundary; they
+  never consume queue capacity, and the bridge never relays its own lines
+  back.
+- A present but unusable `server-time` tag is counted in diagnostics while
+  the line is admitted on the session clock.
+- Admission is durable through the bounded queue, which drops with a
+  counted warning instead of applying backpressure to the socket. The
+  native identity (adapter, channel, message ID) is the durable
+  idempotency key: a replayed identity is dropped and counted, never
+  admitted twice.
+
+### Startup suppression
+
+- A server-timestamped fact whose timestamp predates the adapter's start —
+  for example pre-start channel history the server replays around
+  registration — is durably suppressed rather than routed: it is recorded
+  with `history` provenance and a suppressed work status, and it MUST NOT
+  reach routing.
+- A replayed line is dropped and counted when it carries a server `msgid`
+  or when the same wire line recurs under a usable server timestamp, which
+  derives a deterministic identity from the channel, nick, text, and
+  timestamp. Without either fact the adapter allocates a fresh identity, so
+  replay deduplication is not guaranteed. Backlogged native facts MUST NOT
+  bypass admission or be replayed outside it.
+
+### Destination and relation identity
+
+- A routable destination is exactly one configured channel spelling;
+  configuration refuses two entries that fold to the same identity, and an
+  outbound write keeps the configured spelling of the matched channel, so
+  an aliased twin channel can only supply inbound text under the
+  configured channel's identity.
+- The canonical event's `source_channel_id` is the configured spelling, and
+  `source_native_ref` carries that channel and the line's native message
+  identity — the server `msgid` when present — with no thread identity; the
+  adapter never reconstructs a destination from visible text or prefix
+  parsing.
+- Replies, reactions, edits, deletes, attachments, and typing are
+  capability-gated off (`"unsupported"` or `false`), and admitted text
+  events carry zero relations. Delivery is gated per destination: an
+  unjoined configured channel is refused transiently while joined channels
+  keep relaying.
+
+### Cancellation, retry, and uncertain outcomes
+
+- Cancellation is cooperative and bounded: lifecycle stop runs under its
+  stop timeout, a pace slot plus write under `send_timeout_seconds`, and
+  the echo wait under `echo_window_seconds`.
+- A correlated server echo carrying a `msgid` upgrades the handoff to
+  `remote_service` with that `msgid`; a matched echo without a `msgid`, or
+  an echo window that expires on a live connection, reports
+  `local_transport` with a note that recipient delivery is unconfirmed; a
+  socket loss before any correlated echo reports a transient failure so
+  core retries a line the server may have missed.
+- A send cancelled after the transport write reports an exact-attempt
+  checkpoint carrying whatever echo evidence was observed — a correlated
+  `msgid` when present, local-transport evidence otherwise — and re-raises
+  the cancellation; an observed write MUST NOT be represented as definitely
+  unsent, and no outcome is replayed blind.
+- The adapter never invents a native identity: only a correlated echo
+  yields a native message ID.
+
+### Evidence ceiling
+
+- `remote_service` means the server echoed the write with a `msgid`;
+  `local_transport` means only that the write reached the transport.
+  Neither level reports recipient delivery, per-recipient read state, or
+  channel history, and the adapter states unconfirmed recipient delivery
+  whenever the echo carries no `msgid`. Evidence beyond this tier — a real
+  TLS IRC service with an independent recipient — stays outside the
+  exercised evidence.
