@@ -1,0 +1,73 @@
+{
+  "fixture_version": 1,
+  "name": "lxmf_reply_envelope",
+  "adapter": "lxmf",
+  "description": "LXMF text packet carrying a MEDRE fields envelope with one reply relation referencing the origin transport's native target.",
+  "native_input": {
+    "source_hash": "efefefefefefefefefefefefefefefef",
+    "destination_hash": "00ab00ab00ab00ab00ab00ab00ab00ab",
+    "message_id": "9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc",
+    "timestamp": 1700000100.0,
+    "title": "",
+    "content": "Reply carried over LXMF",
+    "fields": {
+      "253": {
+        "medre": {
+          "schema_version": 1,
+          "event_id": "evt-conf-reply-001",
+          "source_adapter": "matrix_conf",
+          "source_transport_id": "@alice:example.com",
+          "source_channel_id": "!room_conf:example.com",
+          "lineage": [],
+          "relations": [
+            {
+              "relation_type": "reply",
+              "target_event_id": "evt-conf-reply-target",
+              "target_native_ref": {
+                "adapter": "matrix_conf",
+                "native_channel_id": "!room_conf:example.com",
+                "native_message_id": "$evt_conf_reply_target"
+              },
+              "key": null,
+              "fallback_text": "replying across transports"
+            }
+          ],
+          "metadata_keys": []
+        }
+      }
+    },
+    "signature_validated": true
+  },
+  "decode_context": {},
+  "expected": {
+    "event_kind": "message.created",
+    "source_adapter": "lxmf_conf",
+    "source_transport_id": "efefefefefefefefefefefefefefefef",
+    "source_channel_id": "efefefefefefefefefefefefefefefef",
+    "source_native_ref": {
+      "adapter": "lxmf_conf",
+      "native_channel_id": null,
+      "native_message_id": "9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc"
+    },
+    "payload_shape": {
+      "body": "Reply carried over LXMF",
+      "portnum": "lxmf"
+    },
+    "relations_count": 1,
+    "first_relation": {
+      "relation_type": "reply",
+      "target_native_ref": {
+        "adapter": "matrix_conf",
+        "native_channel_id": "!room_conf:example.com",
+        "native_message_id": "$evt_conf_reply_target"
+      }
+    },
+    "metadata_has_native": true,
+    "expected_metadata": {
+      "source_hash": "efefefefefefefefefefefefefefefef",
+      "destination_hash": "00ab00ab00ab00ab00ab00ab00ab00ab",
+      "message_id": "9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc9abc",
+      "has_fields": true
+    }
+  }
+}

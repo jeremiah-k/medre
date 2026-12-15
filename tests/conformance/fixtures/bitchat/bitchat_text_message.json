@@ -1,0 +1,46 @@
+{
+  "fixture_version": 1,
+  "name": "bitchat_text_message",
+  "adapter": "bitchat",
+  "description": "Live public mesh text frame from the Witchat headless backend on the single public room, no relations.",
+  "native_input": {
+    "v": 1,
+    "type": "message",
+    "key": "bitchat.pub.v1:a1b2c3d4e5f67890:1700000000000:36727e5a4b5e9df4da69bfa8c1b5c82cf45e7245d40748c30a0108028de0552e",
+    "peer_id": "a1b2c3d4e5f67890",
+    "display_name": "alice",
+    "timestamp_ms": 1700000000000,
+    "text": "Hello from bitchat",
+    "provenance": "live",
+    "verified": null,
+    "ingress": "ble",
+    "hops_left": 3
+  },
+  "decode_context": {
+    "own_peer_id": "0f0e0d0c0b0a0908"
+  },
+  "expected": {
+    "event_kind": "message.created",
+    "source_adapter": "bitchat_conf",
+    "source_transport_id": "a1b2c3d4e5f67890",
+    "source_channel_id": "#mesh",
+    "source_native_ref": {
+      "adapter": "bitchat_conf",
+      "native_channel_id": "#mesh",
+      "native_message_id": "bitchat.pub.v1:a1b2c3d4e5f67890:1700000000000:36727e5a4b5e9df4da69bfa8c1b5c82cf45e7245d40748c30a0108028de0552e"
+    },
+    "payload_shape": {
+      "body": "Hello from bitchat"
+    },
+    "relations_count": 0,
+    "metadata_has_native": true,
+    "expected_metadata": {
+      "key": "bitchat.pub.v1:a1b2c3d4e5f67890:1700000000000:36727e5a4b5e9df4da69bfa8c1b5c82cf45e7245d40748c30a0108028de0552e",
+      "peer_id": "a1b2c3d4e5f67890",
+      "timestamp_ms": 1700000000000,
+      "provenance": "live",
+      "channel": "#mesh",
+      "display_name": "alice"
+    }
+  }
+}

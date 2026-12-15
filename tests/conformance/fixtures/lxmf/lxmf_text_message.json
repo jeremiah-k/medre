@@ -1,0 +1,40 @@
+{
+  "fixture_version": 1,
+  "name": "lxmf_text_message",
+  "adapter": "lxmf",
+  "description": "Plain LXMF text packet from a peer destination with no fields envelope, no relations.",
+  "native_input": {
+    "source_hash": "abababababababababababababababab",
+    "destination_hash": "00ab00ab00ab00ab00ab00ab00ab00ab",
+    "message_id": "cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12",
+    "timestamp": 1700000000.0,
+    "title": "",
+    "content": "Hello from LXMF",
+    "fields": {},
+    "signature_validated": true
+  },
+  "decode_context": {},
+  "expected": {
+    "event_kind": "message.created",
+    "source_adapter": "lxmf_conf",
+    "source_transport_id": "abababababababababababababababab",
+    "source_channel_id": "abababababababababababababababab",
+    "source_native_ref": {
+      "adapter": "lxmf_conf",
+      "native_channel_id": null,
+      "native_message_id": "cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12"
+    },
+    "payload_shape": {
+      "body": "Hello from LXMF",
+      "portnum": "lxmf"
+    },
+    "relations_count": 0,
+    "metadata_has_native": true,
+    "expected_metadata": {
+      "source_hash": "abababababababababababababababab",
+      "destination_hash": "00ab00ab00ab00ab00ab00ab00ab00ab",
+      "message_id": "cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12cd12",
+      "has_fields": false
+    }
+  }
+}

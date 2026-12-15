@@ -1,0 +1,39 @@
+{
+  "fixture_version": 1,
+  "name": "meshcore_text_message",
+  "adapter": "meshcore",
+  "description": "MeshCore group channel text with the firmware sender-name prefix, decoded through the derived mc1- identity, no relations.",
+  "native_input": {
+    "text": "Alice: hello from meshcore",
+    "channel_idx": 0,
+    "sender_timestamp": 1700000000,
+    "type": "CHAN",
+    "txt_type": 0,
+    "pubkey_prefix": "a1b2c3d4e5f6"
+  },
+  "decode_context": {},
+  "expected": {
+    "event_kind": "message.created",
+    "source_adapter": "meshcore_conf",
+    "source_transport_id": "a1b2c3d4e5f6",
+    "source_channel_id": "0",
+    "source_native_ref": {
+      "adapter": "meshcore_conf",
+      "native_channel_id": "0",
+      "native_message_id": "mc1-9925200939899a9276b2b97bb45a00759cff8dc87812b9010fddff2e125275a9"
+    },
+    "payload_shape": {
+      "body": "hello from meshcore"
+    },
+    "relations_count": 0,
+    "metadata_has_native": true,
+    "expected_metadata": {
+      "packet_id": 1700000000,
+      "pubkey_prefix": "a1b2c3d4e5f6",
+      "channel": 0,
+      "is_direct_message": false,
+      "contact_label": "Alice",
+      "wire_text": "Alice: hello from meshcore"
+    }
+  }
+}
