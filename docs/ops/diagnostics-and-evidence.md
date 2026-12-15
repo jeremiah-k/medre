@@ -28,34 +28,45 @@ Do not treat Docker evidence as equivalent to live service or hardware evidence.
 
 Storage-only evidence (receipts and outbox rows in SQLite) records what the runtime observed and stored. Stored data alone does not constitute live service or hardware validation.
 
-## Transport Evidence Matrix
+## Transport Evidence Coverage
 
-| Adapter    | Synthetic | Conformance | Adapter-wrapper |  Docker  |       Live service       |  Hardware   |
-| ---------- | :-------: | :---------: | :-------------: | :------: | :----------------------: | :---------: |
-| Matrix     |  proven   |   proven    |     proven      |  proven  |       not claimed        | not claimed |
-| Meshtastic |  proven   |   proven    |     proven      |  proven  | unconfirmed (2nd client) | not claimed |
-| MeshCore   |  proven   |   proven    |     proven      | no setup |       not claimed        | not claimed |
-| LXMF       |  proven   |   proven    |     proven      | no setup |       not claimed        | not claimed |
+Core does not publish a per-transport, per-tier evidence matrix. Released
+adapters outnumber the transports core can exercise in its own suites, so a
+core-owned matrix would either go stale or claim coverage core cannot check.
+Each adapter repository owns the evidence claims for its transport and records
+them against the six-level ladder above; the normative capability surface for
+every transport lives in the
+[transport profiles](../spec/transport-profiles/README.md).
 
-The table above is the authoritative per-transport, per-tier evidence matrix for
-the current tree. "not claimed" means no evidence at that tier has been recorded
-for the current tree. Docker validation demonstrates SDK/container integration.
-Docker validation is not live_service evidence. Docker validation is not hardware
-evidence. Conformance tests validate pipeline behavioral contracts using
-deterministic fixtures and real codec implementations. Conformance evidence
-applies to all transports equally.
+Per-transport evidence lives in three places:
 
-Two refinements keep this matrix honest. First, MeshCore and LXMF also run
-a deterministic local-integration tier — the pinned real SDK against a
-local loopback endpoint, exercised in CI
-([MeshCore](https://github.com/jeremiah-k/medre-adapter-meshcore/blob/main/docs/dev/live-validation.md),
-[LXMF](https://github.com/jeremiah-k/medre-adapter-lxmf/blob/main/docs/dev/live-validation.md)).
+- The adapter's live-validation documentation, for example
+  [Matrix](https://github.com/jeremiah-k/medre-adapter-matrix/blob/main/docs/dev/live-validation.md),
+  which states what that adapter has proven at each tier and what remains
+  unproven.
+- The adapter's conformance and integration suites in its repository, which
+  pin the behavioral contracts behind those claims.
+- Core's [native evidence index](../dev/native-evidence-index.json), which
+  records dated native qualification runs with exact source revisions.
+
+Tier boundaries stay the same regardless of transport. Docker validation
+demonstrates SDK/container integration. Docker validation is not live-service
+evidence. Docker validation is not hardware evidence. Conformance tests
+validate pipeline behavioral contracts using deterministic fixtures and real
+codec implementations, and the resulting conformance evidence applies to all
+transports equally.
+
+Two refinements keep adapter claims honest. First, adapters run a
+deterministic local-integration tier — the pinned real SDK against a local
+loopback endpoint, exercised in CI (see each adapter's live-validation page,
+such as [MeshCore](https://github.com/jeremiah-k/medre-adapter-meshcore/blob/main/docs/dev/live-validation.md)
+and [LXMF](https://github.com/jeremiah-k/medre-adapter-lxmf/blob/main/docs/dev/live-validation.md)).
 It proves SDK framing
 and adapter behavior, not RF propagation or external-peer reachability.
-Second, the matrix records current-tree claims only. Dated records of past
+Second, evidence records are current-tree claims only. Dated records of past
 runs, such as the MeshCore Bluetooth bridge of June 2026 and the Meshtastic
-serial capture of May 2026, live on the transport's live-validation page or
-in the repository history, and are not re-claimed here.
+serial capture of May 2026, live in the adapter repositories and repository
+history, and are not re-claimed as current proof.
 
 ## Quick Bundle Collection
 
@@ -757,7 +768,7 @@ proves hardware interaction; it does not prove the Matrix integration.
 
 No Matrix transport beyond Docker localhost has been validated. No Meshtastic,
 MeshCore, or LXMF hardware validation is claimed for the current tree — the dated
-historical records on the live-validation pages are history, not current proof.
+historical records in the adapter repositories are history, not current proof.
 See "What Remains Unproven" below for the complete list.
 
 ## What Remains Unproven
@@ -769,7 +780,7 @@ See "What Remains Unproven" below for the complete list.
 | Final delivery ACK / remote receipt            | Not proven | Radio is fire-and-forget; Matrix is server-level only                                                                                                                                       |
 | Replay deduplication                           | Not proven | Replay produces duplicates by design                                                                                                                                                        |
 | Active restart / supervision                   | Not proven | No per-adapter restart, no auto-remediation                                                                                                                                                 |
-| Background health polling                      | Not proven | Manual `--refresh-health` only                                                                                                                                                              |
+| Background health polling                      | Not proven | Manual `--refresh-health` only; the `--status-file` heartbeat republishes the last observation and does not poll adapters                                                                   |
 | Sustained throughput                           | Not proven | All tests are smoke tests, not load tests                                                                                                                                                   |
 | Network resilience / reconnection              | Not proven | No live failure/reconnect test                                                                                                                                                              |
 | Cross-instance loop prevention                 | Not proven | Loop prevention is local-process only                                                                                                                                                       |
@@ -1021,7 +1032,10 @@ startup. The output is initialized after configuration loading and must not
 coincide with the config, shutdown snapshot or configured SQLite database.
 An abrupt termination leaves the last observation, which consumers must age
 out (a suggested maximum age is 30 seconds). File publication failure after
-startup does not stop message routing.
+startup does not stop message routing. The five-second heartbeat cadence is
+not a health-polling cadence: adapter health is sampled at startup and during
+explicit `--refresh-health` runs, and the heartbeat republishes the last
+observation between samples.
 
 The `medre.runtime-status.v1` document contains `run_id`, `process_id`, Unix `updated_at`,
 `phase` (`starting`, `running`, `stopping`, `stopped`, `failed`),

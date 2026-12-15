@@ -4,8 +4,8 @@ What a `sent` receipt means depends on the transport that accepted the handoff.
 This page is the operator reference for per-transport delivery guarantees and
 receipt interpretation. Normative per-transport behavior lives in
 [the transport profiles](../spec/transport-profiles/README.md); the
-[transport evidence matrix](diagnostics-and-evidence.md#transport-evidence-matrix)
-records what has been validated for the current tree.
+[transport evidence coverage](diagnostics-and-evidence.md#transport-evidence-coverage)
+names where each adapter records what has been validated for the current tree.
 
 ## Per-Transport Delivery Semantics
 
