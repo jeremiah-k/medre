@@ -273,7 +273,8 @@ requires no new shape-validation code:
    real core ingress boundary with an isolated SQLite store. It checks
    live and suppressed-history admission, exact native correlation,
    content-free inspection versus owner-authorized reads, duplicate
-   admission after reopen (including a regenerated canonical identity),
+   admission after reopen (including a regenerated canonical identity with
+   differing content that MUST NOT replace first-admitted content),
    and work claim and completion without reopening suppressed history.
    This establishes core storage behavior for the fixture, not native
    cursor settlement or provider-level startup classification.
