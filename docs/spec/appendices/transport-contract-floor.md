@@ -186,8 +186,9 @@ The floor reduces to five obligations every provider shares:
 ## 7. Per-provider matrix
 
 The matrix records the documented current behavior per provider at the
-pinned compatibility revisions, including known gaps. It is factual, not aspirational; cells name
-mechanisms, not qualified hardware or service outcomes. The
+pinned compatibility revisions, including known gaps. It is factual, not
+aspirational; cells name mechanisms, not qualified hardware or service
+outcomes. The
 [Session prototype](../transport-profiles/session.md) is unpublished and
 provisional, sits outside the curated compatibility manifest, and carries no
 release commitment.
