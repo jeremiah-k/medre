@@ -17,7 +17,7 @@
     "topic_rooms": false,
     "mesh_routing": false,
     "priority_delivery": false,
-    "max_text_bytes": 440,
+    "max_text_bytes": 400,
     "max_text_chars": null,
     "threads": "unsupported",
     "typing": false

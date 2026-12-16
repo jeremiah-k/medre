@@ -12,8 +12,11 @@ version identities a release touches.
 ### Version and tag agree
 
 `pyproject.toml` is the authority for the distribution version. The release
-tag must equal `project.version` exactly (PEP 440, no `v` prefix), and the
-Helm chart's `appVersion` must equal the same version in every release: the
+tag must encode `project.version` exactly — a public PEP 440 version in the
+project's three-component namespace: a release segment with optional
+`a`/`b`/`rc` pre-release, `.post`, or `.dev` suffixes, optionally prefixed
+by `v` on the tag; local versions are refused — and
+the Helm chart's `appVersion` must equal the same version in every release: the
 publishing workflows validate the tag against both files and fail the
 release on a mismatch, and the chart parity suite pins the equality in CI.
 A release-prep change that bumps `project.version` therefore bumps

@@ -23,7 +23,8 @@ one runtime can own a gateway radio at a time.
 
 Copy [the development profile](fixtures/docker-dev.example.yaml) outside the
 repository and replace its paths. This is the ordinary MEDRE development profile
-format, with all seven adapters selected as explicit editable candidates.
+format, with the campaign's seven adapters selected as explicit editable
+candidates.
 Select the MMRelay candidate separately:
 
 ```console

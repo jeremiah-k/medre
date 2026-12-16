@@ -5,8 +5,10 @@ Product path (daily bridge operation)::
     medre run [--config PATH]           Start the MEDRE runtime
     medre config check [--config]       Validate config file
     medre routes validate [--config]    Validate route configuration
-    medre diagnostics [--config]        Print runtime snapshot JSON (no server)
-    medre diagnostics --refresh-health  Start runtime, refresh health, print snapshot
+    medre diagnostics [--config]        Print a diagnostics summary (human format;
+                                        --format json for the machine snapshot)
+    medre diagnostics --refresh-health  Start a short-lived runtime, refresh health,
+                                        print the summary, and exit
     medre inspect event <ID> --storage-path PATH   Primary read-only event investigation
     medre inspect event <ID> --storage-path PATH --timeline   With chronological timeline
     medre inspect event <ID> --storage-path PATH --evidence   With per-event evidence bundle

@@ -52,7 +52,7 @@ single readiness line:
 2026-10-18T20:00:01-0500 [INFO] medre:   Limits:  max_inflight_deliveries=100, max_inflight_replay_events=100, drain_timeout=10s
 2026-10-18T20:00:01-0500 [INFO] medre:
 2026-10-18T20:00:01-0500 [INFO] medre: matrix.matrix      ready  312ms
-2026-10-18T20:00:01-0500 [INFO] medre:   user id @bot:example.com · device id <device>
+2026-10-18T20:00:01-0500 [INFO] medre:   user id @bot:example.com · device <device>
 2026-10-18T20:00:01-0500 [INFO] medre: meshtastic.radio   ready  145ms
 2026-10-18T20:00:01-0500 [INFO] medre:   node name Ridge Relay · firmware 2.7.15
 2026-10-18T20:00:01-0500 [INFO] medre:

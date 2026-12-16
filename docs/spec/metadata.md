@@ -119,17 +119,31 @@ versioned `medre.envelope` object produced by `MatrixMetadataEnvelope`:
     "envelope": {
       "schema_version": 1,
       "canonical_event_id": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      "source_transport_id": "$inbound-native-event-identifier",
+      "metadata_mode": "safe",
       "source_adapter": "meshcore-radio-1",
       "source_channel": "0",
       "provenance": "",
       "relation_info": "",
       "lineage_pointer": "",
-      "metadata_mode": "safe",
-      "native_source_summary": ""
+      "native_source_summary": "",
+      "event_kind": "message.text",
+      "source_native_ref": {
+        "adapter": "meshcore-radio-1",
+        "native_channel_id": "0",
+        "native_message_id": "<inbound-native-message-identifier>",
+        "native_thread_id": null
+      },
+      "trace_id": "9f6d3a52-8e4c-4c1a-9d5e-2f1b3c4d5e6f",
+      "root_event_id": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b",
+      "conversation_id": "0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b"
     }
   }
 }
 ```
+
+The example omits the `medre.metadata` object that safe mode additionally
+embeds.
 
 Matrix embedding is selected by the destination adapter's
 `metadata_embedding_mode`. `off` MUST omit `content.medre`; `minimal` MUST carry

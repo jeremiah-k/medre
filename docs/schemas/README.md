@@ -20,11 +20,16 @@ checkout.
 | ------------------------------------------------ | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `readiness-report.schema.json`                   | `medre readiness --json`                                               | Versioned offline adapter/configuration facts and explicit absence of runtime or recipient observations                       |
 | `canonical-event.schema.json`                    | `CanonicalEvent` (`src/medre/core/events/canonical.py`)                | Core event record flowing through the pipeline                                                                                |
+| `content-availability-decision.schema.json`      | `preview_content_access` (`src/medre/core/storage/content_availability.py`) | Preview decision of the content availability authority policy                                                          |
+| `content-collection-batch.schema.json`           | `medre storage collect`                                                | Batch report over per-event bounded collection results                                                                        |
+| `content-collection-state.schema.json`           | Runtime diagnostic snapshot workers                                    | Closed aggregate worker blocks from the diagnostic snapshot producers                                                          |
+| `content-dependency-preview.schema.json`         | `medre inspect content --event`                                        | Read-only advisory preview of one event's retained content dependencies                                                       |
 | `content-inventory.schema.json`                  | `SQLiteStorage.inspect_content_inventory`                              | Read-only logical bytes and consumers without message values                                                                  |
 | `content-retention-preview.schema.json`          | `SQLiteStorage.preview_content_retention`                              | Bounded aggregate preview with outcome counts and one optional (created_at, event_id) continuation; the CLI omits that cursor |
 | `content-retention-status.schema.json`           | `medre storage retention status`                                       | Read-only, content-free retention policy status with heartbeat observation and preview rollup                                 |
 | `content-retention-activation.schema.json`       | `medre storage retention activate`                                     | Content-free result of opening a new operator activation epoch                                                                |
 | `storage-column-classification.schema.json`      | Declared registry (`src/medre/core/storage/classification.py`)         | Versioned export of the column-level ownership classes over persistent storage tables and columns                             |
+| `event-content-collection.schema.json`           | `SQLiteStorage.collect_event_content`                                  | Bounded per-event content collection report                                                                                   |
 | `event-content-release-assessment.schema.json`   | `SQLiteStorage.assess_event_content_release`                           | Metadata-only, non-authorizing per-event release assessment                                                                   |
 | `canonical-event.schema.yaml`                    | YAML mirror of `canonical-event.schema.json`                           | Same validation structure as canonical JSON (some explanatory descriptions differ); not an instance document                  |
 | `styled-text.schema.json`                        | `StyledText` / `TextSpan`                                              | Optional semantic presentation over canonical plain text                                                                      |
@@ -34,6 +39,7 @@ checkout.
 | `delivery-result.schema.json`                    | `AdapterHandoffResult` (`src/medre/core/contracts/delivery.py`)        | Successful synchronous adapter hand-off fact                                                                                  |
 | `radio-text-plan.schema.json`                    | `RadioTextPlan` (`src/medre/core/rendering/radio_text.py`)             | Immutable multipart radio text wire plan                                                                                      |
 | `radio-local-handoff.schema.json`                | `RadioLocalHandoff` (`src/medre/core/storage/radio_handoff.py`)        | Synchronous radio local handoff reference scoped to one packet                                                                |
+| `radio-attempt-metadata.schema.json`             | `RadioAttemptMetadata` (`src/medre/core/storage/radio.py`)             | Radio attempt metadata without wire content                                                                                   |
 | `radio-attempt-progress.schema.json`             | `StoredRadioAttempt` (`src/medre/core/storage/radio.py`)               | Attempt-bound radio handoff progress retained per outbox attempt                                                              |
 | `radio-attempt-inspection.schema.json`           | Dict shape (`medre.core.recovery.radio_assessment`)                    | Read-only exact radio attempt inspection with continuation assessment                                                         |
 | `bridge-context.schema.json`                     | Dict shape (`medre.core.rendering.bridge_context`)                     | Cross-platform relay context claims retained on canonical events                                                              |
@@ -56,16 +62,23 @@ checkout.
 | `inbound-pressure.schema.json`                   | `medre inspect pressure`                                               | Read-only pre-admission pressure aggregates over the closed six-outcome vocabulary; counters only, never payloads             |
 | `work-status.schema.json`                        | `medre inspect work-status`                                            | Read-only per-adapter work summary over the closed work-status category vocabulary; metadata only, never a liveness or recipient-delivery claim |
 | `recovery-action.schema.json`                    | `RecoveryAction` (`medre.core.observability.recovery`)                 | Current destination ownership and read-only recovery guidance                                                                 |
+| `exact-recovery-preview.schema.json`             | `exact_delivery_preview` (`medre.core.observability.exact_recovery`) | Read-only exact delivery preview built for recovery runbooks                                                                  |
 | `exact-target-preview.schema.json`               | `ExactTargetPreview` (`medre.core.observability.exact_target`)         | Typed read-only observation of one exact delivery target with a closed category vocabulary                                    |
 | `exact-target-decision.schema.json`              | `ExactTargetDecision` (`medre.core.storage.sqlite._operator_decision`) | Immutable audit acknowledgement of one exact-target operator decision; never a dispatch grant                                 |
 | `live-health.schema.json`                        | `LiveHealthSnapshot` (`medre.core.supervision.health`)                 | Current manual samples and native health notifications                                                                        |
 
 Executable SQLite fragments for typed admission routing facts, frozen outbox
-work ownership, and the durable content-retention activation epochs are
-published as `event-routing-facts.schema.sql`,
-`outbox-dispatch-snapshots.schema.sql`, and
-`content-retention-epochs.schema.sql`. Their table constraints and declared
-indexes are checked against the authoritative SQLite DDL.
+work ownership, per-event body-presence identity, content access policies and
+grants, delivery evidence diagnostics, and the durable content-retention
+activation epochs are published as `event-routing-facts.schema.sql`,
+`outbox-dispatch-snapshots.schema.sql`, `event-body-admission.schema.sql`,
+`content-access-grants.schema.sql`, `delivery-evidence-diagnostics.schema.sql`,
+and `content-retention-epochs.schema.sql`. Their table constraints and declared
+indexes are checked against the authoritative SQLite DDL. The
+[SQLite schema identity](sqlite-prerelease-shape.md) page records how the
+declared schema.py layout is compared with the persisted SQLite catalog and
+which allowlisted additive predecessors an older database may migrate
+through.
 The additive `handoff-settlements.schema.sql` fragment records a content-free
 receipt append watermark for receipt-less handoff settlement. The
 `event-content-ceiling-log.schema.sql` fragment records the immutable

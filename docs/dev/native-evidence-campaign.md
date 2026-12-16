@@ -34,7 +34,7 @@ while a container-backed local service is `docker` evidence. Native
 handoff is not recipient receipt, and an adapter receipt never substitutes
 for an independent observation of the transport or the recipient.
 
-The checked basis for every leg is the seven transport pins recorded in
+The checked basis for every leg is the transport pins recorded in
 `.github/adapter-compatibility.json` — that manifest is the pin
 authority. Adapter-owned harnesses are named as repository-relative
 paths at the pinned commits; core-owned harnesses are `tests/...`

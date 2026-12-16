@@ -91,21 +91,12 @@ Routes use four targeting fields to select source and destination endpoints:
 
 Channel indexes are strings. The default Meshtastic channel is `"0"`.
 
-```yaml
-routes:
-  bridge:
-    source_adapters:
-      - matrix
-    dest_adapters:
-      - radio
-    source_room: "!room:example.com"
-    dest_room: "!room:example.com"
-    source_channel: "0"
-    dest_channel: "0"
-```
-
-The example config uses a single bidirectional route that expands into two
-legs:
+The room and channel forms are aliases: `source_room`/`dest_room` fold into
+`source_channel`/`dest_channel` at load time, and a route that sets both
+forms on the same side with different values is rejected. A Matrix ↔
+Meshtastic route therefore carries exactly two targeting fields — a room ID
+for the Matrix side and a channel index for the radio side. A single
+bidirectional route expands into two legs with the targeting fields swapped:
 
 ```yaml
 routes:
@@ -115,9 +106,11 @@ routes:
     dest_adapters:
       - radio
     directionality: bidirectional
-    source_room: "!room:example.com"
-    dest_channel: "0"
+    source_room: "!room:example.com" # forward source; reverse-leg delivery target
+    dest_channel: "0" # forward destination; reverse-leg source
 ```
+
+The shipped example config uses this route shape.
 
 ## Runtime
 
@@ -137,14 +130,22 @@ medre run --config /tmp/medre-live.yaml --snapshot-on-shutdown /tmp/medre-live-s
 ### Expected startup output
 
 ```text
-INFO  medre  PipelineRunner started
-INFO  medre  MatrixAdapter matrix started
-INFO  medre  MeshtasticAdapter radio started
-INFO  medre  live-matrix-meshtastic running — awaiting shutdown signal
+2026-10-18T20:00:00-0500 [INFO] medre: MEDRE starting (live-matrix-meshtastic) with 2 adapter(s): matrix, radio
+2026-10-18T20:00:01-0500 [INFO] medre.runtime.app: Adapter matrix.matrix started in 312ms (health=healthy)
+2026-10-18T20:00:01-0500 [INFO] medre.runtime.app: Adapter meshtastic.radio started in 145ms (health=healthy)
+2026-10-18T20:00:01-0500 [INFO] medre: All adapters ready — MEDRE runtime running
 ```
 
-Press Ctrl-C to stop. The runtime drains adapters for up to
-`shutdown_timeout_seconds` (default 30) then exits.
+This abbreviated sequence shows the runtime start, adapter completion, and
+runtime-ready lines. It omits the per-adapter start-attempt lines and the
+consolidated startup banner; see [running-medre.md](../running-medre.md)
+for the full sequence.
+Press Ctrl-C to stop. In-flight deliveries drain for up to
+`limits.shutdown_drain_timeout_seconds` (default 10 seconds); work exceeding
+the drain budget is suppressed according to the shutdown delivery contract.
+Adapters then stop in reverse start order, with a per-adapter
+`runtime.shutdown_timeout_seconds` budget (default 10 seconds, overridden to
+30 seconds in the copied example).
 
 ## Diagnostics
 

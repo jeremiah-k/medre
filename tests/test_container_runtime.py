@@ -464,11 +464,11 @@ class TestNonRootAssumptions:
         """docker.env.example must mention volume mounting for MEDRE_HOME."""
         assert _DOCKER_ENV.is_file(), f"Missing: {_DOCKER_ENV}"
         text = _DOCKER_ENV.read_text()
-        assert "MEDRE_HOME" in text, "docker.env.example missing MEDRE_HOME"
-        # Must mention /opt/medre (the canonical container path)
-        assert (
-            "/opt/medre" in text
-        ), "docker.env.example must specify MEDRE_HOME=/opt/medre"
+        assignments = re.findall(r"^\s*MEDRE_HOME\s*=\s*(.*?)\s*$", text, re.MULTILINE)
+        # A comment mentioning /data is not evidence of the effective value.
+        assert assignments == [
+            "/data"
+        ], "docker.env.example must assign MEDRE_HOME=/data exactly once"
 
     def test_docker_env_mentions_volume_mount(
         self,

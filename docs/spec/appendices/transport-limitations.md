@@ -432,9 +432,9 @@ table and SDK pins.
 - No offline-message or archive recovery exists; pre-start
   server-timestamped history is durably suppressed rather than routed
   (transport profile).
-- Oversized bodies are truncated to the configured budget (440 UTF-8 bytes by
-  default) first; a body that no longer fits the 512-byte wire line is
-  refused before any write (transport profile).
+- Oversized bodies are truncated to the configured budget (400 UTF-8 bytes by
+  default, within the 440-byte hard ceiling) first; a body that no longer fits
+  the 512-byte wire line is refused before any write (transport profile).
 - Qualification against a real TLS IRC service with an independent recipient
   has not been executed (transport profile).
 

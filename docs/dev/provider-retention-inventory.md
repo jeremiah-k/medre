@@ -50,7 +50,7 @@ Core owns one SQLite catalog at `{state_dir}/medre.sqlite`
 (`core:src/medre/config/paths.py:312-337`), sanitized log files under the
 log directory (`core:docs/spec/security-privacy.md` section 1.4), and
 run-session smoke snapshot JSON written to the storage directory by default
-(`core:src/medre/cli/main.py:546-551`). The store-by-store census in
+(`core:src/medre/runtime/run_session/orchestration.py:477-487`). The store-by-store census in
 `core:docs/spec/content-privacy-ceiling.md` section 3 is the authority for
 which tables hold event-attributable content: bodies, excerpts, wire plans
 (`radio_attempt_progress.plan_json`/`parts_json`), outbox dispatch contexts,

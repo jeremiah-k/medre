@@ -2,10 +2,13 @@
 
 Usage: python scripts/check_strict_typing.py [--workspace PATH] [--all]
 
-The default is a passing gate over every MEDRE source tree: core and the
-seven adapters. --all is the same whole-tree audit spelled explicitly.
+The default is a passing gate over the covered MEDRE source trees: core and
+the matrix, meshtastic, meshcore, lxmf, xmpp, chatmail, simplexchat, and
+bitchat adapters. --all is the same whole-tree audit spelled explicitly. The
+compatibility manifest's telegram, discord, and irc distributions join the
+gate once each declares its own [tool.mypy] section.
 Every repository declares its typing semantics in its own pyproject.toml
-under [tool.mypy] — strictness, the 3.11 target, and per-module
+under [tool.mypy] — strictness, its Python target, and per-module
 exemptions for exactly that repository's optional transport SDKs — and
 the checker runs mypy from each repository root so that configuration
 applies. Any other unresolved import — including a misspelled
@@ -30,6 +33,7 @@ _READY: dict[str, tuple[str, ...]] = {
     "medre-adapter-xmpp": ("src/medre",),
     "medre-adapter-chatmail": ("src/medre",),
     "medre-adapter-simplexchat": ("src/medre",),
+    "medre-adapter-bitchat": ("src/medre",),
 }
 
 

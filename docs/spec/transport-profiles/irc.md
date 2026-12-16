@@ -82,8 +82,9 @@ configured list are admitted.
 ## Capabilities
 
 The renderer and delivery gate use the configured `max_text_bytes` budget.
-The current static capability and health declaration instead reports the
-440-byte hard ceiling; it does not yet expose a lower instance limit.
+The adapter declares that effective configured budget in its capability and
+health result (400 UTF-8 bytes by default), bounded by the 440-byte hard wire
+ceiling.
 
 Machine-readable capability declaration: [`irc-capabilities.json`](irc-capabilities.json)
 
@@ -109,7 +110,7 @@ Machine-readable capability declaration: [`irc-capabilities.json`](irc-capabilit
 | topic_rooms         | `False`         |
 | mesh_routing        | `False`         |
 | priority_delivery   | `False`         |
-| max_text_bytes      | `440`           |
+| max_text_bytes      | `400`           |
 | max_text_chars      | `None`          |
 | threads             | `"unsupported"` |
 | typing              | `False`         |
@@ -117,8 +118,8 @@ Machine-readable capability declaration: [`irc-capabilities.json`](irc-capabilit
 ---
 
 The configured default text budget is 400 UTF-8 bytes; the hard body ceiling
-is 440 bytes inside the IRC line limit. The current static capability
-profile reports that ceiling, not the effective configured instance budget.
+is 440 bytes inside the IRC line limit. Capability and health results report
+the effective configured budget within that ceiling.
 
 ## Protocol Boundaries
 
