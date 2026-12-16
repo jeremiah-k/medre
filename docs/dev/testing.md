@@ -3,7 +3,8 @@
 For end-to-end bench messages across every installed adapter, use the
 [cross-adapter campaign](live-validation/adapter-campaign.md). It combines
 native peer commands, durable MEDRE evidence, and independent far-side receipt
-for all six adapters, with an explicit partial-run option for smaller labs.
+for the campaign's seven transports, with an explicit partial-run option for
+smaller labs.
 
 This guide covers testing patterns, rules, and conventions for the MEDRE
 project. It is the authoritative reference for how tests are written, what
@@ -635,7 +636,10 @@ Synapse starts on port 8008 by default. Run MEDRE and the tests from a
 separate shell with their own environment activated.
 
 Register a test bot user with the Synapse registration tool and fetch its
-token with the login API:
+token with the login API. Operator-side bring-up should prefer
+`medre adapter matrix auth login`; the raw fetch stays here because the live
+harness passes the token through an environment variable rather than the
+credentials sidecar:
 
 ```bash
 register_new_matrix_user \
