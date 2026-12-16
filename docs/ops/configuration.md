@@ -966,19 +966,19 @@ boundary in [storage](../spec/storage.md).
 Setting `MEDRE_HOME` switches to single-directory mode — all paths resolve under one root:
 
 ```text
-MEDRE_HOME=/opt/medre
-Config:    /opt/medre/config.yaml
-State:     /opt/medre/state/
-Data:      /opt/medre/data/
-Cache:     /opt/medre/cache/
+MEDRE_HOME=/data
+Config:    /data/config.yaml
+State:     /data/state/
+Data:      /data/data/
+Cache:     /data/cache/
 ```
 
-Use this mode for Docker, Kubernetes, portable deployments, and development. See the [Docker guide](docker.md) for deployment details.
+Use this mode for Docker, Kubernetes, portable deployments, and development. The published container image, Compose file, and Helm chart all set `MEDRE_HOME=/data`, so container deployments mount state at `/data` (see the [Docker guide](docker.md)); on a host, any writable directory works, for example `MEDRE_HOME=/opt/medre`.
 
 ```bash
-export MEDRE_HOME=/opt/medre
+export MEDRE_HOME=/data
 medre paths    # verify paths
-medre run      # reads /opt/medre/config.yaml
+medre run      # reads /data/config.yaml
 ```
 
 ## Path Placeholders
