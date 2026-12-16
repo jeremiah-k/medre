@@ -189,7 +189,7 @@ def _config_native(args: argparse.Namespace) -> None:
     document: dict[str, Any] = {}
     saved = False
     saving = False
-    output = Path(args.output)
+    output: Path | None = Path(args.output) if args.output else None
     try:
         spec = get_adapter_spec(args.transport)
         if (
@@ -200,21 +200,29 @@ def _config_native(args: argparse.Namespace) -> None:
             # A form-less provider may declare a typed, informational setup
             # journey. Rendering is offline: no file is written, no provider
             # command is invoked, and the refusal to fabricate configuration
-            # is explicit in the output.
+            # is explicit in the output. Rendering needs only the transport,
+            # so the form flags stay optional at the parser.
             _render_setup_instructions(spec, _validate_setup_instructions(spec))
             return
-        output = output.expanduser().absolute()
+        if spec is None or not spec.native_setup_fields:
+            # The capability refusal precedes the terminal check so a caller
+            # without a terminal gets the accurate reason; a refusal reads no
+            # input and writes no file.
+            raise ConfigValidationError(
+                f"{args.transport!r} has no provider-declared native setup prompts; "
+                "use its native configuration guide"
+            )
+        if not args.adapter_id or not args.output:
+            raise ConfigValidationError(
+                "Native setup requires --adapter-id and --output for this provider"
+            )
+        output = Path(args.output).expanduser().absolute()
         if not sys.stdin.isatty():
             raise ConfigValidationError("Native setup requires an interactive terminal")
         if output.suffix.lower() not in (".yaml", ".yml"):
             raise ConfigValidationError("Output must use .yaml or .yml")
         if os.path.lexists(output):
             raise FileExistsError(f"Output already exists: {output}")
-        if spec is None or not spec.native_setup_fields:
-            raise ConfigValidationError(
-                f"{args.transport!r} has no provider-declared native setup prompts; "
-                "use its native configuration guide"
-            )
         _validate_native_fields(spec)
         if args.config:
             source = Path(args.config).expanduser().absolute()

@@ -135,11 +135,12 @@ optional field leaves it unset; blank answers to required fields are asked
 again.
 
 Adapters that cannot offer a form may instead declare a typed setup journey.
-Running **`medre config native`** against such an adapter prints that
-adapter-owned journey offline with an `informational_only` classification:
-each step shows the adapter's own command verbatim, its purpose, and an
-evidence note stating what the step proves and does not prove. Core never
-runs these commands (they contact the native service) and writes nothing —
+Running **`medre config native --transport <adapter>`** (no form flags needed)
+against such an adapter prints that adapter-owned journey offline with an
+`informational_only` classification: each step shows the adapter's own command
+verbatim, its purpose, and an evidence note stating what the step proves and
+does not prove. Core never runs these commands (they contact the native
+service) and writes nothing —
 you run them manually, then author the YAML yourself. Completing a step is
 never proof of relay acceptance, delivery, or read receipt, and never grants
 send authority.

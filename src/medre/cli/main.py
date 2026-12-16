@@ -258,11 +258,19 @@ def _build_parser(*, include_adapter_cli: bool = True) -> argparse.ArgumentParse
         "native", help="Guide an offline, provider-owned native connection draft"
     )
     native_p.add_argument("--transport", required=True, help="Installed provider type")
-    native_p.add_argument("--adapter-id", required=True, help="New adapter instance ID")
+    native_p.add_argument(
+        "--adapter-id",
+        default=None,
+        help="New adapter instance ID (required for providers with a setup form)",
+    )
     native_p.add_argument(
         "--config", default=None, help="Existing configuration to extend"
     )
-    native_p.add_argument("--output", required=True, help="New private YAML path")
+    native_p.add_argument(
+        "--output",
+        default=None,
+        help="New private YAML path (required for providers with a setup form)",
+    )
 
     preview_p = config_sub.add_parser(
         "preview-message",

@@ -1421,10 +1421,11 @@ medre config bridge --output PATH [--config PATH] [--preview] [--json]
     Guide endpoint/context/direction selection and preview routes offline.
     Save a new private YAML file; never overwrite or start adapters.
 
-medre config native --transport TYPE --adapter-id ID --output PATH [--config PATH]
+medre config native --transport TYPE [--adapter-id ID --output PATH] [--config PATH]
     Collect provider-declared connection settings offline with hidden secret input.
-    Save a new private YAML file without contacting devices or accounts.
-    For a form-less provider that declares a typed setup journey, print that
+    Providers with a native-setup form require --adapter-id and --output, then
+    save a new private YAML file without contacting devices or accounts. For a
+    form-less provider that declares a typed setup journey, print that
     provider-owned journey instead (informational_only; core never runs the
     commands and writes nothing).
 

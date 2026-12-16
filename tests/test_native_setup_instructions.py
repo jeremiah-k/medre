@@ -173,6 +173,26 @@ def test_cli_native_renders_journey_and_exits_zero(
     assert not output.exists()
 
 
+def test_cli_native_renders_journey_without_form_flags(
+    instructions_provider, tmp_path, monkeypatch
+):
+    """The bare documented command renders offline; form flags stay optional."""
+    stdin = io.StringIO("must-not-be-read")
+    monkeypatch.setattr("sys.stdin", stdin)
+    before = _snapshot_test_files(tmp_path)
+    stdout, stderr, code = _run_cli_raw(
+        "config",
+        "native",
+        "--transport",
+        "independent_chat",
+    )
+    assert code == 0, stderr
+    assert "informational_only" in stdout
+    assert "No configuration file was written." in stdout
+    assert stdin.tell() == 0, "rendering must not read stdin"
+    assert _snapshot_test_files(tmp_path) == before
+
+
 def test_formless_provider_without_instructions_still_refuses(
     tmp_path, monkeypatch, capsys
 ):
@@ -198,6 +218,29 @@ def test_formless_provider_without_instructions_still_refuses(
     captured = capsys.readouterr()
     assert "has no provider-declared native setup prompts" in captured.err
     assert "Provision the provider profile" not in captured.out
+    assert not output.exists()
+
+
+@pytest.mark.parametrize("transport", ["independent_chat", "absent_provider"])
+def test_promptless_transport_refuses_without_a_terminal(
+    tmp_path, monkeypatch, capsys, transport
+):
+    """A transport without prompts refuses accurately even without a terminal."""
+    install_provider(monkeypatch)
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path / "state"))
+    stdin = io.StringIO("must-not-be-read")
+    monkeypatch.setattr("sys.stdin", stdin)
+    output = tmp_path / "native.yaml"
+    with pytest.raises(SystemExit) as err:
+        native_commands._config_native(
+            Namespace(transport=transport, adapter_id=None, config=None, output=None)
+        )
+    assert err.value.code == 2
+    captured = capsys.readouterr()
+    assert transport in captured.err
+    assert "has no provider-declared native setup prompts" in captured.err
+    assert "requires an interactive terminal" not in captured.err
+    assert stdin.tell() == 0, "refusal must not read stdin"
     assert not output.exists()
 
 

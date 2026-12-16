@@ -525,6 +525,43 @@ def test_native_requires_terminal_without_reading_secret(tmp_path, monkeypatch):
     assert not (tmp_path / "nope.yaml").exists()
 
 
+@pytest.mark.parametrize(
+    ("adapter_id", "output_name"),
+    [(None, "native.yaml"), ("new_chat", None), (None, None)],
+)
+def test_native_form_requires_adapter_id_and_output_flags(
+    tmp_path, capsys, adapter_id, output_name
+):
+    from medre.cli import native_commands
+
+    output = tmp_path / "native.yaml"
+    with pytest.raises(SystemExit) as err:
+        native_commands._config_native(
+            Namespace(
+                transport="independent_chat",
+                adapter_id=adapter_id,
+                config=None,
+                output=str(output) if output_name else None,
+            )
+        )
+    assert err.value.code == 2
+    assert "requires --adapter-id and --output" in capsys.readouterr().err
+    assert not output.exists()
+
+
+def test_cli_native_form_reports_missing_flags_instead_of_argparse(tmp_path):
+    stdout, stderr, code = _run_cli_raw(
+        "config",
+        "native",
+        "--transport",
+        "independent_chat",
+    )
+    assert code == 2
+    assert "requires --adapter-id and --output" in stderr
+    assert "the following arguments are required" not in stderr
+    assert not (tmp_path / "native.yaml").exists()
+
+
 def test_cli_route_explain_json_is_bounded_and_machine_readable(tmp_path):
     import json
 
