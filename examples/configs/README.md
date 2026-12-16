@@ -39,11 +39,12 @@ medre adapter matrix auth login --homeserver https://matrix.example.com --user @
 medre run --config my-bridge.yaml
 ```
 
-> **Note:** `medre adapter matrix auth login` performs an interactive login against the
-> homeserver and saves credentials to the Matrix sidecar JSON file. Accepted flags
-> are `--homeserver`, `--user`, `--password`, and `--password-stdin`. The command
-> prompts securely by default and keeps the token out of terminal output. See
-> `docs/ops/configuration.md` for full credential handling guidance.
+> **Note:** `medre adapter matrix auth login` authenticates against the homeserver
+> and saves credentials to the Matrix sidecar JSON file; it never prints the
+> token. Accepted flags are `--homeserver`, `--user`, `--password`,
+> `--password-stdin`, `--oauth`, `--client-id`, `--adapter-id`, and
+> `--reset-cross-signing`; run it with `--help` for the full flag reference.
+> See `docs/ops/configuration.md` for full credential handling guidance.
 
 MEDRE uses a boring subset of YAML: explicit mappings and lists only. No
 anchors, aliases, merge keys, or custom tags are supported. Quote

@@ -11,3 +11,4 @@ adapters:
   telegram: medre-adapter-telegram @ git+https://github.com/jeremiah-k/medre-adapter-telegram.git@main
   discord: medre-adapter-discord @ git+https://github.com/jeremiah-k/medre-adapter-discord.git@main
   bitchat: medre-adapter-bitchat @ git+https://github.com/jeremiah-k/medre-adapter-bitchat.git@main
+  irc: medre-adapter-irc @ git+https://github.com/jeremiah-k/medre-adapter-irc.git@main
