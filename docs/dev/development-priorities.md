@@ -56,9 +56,9 @@ enabled `relay-only` `content_retention` policy: the runtime's single
 owner-fenced collection worker sweeps epoch-scoped candidates with
 bounded batches and backoff (disabled by default; REPLAY scope excluded;
 [content retention](../spec/content-retention.md)). The qualified vertical
-is covered end to end by the PR E qualification suites: the clock and
-policy boundaries (duplicate activation, disable across restarts, exact
-staleness and watermark equality, grant expiry and revocation, unknown
+is covered end to end by the automatic-collection qualification suites: the
+clock and policy boundaries (duplicate activation, disable across restarts,
+exact staleness and watermark equality, grant expiry and revocation, unknown
 schema refusal, corrupt admission identity, empty versus absent body,
 nonmonotonic event IDs), the transaction/race families driven through the
 real worker and storage (pending siblings, queued native handoffs,
