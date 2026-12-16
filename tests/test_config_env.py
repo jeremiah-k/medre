@@ -1286,3 +1286,15 @@ class TestMalformedAdapterEnvVars:
         """Non-ADAPTER MEDRE_ vars don't cause malformed errors."""
         env = MedreEnvConfig.from_environ({"MEDRE_FUTURE_FEATURE": "some-value"})
         assert env.instance_overrides == {}
+
+
+@pytest.mark.parametrize("field", ["MNEMONIC", "PROXY", "ACCESS_TOKEN"])
+def test_raw_environment_entry_repr_never_contains_secret(field):
+    name = f"MEDRE_ADAPTER__SESSION__{field}"
+    value = "test-only-sensitive-value"
+    env = MedreEnvConfig.from_environ({name: value})
+    assert env.to_dict()[name] == value
+    assert value not in repr(env)
+    assert value not in repr(env.provenance.entries)
+    assert value not in repr(env.instance_overrides)
+    assert dict(env.provenance.redacted_items())[name] == "[REDACTED]"
