@@ -465,10 +465,9 @@ class TestNonRootAssumptions:
         assert _DOCKER_ENV.is_file(), f"Missing: {_DOCKER_ENV}"
         text = _DOCKER_ENV.read_text()
         assert "MEDRE_HOME" in text, "docker.env.example missing MEDRE_HOME"
-        # Must mention /opt/medre (the canonical container path)
-        assert (
-            "/opt/medre" in text
-        ), "docker.env.example must specify MEDRE_HOME=/opt/medre"
+        # Must mention /data (the canonical container path in the Dockerfile,
+        # compose file, and Helm chart)
+        assert "/data" in text, "docker.env.example must specify MEDRE_HOME=/data"
 
     def test_docker_env_mentions_volume_mount(
         self,
