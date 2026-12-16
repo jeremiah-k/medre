@@ -109,18 +109,43 @@ raise `ConfigValidationError` before runtime construction. The top-level
 
 ### 2.5 RetryConfig
 
-| Field              | Default | Description                                        |
-| ------------------ | ------- | -------------------------------------------------- |
-| `enabled`          | `False` | Whether automatic retry dispatch is active         |
-| `interval_seconds` | `10.0`  | Retry scan interval and operational-deferral floor |
-| `batch_size`       | `20`    | Max due outbox items claimed per cycle             |
-| `max_attempts`     | `3`     | Max total delivery attempts before dead-letter     |
+| Field              | Default  | Description                                        |
+| ------------------ | -------- | -------------------------------------------------- |
+| `enabled`          | `False`  | Whether automatic retry dispatch is active         |
+| `interval_seconds` | `10.0`   | Retry scan interval and operational-deferral floor |
+| `batch_size`       | `20`     | Max due outbox items claimed per cycle             |
+| `max_attempts`     | `3`      | Max total delivery attempts before dead-letter     |
+| `deadline_sweep`   | disabled | Nested `DeadlineSweepConfig` — see below           |
+| `ceiling_sweep`    | disabled | Nested `CeilingSweepConfig` — see below            |
 
 `retry.enabled` **MUST** be a boolean, `retry.batch_size` and
 `retry.max_attempts` **MUST** be positive integers, and
 `retry.interval_seconds` **MUST** be a positive, finite number. YAML,
 environment overrides, and programmatically constructed runtime configurations
 **MUST** enforce these same invariants before creating the retry worker.
+
+Both sweep sections are disabled unless explicitly enabled; an omitted
+section leaves the retry worker's poll cycle unchanged. Each declares the
+same three fields:
+
+| Field              | Default | Contract                                                               |
+| ------------------ | ------- | ---------------------------------------------------------------------- |
+| `enabled`          | `false` | Whether the poll cycle runs this sweep at all.                         |
+| `limit`            | `50`    | Integer 1–500; maximum rows acted on per sweep step.                   |
+| `interval_seconds` | `60.0`  | Positive, finite cadence of at most 86400 seconds between sweep steps. |
+
+`deadline_sweep` retires only provably unstarted, unclaimed outbox work whose
+effective delivery deadline has elapsed; `ceiling_sweep` purges and verifies
+every enumerated content store for events whose immutable hard ceiling has
+elapsed. A non-boolean `enabled`, an out-of-range `limit`, or a non-numeric,
+non-finite, non-positive, or over-ceiling `interval_seconds` is refused at
+load time; an omitted `interval_seconds` takes the table default. The
+deadline sweep's policy declaration and retirement transition are specified
+in [content runtime authority](content-runtime-authority.md) and
+[storage](storage.md) §9; the ceiling sweep's enforcement transition is
+specified in [content privacy ceiling](content-privacy-ceiling.md) §4;
+operator guidance lives in the
+[configuration reference](../ops/configuration.md).
 
 ### 2.6 AttachmentConfig
 
@@ -239,17 +264,17 @@ The root mapping MAY contain the following keys. The typed leaf tables in
 §2.1–§2.9 are the field-level normative reference for each non-adapter
 section.
 
-| Key                 | Typed model              | Field table | Notes                                                                                         |
-| ------------------- | ------------------------ | ----------- | --------------------------------------------------------------------------------------------- |
-| `runtime`           | `RuntimeOptions`         | §2.1        | Carries the nested `limits` table — see §2.4.                                                 |
-| `logging`           | `LoggingConfig`          | §2.2        |                                                                                               |
-| `storage`           | `StorageConfig`          | §2.3        |                                                                                               |
-| `retry`             | `RetryConfig`            | §2.5        |                                                                                               |
-| `attachments`       | `AttachmentConfig`       | §2.6        | Disabled unless explicitly enabled.                                                           |
-| `content_retention` | `ContentRetentionConfig` | §2.8        | Disabled unless explicitly enabled; `mode: relay-only` additionally requires `enabled: true`. |
-| `content_ceiling`   | `ContentCeilingConfig`   | §2.9        | Disabled unless explicitly enabled; `enabled: true` additionally requires `max_age_seconds`.  |
-| `adapters`          | `AdapterConfigSet`       | §3.3        | Per-transport grouping.                                                                       |
-| `routes`            | `RouteConfigSet`         | §3.4        | Per-route targeting and channel mapping.                                                      |
+| Key                 | Typed model              | Field table | Notes                                                                                                                               |
+| ------------------- | ------------------------ | ----------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `runtime`           | `RuntimeOptions`         | §2.1        | Carries the nested `limits` table — see §2.4.                                                                                       |
+| `logging`           | `LoggingConfig`          | §2.2        |                                                                                                                                     |
+| `storage`           | `StorageConfig`          | §2.3        |                                                                                                                                     |
+| `retry`             | `RetryConfig`            | §2.5        |                                                                                                                                     |
+| `attachments`       | `AttachmentConfig`       | §2.6        | Disabled unless explicitly enabled.                                                                                                 |
+| `content_retention` | `ContentRetentionConfig` | §2.8        | Disabled unless explicitly enabled; `mode: relay-only` additionally requires `enabled: true`.                                       |
+| `content_ceiling`   | `ContentCeilingConfig`   | §2.9        | Enabled by default with the 24-hour window; explicit `enabled: false` opts out; `max_age_seconds: null` only with `enabled: false`. |
+| `adapters`          | `AdapterConfigSet`       | §3.3        | Per-transport grouping.                                                                                                             |
+| `routes`            | `RouteConfigSet`         | §3.4        | Per-route targeting and channel mapping.                                                                                            |
 
 `runtime.limits` is the YAML path for the `RuntimeLimits` table (§2.4). A
 top-level `limits:` key is rejected by the loader as an unknown root key —
