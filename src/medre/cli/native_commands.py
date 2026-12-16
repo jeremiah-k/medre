@@ -189,7 +189,7 @@ def _config_native(args: argparse.Namespace) -> None:
     document: dict[str, Any] = {}
     saved = False
     saving = False
-    output = Path(args.output)
+    output: Path | None = Path(args.output) if args.output else None
     try:
         spec = get_adapter_spec(args.transport)
         if (
@@ -200,10 +200,15 @@ def _config_native(args: argparse.Namespace) -> None:
             # A form-less provider may declare a typed, informational setup
             # journey. Rendering is offline: no file is written, no provider
             # command is invoked, and the refusal to fabricate configuration
-            # is explicit in the output.
+            # is explicit in the output. Rendering needs only the transport,
+            # so the form flags stay optional at the parser.
             _render_setup_instructions(spec, _validate_setup_instructions(spec))
             return
-        output = output.expanduser().absolute()
+        if not args.adapter_id or not args.output:
+            raise ConfigValidationError(
+                "Native setup requires --adapter-id and --output for this provider"
+            )
+        output = Path(args.output).expanduser().absolute()
         if not sys.stdin.isatty():
             raise ConfigValidationError("Native setup requires an interactive terminal")
         if output.suffix.lower() not in (".yaml", ".yml"):

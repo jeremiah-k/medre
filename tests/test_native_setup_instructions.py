@@ -173,6 +173,26 @@ def test_cli_native_renders_journey_and_exits_zero(
     assert not output.exists()
 
 
+def test_cli_native_renders_journey_without_form_flags(
+    instructions_provider, tmp_path, monkeypatch
+):
+    """The bare documented command renders offline; form flags stay optional."""
+    stdin = io.StringIO("must-not-be-read")
+    monkeypatch.setattr("sys.stdin", stdin)
+    before = _snapshot_test_files(tmp_path)
+    stdout, stderr, code = _run_cli_raw(
+        "config",
+        "native",
+        "--transport",
+        "independent_chat",
+    )
+    assert code == 0, stderr
+    assert "informational_only" in stdout
+    assert "No configuration file was written." in stdout
+    assert stdin.tell() == 0, "rendering must not read stdin"
+    assert _snapshot_test_files(tmp_path) == before
+
+
 def test_formless_provider_without_instructions_still_refuses(
     tmp_path, monkeypatch, capsys
 ):
