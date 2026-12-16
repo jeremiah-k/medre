@@ -18,6 +18,7 @@ import argparse
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 _READY: dict[str, tuple[str, ...]] = {
@@ -49,6 +50,18 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{name}: repository missing at {repo}", file=sys.stderr)
             result = 1
             continue
+        config = repo / "pyproject.toml"
+        try:
+            with config.open("rb") as stream:
+                project = tomllib.load(stream)
+            tool = project.get("tool", {})
+            mypy = tool.get("mypy", {}) if isinstance(tool, dict) else {}
+            if not isinstance(mypy, dict) or mypy.get("strict") is not True:
+                raise ValueError("[tool.mypy] must explicitly enable strict mode")
+        except (OSError, ValueError) as exc:
+            print(f"{name}: invalid typing configuration: {exc}", file=sys.stderr)
+            result = 1
+            continue
         src_paths = [str(repo / "src")]
         if repo != core:
             src_paths.append(str(core / "src"))
@@ -61,12 +74,14 @@ def main(argv: list[str] | None = None) -> int:
         env["MYPYPATH"] = os.pathsep.join(src_paths)
         print(f"\n== {name} ==", flush=True)
         # The repository's own [tool.mypy] supplies the semantics; mypy
-        # discovers it from the working directory.
+        # must use that exact file rather than discover another configuration.
         check = subprocess.run(
             [
                 sys.executable,
                 "-m",
                 "mypy",
+                "--config-file",
+                str(config),
                 "--no-incremental",
                 *paths,
             ],
