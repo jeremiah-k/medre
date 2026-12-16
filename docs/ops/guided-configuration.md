@@ -103,7 +103,8 @@ adapters and rejects real configurations. Use
 ## Create native connections without hand-writing adapter fields
 
 For adapters that declare an offline native-setup form (Matrix, Meshtastic,
-MeshCore, XMPP and LXMF), use **`medre config native`** before building routes.
+MeshCore, XMPP, LXMF and Bitchat), use **`medre config native`** before
+building routes.
 It prompts for adapter-defined connection fields, validates them through the
 adapter's real config model and pure preflight, and creates a new YAML file.
 It never contacts an account, radio, or server. It requires an interactive
