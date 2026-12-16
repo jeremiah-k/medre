@@ -9,6 +9,25 @@ You choose which rooms, chats, and channels to connect and which way messages
 can travel. Install an adapter for each network you use. The `medre` package
 runs the routes and keeps their delivery records on your host.
 
+## Example bridges
+
+Each example is one MEDRE host with the named adapters installed.
+
+**Nearby phones reach the wider mesh.** Run Bitchat\* beside Meshtastic and
+MeshCore on a Linux host with Bluetooth. A local Bitchat phone mesh can relay
+text onto Meshtastic and MeshCore radio channels, and those radio networks can
+exchange messages through MEDRE. Add a Matrix room to carry the conversation
+beyond the radio's range.
+
+**One radio channel, two chat networks.** Connect Matrix, XMPP, and
+Meshtastic. Text from a Matrix room or an XMPP multi-user chat can reach the
+same radio channel and appear in the other room, so chat and radio users can
+share one conversation. Radio text stays short, and replies or other features
+depend on what each destination supports.
+
+\* Bitchat support is still in development: the working headless backend today
+is a temporary LitChat fork; native Witchat support is in progress.
+
 ## Try it locally
 
 Install MEDRE with [uv](https://docs.astral.sh/uv/getting-started/installation/).
