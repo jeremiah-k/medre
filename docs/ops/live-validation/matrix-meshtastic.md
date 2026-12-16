@@ -136,13 +136,16 @@ medre run --config /tmp/medre-live.yaml --snapshot-on-shutdown /tmp/medre-live-s
 2026-10-18T20:00:01-0500 [INFO] medre: All adapters ready — MEDRE runtime running
 ```
 
-The consolidated startup banner and the per-adapter start lines are omitted
-here; the full startup sequence and banner format are documented in
-[running-medre.md](../running-medre.md).
-Press Ctrl-C to stop. Shutdown stops adapters in reverse start order for up
-to `shutdown_timeout_seconds` (default 10); in-flight deliveries drain for
-up to `shutdown_drain_timeout_seconds` (default 10) and are recorded as
-`suppressed` receipts when the drain budget is exhausted.
+This abbreviated sequence shows the runtime start, adapter completion, and
+runtime-ready lines. It omits the per-adapter start-attempt lines and the
+consolidated startup banner; see [running-medre.md](../running-medre.md)
+for the full sequence.
+Press Ctrl-C to stop. In-flight deliveries drain for up to
+`limits.shutdown_drain_timeout_seconds` (default 10 seconds); work exceeding
+the drain budget is suppressed according to the shutdown delivery contract.
+Adapters then stop in reverse start order, with a per-adapter
+`runtime.shutdown_timeout_seconds` budget (default 10 seconds, overridden to
+30 seconds in the copied example).
 
 ## Diagnostics
 
