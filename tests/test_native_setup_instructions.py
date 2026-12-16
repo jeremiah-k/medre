@@ -221,6 +221,29 @@ def test_formless_provider_without_instructions_still_refuses(
     assert not output.exists()
 
 
+@pytest.mark.parametrize("transport", ["independent_chat", "absent_provider"])
+def test_promptless_transport_refuses_without_a_terminal(
+    tmp_path, monkeypatch, capsys, transport
+):
+    """A transport without prompts refuses accurately even without a terminal."""
+    install_provider(monkeypatch)
+    monkeypatch.setenv("MEDRE_HOME", str(tmp_path / "state"))
+    stdin = io.StringIO("must-not-be-read")
+    monkeypatch.setattr("sys.stdin", stdin)
+    output = tmp_path / "native.yaml"
+    with pytest.raises(SystemExit) as err:
+        native_commands._config_native(
+            Namespace(transport=transport, adapter_id=None, config=None, output=None)
+        )
+    assert err.value.code == 2
+    captured = capsys.readouterr()
+    assert transport in captured.err
+    assert "has no provider-declared native setup prompts" in captured.err
+    assert "requires an interactive terminal" not in captured.err
+    assert stdin.tell() == 0, "refusal must not read stdin"
+    assert not output.exists()
+
+
 def test_malformed_journey_fails_closed_without_writing(tmp_path, monkeypatch, capsys):
     broken = replace(
         install_provider(monkeypatch),
