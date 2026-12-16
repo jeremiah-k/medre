@@ -128,16 +128,21 @@ Both sweep sections are disabled unless explicitly enabled; an omitted
 section leaves the retry worker's poll cycle unchanged. Each declares the
 same three fields:
 
-| Field              | Default | Contract                                                               |
-| ------------------ | ------- | ---------------------------------------------------------------------- |
-| `enabled`          | `false` | Whether the poll cycle runs this sweep at all.                         |
-| `limit`            | `50`    | Integer 1–500; maximum rows acted on per sweep step.                   |
-| `interval_seconds` | `60.0`  | Positive, finite cadence of at most 86400 seconds between sweep steps. |
+| Field              | Default | Contract                                                                                 |
+| ------------------ | ------- | ---------------------------------------------------------------------------------------- |
+| `enabled`          | `false` | Whether the poll cycle runs this sweep at all.                                           |
+| `limit`            | `50`    | Integer 1–500; maximum deadline retirements or first-time ceiling enforcements per step. |
+| `interval_seconds` | `60.0`  | Positive, finite cadence of at most 86400 seconds between sweep steps.                   |
 
 `deadline_sweep` retires only provably unstarted, unclaimed outbox work whose
 effective delivery deadline has elapsed; `ceiling_sweep` purges and verifies
 every enumerated content store for events whose immutable hard ceiling has
-elapsed. A non-boolean `enabled`, an out-of-range `limit`, or a non-numeric,
+elapsed. The deadline sweep examines at most `max(25, limit)` candidates.
+The ceiling sweep separately scans up to `max(25, limit)` enforcement receipts
+for residual content and examines up to `max(25, limit)` pending candidates;
+it may re-purge residual content in addition to `limit` first-time enforcements.
+These are queue-specific work limits, not a bound on transaction duration.
+A non-boolean `enabled`, an out-of-range `limit`, or a non-numeric,
 non-finite, non-positive, or over-ceiling `interval_seconds` is refused at
 load time; an omitted `interval_seconds` takes the table default. The
 deadline sweep's policy declaration and retirement transition are specified
