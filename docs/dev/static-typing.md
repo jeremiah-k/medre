@@ -10,8 +10,9 @@ this is not a claim that third-party SDK interfaces are fully typed. The
 compatibility manifest additionally publishes telegram, discord, and irc
 distributions, which the gate does not cover until each declares its own
 `[tool.mypy]` section.
-The codebase supports Python 3.11+, so keep the checker pinned to the lowest
-supported syntax/typing semantics while developing on newer interpreters.
+Core targets Python 3.11. Each adapter targets its own supported Python
+floor (for example, Matrix 3.12 and XMPP 3.13); use the repository's declared
+configuration when developing on newer interpreters.
 
 ## Source and execution model
 
@@ -28,17 +29,20 @@ The pinned mypy tool ships in the locked `dev` extra; `msgspec` is a core
 runtime dependency of every synced environment.
 
 The default check and `--all` analyze the same whole-tree targets and both
-are enforced gates. Both run the real
+return a nonzero status on failure. They check the sibling working trees as
+provided; they do not select or verify compatibility manifest revisions.
+Use checkouts at the manifest pins when reproducing pin-specific results.
+Both run the real
 `mypy --strict` checker and analyze imported core symbols for adapters through
 `MYPYPATH`, not by replacing MEDRE core with an untyped stub. Each repository
 declares its typing semantics in its own `pyproject.toml` under `[tool.mypy]`:
-the 3.11 target, strict mode, explicit package bases, silent follow-imports,
+its Python target, strict mode, explicit package bases, silent follow-imports,
 and per-module exemptions for exactly that repository's optional transport
 SDKs, because those SDKs are not part of the offline typing toolchain. The
 checker runs mypy from each repository root so the repository's own
-configuration applies; a repository without a `[tool.mypy]` section would
-silently fall back to mypy defaults, so the gate names only repositories that
-declare the section. Any other unresolved import — including a
+configuration applies. Every named repository must declare `[tool.mypy]`
+with strict mode enabled; relying on mypy defaults is not sufficient.
+Any other unresolved import — including a
 misspelled MEDRE-owned module — fails the gate instead of degrading to `Any`.
 Caller-provided `MYPYPATH` entries are kept after the workspace roots, so
 external stub paths stay usable without shadowing the trees under check.
@@ -56,15 +60,16 @@ missing rather than claiming incomplete coverage as success.
 
 ## Status
 
-The covered set is 494 source files in total: core's whole tree (303 files)
-and the eight covered adapters (191 files — matrix 41, meshtastic 24,
+The manifest-pinned review snapshot on 2026-12-16 covered 494 source files
+in total: core's whole tree (303 files) and the eight covered adapters (191 files — matrix 41, meshtastic 24,
 meshcore 21, lxmf 30, xmpp 17, chatmail 16, simplexchat 19, bitchat 23).
 Core and four adapters (meshcore, xmpp, chatmail, bitchat) analyze clean
 at their manifest pins. lxmf, meshtastic, and simplexchat each report one
 strict-typing error at their manifest pins — `native_worker.py:369`
 (union-attr), `adapter.py:1280` (assignment), and `codec.py:244`
-(arg-type). Each is a real defect; fixes land in the adapter repositories,
-and the covered set analyzes clean once the manifest pins carry them.
+(arg-type). These diagnostics identify typing gaps; fixes belong in the adapter repositories.
+Advance the manifest pins after the fixes merge and rerun the checker before
+claiming that the full covered set analyzes clean.
 The matrix pin predates session-null fixes already on matrix main: at
 the pin, `adapter.py:883`, `:897`, and `:946` carry three union-attr
 errors a current matrix checkout does not; advancing the pin picks up the

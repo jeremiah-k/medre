@@ -8,7 +8,7 @@ bitchat adapters. --all is the same whole-tree audit spelled explicitly. The
 compatibility manifest's telegram, discord, and irc distributions join the
 gate once each declares its own [tool.mypy] section.
 Every repository declares its typing semantics in its own pyproject.toml
-under [tool.mypy] — strictness, the 3.11 target, and per-module
+under [tool.mypy] — strictness, its Python target, and per-module
 exemptions for exactly that repository's optional transport SDKs — and
 the checker runs mypy from each repository root so that configuration
 applies. Any other unresolved import — including a misspelled
