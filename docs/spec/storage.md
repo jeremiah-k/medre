@@ -1550,7 +1550,7 @@ All indexes are created via `CREATE INDEX IF NOT EXISTS` during `initialize()`, 
 - Adding or changing an index **MUST NOT** bump `_EXPECTED_SCHEMA_VERSION`.
 - SQLite autoindexes from table-level `UNIQUE` constraints **MUST NOT** be duplicated with manual `CREATE INDEX`.
 
-### 4.16 radio_attempt_progress
+### 4.17 radio_attempt_progress
 
 ```sql
 CREATE TABLE IF NOT EXISTS radio_attempt_progress (
