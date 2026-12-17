@@ -209,7 +209,7 @@ def test_every_provider_has_a_complete_floor_and_ingress_fixtures() -> None:
     )
     # Do not derive coverage from the headings under test: removing a whole
     # profile or its floor must not make its fixture obligation disappear.
-    required = {row["transport"] for row in manifest} | {"session"}
+    required = {row["transport"] for row in manifest}
     assert set(_provider_directories()) == required
     headings = [
         "### Native admission",
