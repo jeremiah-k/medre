@@ -23,13 +23,6 @@ to connect its conversations with another transport.
 | [Telegram](https://github.com/jeremiah-k/medre-adapter-telegram)        | Chat ID or `CHAT_ID/TOPIC_ID`                  | [Telegram setup](https://github.com/jeremiah-k/medre-adapter-telegram/blob/main/docs/setup.md)        |
 | [XMPP](https://github.com/jeremiah-k/medre-adapter-xmpp)                | Bare room or contact JID                       | [XMPP setup](https://github.com/jeremiah-k/medre-adapter-xmpp/blob/main/docs/setup.md)                |
 
-## Session prototype
-
-[Session](https://github.com/jeremiah-k/medre-adapter-session) is a prototype
-adapter, not a released distribution. Its
-[Session setup](https://github.com/jeremiah-k/medre-adapter-session/blob/main/docs/setup.md)
-page is a prototype guide and may change without a release.
-
 ## Source installs
 
 All curated adapters have published distributions. Prefer the compatible

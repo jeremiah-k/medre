@@ -184,10 +184,6 @@ authority.
 | Telegram     | Presentation | Allowlisted chat ID or chat/topic pair | Native send acceptance feedback; no recipient delivery or read evidence.                                |
 | XMPP         | Hybrid       | Bare room or peer JID                  | Local TLS transport write; an own-room echo is correlation evidence.                                    |
 
-The [Session transport profile](transport-profiles/session.md) documents an
-unreleased prototype adapter outside the curated compatibility snapshot; it is
-not part of this comparison.
-
 Payload budgets, encryption policies and relation support belong to each
 adapter's declared capabilities and configuration. Mesh packet budgets are
 byte limits, not universal character counts or recipient guarantees.
