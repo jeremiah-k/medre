@@ -83,11 +83,6 @@ to stop it. For containers, see the [Docker guide](docs/ops/docker.md).
 | [Telegram](https://github.com/jeremiah-k/medre-adapter-telegram)        | Bot chats, groups and forum topics          | 3.11–3.15          | [Guide](https://github.com/jeremiah-k/medre-adapter-telegram/blob/main/docs/setup.md)    |
 | [XMPP](https://github.com/jeremiah-k/medre-adapter-xmpp)                | Rooms and direct conversations              | 3.13+              | [Guide](https://github.com/jeremiah-k/medre-adapter-xmpp/blob/main/docs/setup.md)        |
 
-The [Session adapter](https://github.com/jeremiah-k/medre-adapter-session) is
-an unpublished prototype, not a released table entry; see its
-[setup notes](https://github.com/jeremiah-k/medre-adapter-session/blob/main/docs/setup.md)
-and the [Session prototype profile](docs/spec/transport-profiles/session.md).
-
 Core requires Python 3.11 or later. Pick one Python version that satisfies the
 requirements of all adapters in your bridge. See
 [package management](docs/ops/package-management.md) for upgrades and switching

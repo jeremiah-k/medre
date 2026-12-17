@@ -147,13 +147,6 @@ def _get_adapter_capabilities(transport: str) -> AdapterCapabilities:
 
         return discord_caps
 
-    if transport == "session":
-        try:
-            distribution("medre-adapter-session")
-        except PackageNotFoundError:
-            pytest.skip("Session provider is outside this adapter selection")
-        return default_provider_capabilities(transport)
-
     if transport == "meshcore":
         try:
             from medre.adapters.meshcore.adapter import MeshCoreAdapter
@@ -175,22 +168,13 @@ def _get_adapter_capabilities(transport: str) -> AdapterCapabilities:
 # ---------------------------------------------------------------------------
 
 
-#: Providers documented in the transport profiles ahead of their release.
-#: An entry here has a profile page and a capability declaration bound to its
-#: provider package, but no curated compatibility pin: the distribution is
-#: unpublished, so release registration empties the entry and adds the
-#: transport to the compatibility snapshot.
-UNRELEASED_DOCUMENTED_PROVIDERS = frozenset({"session"})
-
-
 def test_profiles_cover_qualified_providers() -> None:
     """Every provider in the compatibility selection has a capability contract."""
     providers = json.loads(
         (PROFILES_DIR.parents[2] / ".github" / "adapter-compatibility.json").read_text()
     )
     qualified = {provider["transport"] for provider in providers}
-    assert not qualified & UNRELEASED_DOCUMENTED_PROVIDERS
-    assert set(TRANSPORTS) == qualified | UNRELEASED_DOCUMENTED_PROVIDERS
+    assert set(TRANSPORTS) == qualified
 
 
 @pytest.mark.parametrize("transport", TRANSPORTS)

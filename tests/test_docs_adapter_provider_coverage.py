@@ -1,11 +1,9 @@
-"""Docs contract: published-adapter coverage and Session prototype labeling.
+"""Docs contract: published-adapter coverage.
 
 The compatibility manifest (``.github/adapter-compatibility.json``) is the
 provider authority. Every manifest provider must appear in the root README
 adapters table, in the architecture cross-transport comparison, and in the
-transport-profiles index. The unreleased Session prototype must stay labeled
-as a prototype wherever docs mention it, so it can never read as a released
-table entry.
+transport-profiles index.
 """
 
 from __future__ import annotations
@@ -90,26 +88,6 @@ def test_transport_profiles_index_covers_manifest_provider(transport: str) -> No
     assert link.search(
         _PROFILES_INDEX_TEXT
     ), f"transport-profiles index misses {transport}"
-
-
-def test_architecture_labels_session_as_unreleased_prototype() -> None:
-    """The architecture comparison calls out Session as an unreleased prototype."""
-    assert "unreleased prototype adapter" in _ARCHITECTURE_TEXT
-    assert "[Session transport profile](transport-profiles/session.md)" in (
-        _ARCHITECTURE_TEXT
-    )
-
-
-def test_readme_labels_session_as_unpublished_prototype() -> None:
-    """The root README Session note says the adapter is not a released entry."""
-    assert "unpublished prototype" in _README_TEXT
-    assert "not a released table entry" in _README_TEXT
-
-
-def test_profiles_index_labels_session_as_not_released() -> None:
-    """The profiles index keeps Session outside the curated provider set."""
-    assert "Session prototype profile" in _PROFILES_INDEX_TEXT
-    assert "not a released or curated provider yet" in _PROFILES_INDEX_TEXT
 
 
 def test_readme_adapters_table_matches_manifest_exactly() -> None:
