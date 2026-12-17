@@ -1,0 +1,64 @@
+{
+  "fixture_version": 1,
+  "name": "simplexchat_settlement_first",
+  "adapter": "simplexchat",
+  "description": "First group item of a processed-ID ledger window: admitted durably before the processed mark advances past it.",
+  "native_input": {
+    "info": {
+      "type": "group",
+      "groupInfo": {
+        "groupId": 1,
+        "membership": {
+          "memberStatus": "connected"
+        }
+      }
+    },
+    "item": {
+      "meta": {
+        "itemId": 30,
+        "itemTs": "2026-10-18T00:05:00Z",
+        "itemEdited": false
+      },
+      "chatDir": {
+        "type": "groupRcv",
+        "groupMember": {
+          "groupMemberId": 2,
+          "localDisplayName": "Alice",
+          "blockedByAdmin": false
+        }
+      },
+      "content": {
+        "type": "rcvMsgContent",
+        "msgContent": {
+          "type": "text",
+          "text": "Settlement first from SimpleX"
+        }
+      }
+    }
+  },
+  "decode_context": {},
+  "expected": {
+    "event_kind": "message.created",
+    "source_adapter": "simplexchat_conf",
+    "source_transport_id": "conf-simplex:user:1:group:1:member:2",
+    "source_channel_id": "group:1",
+    "source_native_ref": {
+      "adapter": "simplexchat_conf",
+      "native_channel_id": "group:1",
+      "native_message_id": "conf-simplex:user:1:group:1:item:30"
+    },
+    "payload_shape": {
+      "body": "Settlement first from SimpleX"
+    },
+    "relations_count": 0,
+    "metadata_has_native": true,
+    "expected_metadata": {
+      "schema_version": 1,
+      "profile_id": "conf-simplex",
+      "user_id": 1,
+      "conversation": "group:1",
+      "item_id": 30,
+      "sender_label": "Alice"
+    }
+  }
+}

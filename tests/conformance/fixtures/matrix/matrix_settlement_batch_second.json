@@ -1,0 +1,48 @@
+{
+  "fixture_version": 1,
+  "name": "matrix_settlement_batch_second",
+  "adapter": "matrix",
+  "description": "Second event of a sync batch awaiting durable acknowledgement: a replayed batch must admit each identity once.",
+  "native_input": {
+    "sender": "@alice:example.com",
+    "body": "Settlement second from Matrix",
+    "event_id": "$evt_conf_settle_002",
+    "msgtype": "m.text",
+    "server_timestamp": 1700000101000,
+    "source": {
+      "type": "m.room.message",
+      "content": {
+        "msgtype": "m.text",
+        "body": "Settlement second from Matrix"
+      },
+      "event_id": "$evt_conf_settle_002",
+      "sender": "@alice:example.com",
+      "origin_server_ts": 1700000101000
+    }
+  },
+  "decode_context": {
+    "room_id": "!room_conf:example.com"
+  },
+  "expected": {
+    "event_kind": "message.created",
+    "source_adapter": "matrix_conf",
+    "source_transport_id": "@alice:example.com",
+    "source_channel_id": "!room_conf:example.com",
+    "source_native_ref": {
+      "adapter": "matrix_conf",
+      "native_channel_id": "!room_conf:example.com",
+      "native_message_id": "$evt_conf_settle_002"
+    },
+    "payload_shape": {
+      "body": "Settlement second from Matrix",
+      "msgtype": "m.text"
+    },
+    "relations_count": 0,
+    "metadata_has_native": true,
+    "expected_metadata": {
+      "room_id": "!room_conf:example.com",
+      "event_id": "$evt_conf_settle_002",
+      "sender": "@alice:example.com"
+    }
+  }
+}
