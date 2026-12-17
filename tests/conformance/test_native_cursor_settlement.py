@@ -1,5 +1,5 @@
 # medre-test-tier: compatibility
-"""Native cursor and settlement conformance for the durable settlement surfaces.
+"""Core admission and checkpoint-persistence conformance for settlement surfaces.
 
 Covers the four manifest transports with named durable settlement surfaces —
 Telegram (poll offset), Matrix (durable batch acknowledgement), Chatmail
@@ -8,20 +8,29 @@ admission with SQLite close/reopen. Reuses the shared durable-admission
 harness and the provider fixture loader from the ingress suites; every
 provider fact decodes through its real SDK-free codec before settlement.
 
-The settlement contract under fault injection:
+Like every shared-harness module, this establishes core storage behavior
+for the fixtures, not native cursor settlement: the provider's
+cursor-advance logic is adapter-owned and stays covered by the adapter
+repositories. The fixtures model each settlement step at the core
+boundary — the ingress admission call plus the checkpoint persistence a
+provider committer performs after a proven admission — and pin that
+boundary under fault injection:
 
-* durable admission commits before the provider cursor advances;
-* a cursor advance past an unsettled fact is refused and the fact stays
-  replayable;
+* durable admission commits before any cursor persistence, and a failed
+  or deferred admission leaves the persisted cursor untouched with the
+  fact replayable;
 * a duplicate native identity admits exactly once across SQLite
   close/reopen;
-* a storage error injected mid-admission leaves the cursor untouched and
-  the fact replayable;
-* cancellation between durable admission and settlement leaves settlement
-  pending, and restart resumes without double-admission;
-* restart replays from the persisted checkpoint only;
-* rejected facts never advance the cursor absent the explicit documented
-  suppression contract, and suppressed facts never route as live work.
+* a storage error injected mid-admission leaves no admitted state, the
+  persisted cursor untouched, and the fact replayable after reopen;
+* cancellation between durable admission and checkpoint persistence
+  leaves the fact admitted and unsettled, and restart resumes without
+  double-admission;
+* restart replays from the persisted checkpoint only, and replaying
+  settled identities never moves the cursor;
+* rejected facts never advance the persisted cursor absent the explicit
+  documented suppression contract, and suppressed facts never route as
+  live work.
 
 No real Telegram, Matrix, Chatmail, or SimpleX service, SDK client, or
 network is involved; no optional SDK module is imported at conformance
@@ -201,10 +210,11 @@ async def _settle(
     *,
     metadata_json: str = "{}",
 ) -> str:
-    """Run the provider-owned settlement sequence and return the event ID.
+    """Model one settlement step at the core boundary and return the event ID.
 
-    Durable admission commits first; the cursor advance follows only a
-    proven admission.
+    Admission runs through the real core ingress runner; the cursor advance
+    is the checkpoint persistence a provider committer performs after a
+    proven admission. The provider's own cursor logic is not exercised.
     """
     result = await runner.admit_ingress(event, "live")
     assert result.created, f"{provider.surface} fact must admit freshly"
@@ -254,7 +264,7 @@ def settlement_runner(settlement_storage: SQLiteStorage) -> PipelineRunner:
 
 
 class TestNativeCursorSettlement:
-    """Settlement contracts observed through canonical events and state."""
+    """Core settlement persistence observed through canonical events and state."""
 
     async def test_duplicate_native_identity_admits_once_across_restart(
         self,
