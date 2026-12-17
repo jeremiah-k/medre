@@ -59,7 +59,14 @@ def _runtime(tmp_path: Path, adapters: dict[str, FakePresentationAdapter]) -> Me
         limits=RuntimeLimits(
             max_inflight_deliveries=4, shutdown_drain_timeout_seconds=0.2
         ),
-        retry=RetryConfig(enabled=False),
+        retry=RetryConfig(
+            enabled=False,
+            # A capacity rejection defers an adapter lane by the retry poll
+            # interval; the 10 s default equals the liveness budgets these
+            # tests wait on, so one rejection under load stalls a healthy
+            # lane for the whole wait. Keep the floor at a fraction of it.
+            interval_seconds=0.25,
+        ),
     )
     app = MedreApp(
         config=config,
