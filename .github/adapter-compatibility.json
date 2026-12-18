@@ -44,7 +44,7 @@
   {
     "transport": "chatmail",
     "repository": "jeremiah-k/medre-adapter-chatmail",
-    "ref": "020f9117eab1e4e90a675577fa632fb11d08e167",
+    "ref": "5d96d372dcbf0f16d1f6745516da61bf05e40f02",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-chatmail"
@@ -84,7 +84,7 @@
   {
     "transport": "irc",
     "repository": "jeremiah-k/medre-adapter-irc",
-    "ref": "2604b226e7e117ca965e59f64f4f288df006b773",
+    "ref": "d04979d5310a672546db8efb27658b340c680cbb",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-irc"

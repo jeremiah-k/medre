@@ -1,0 +1,38 @@
+{
+  "fixture_version": 1,
+  "name": "telegram_settlement_offset_first",
+  "adapter": "telegram",
+  "description": "First polled update of a settlement batch: admitted durably before the poll offset advances past it.",
+  "native_input": {
+    "chat_id": "-1009876543210",
+    "thread_id": "42",
+    "message_id": "201",
+    "text": "Settlement first from Telegram",
+    "timestamp": "2026-12-16T09:00:01+00:00",
+    "author_id": "812345678",
+    "author_name": "Ada Lovelace"
+  },
+  "decode_context": {},
+  "expected": {
+    "event_kind": "message.text",
+    "source_adapter": "telegram_conf",
+    "source_transport_id": "telegram",
+    "source_channel_id": "-1009876543210/42",
+    "source_native_ref": {
+      "adapter": "telegram_conf",
+      "native_channel_id": "-1009876543210",
+      "native_message_id": "201",
+      "native_thread_id": "42"
+    },
+    "payload_shape": {
+      "text": "Settlement first from Telegram"
+    },
+    "relations_count": 0,
+    "metadata_has_native": true,
+    "expected_metadata": {
+      "schema_version": 1,
+      "author_id": "812345678",
+      "author_name": "Ada Lovelace"
+    }
+  }
+}
