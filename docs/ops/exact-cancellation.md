@@ -54,6 +54,8 @@ advance retries, cancel whole events, or infer recipient non-delivery.
 
 Backup and transport journals are independent retention/identity scopes.
 
-- Storage failures exit with code 3.
-- A refused cancellation exits with code 1; a missing or ambiguous preview
-  target exits with code 5.
+| Code | Meaning                               |
+| ---- | ------------------------------------- |
+| 3    | Storage failures                      |
+| 1    | A refused cancellation                |
+| 5    | a missing or ambiguous preview target |
