@@ -1037,24 +1037,35 @@ not a health-polling cadence: adapter health is sampled at startup and during
 explicit `--refresh-health` runs, and the heartbeat republishes the last
 observation between samples.
 
-The `medre.runtime-status.v1` document contains `run_id`, `process_id`, Unix `updated_at`,
-`phase` (`starting`, `running`, `stopping`, `stopped`, `failed`),
-`health_scope` (`unavailable`, `startup`, `retained`), `runtime_health`,
-`health_observed_at` (aggregate publication time, not each adapter's sampling
-time; null for startup and unavailable scopes), `adapters_started`,
-`startup_routes_registered`, and `startup_routes_blocked`. Unknown values are
-null. The route counts are startup-derived expanded-route counts, not current
-route health; retained after startup through shutdown when known. File writes
-use a single off-loop worker with a one-second wait budget. A stalled
-filesystem may leave a stale observation, including at shutdown. On Windows
-a reader that holds the file open blocks its replacement; the publication
-then leaves the last good file and logs once, and the next publication
-after the reader closes the file succeeds. Readers should open, read, and
-close the file.
-Use a dedicated private directory on a local filesystem. The heartbeat
-never opens another adapter, polls a radio, queries storage, exposes message
-content, or constitutes delivery evidence. A fresh heartbeat is not proof of
-fresh health observations or recipient delivery.
+The `medre.runtime-status.v1` document contains
+
+- `run_id`,
+- `process_id`,
+- Unix `updated_at`,
+- `phase` (`starting`, `running`, `stopping`, `stopped`, `failed`),
+- `health_scope` (`unavailable`, `startup`, `retained`),
+- `runtime_health`,
+- `health_observed_at` (aggregate publication time, not each adapter's
+  sampling time; null for startup and unavailable scopes),
+- `adapters_started`,
+- `startup_routes_registered`, and
+- `startup_routes_blocked`.
+
+Unknown values are null. The route counts are startup-derived expanded-route
+counts, not current route health; retained after startup through shutdown when
+known.
+
+File writes use a single off-loop worker with a one-second wait budget. A
+stalled filesystem may leave a stale observation, including at shutdown. On
+Windows a reader that holds the file open blocks its replacement; the
+publication then leaves the last good file and logs once, and the next
+publication after the reader closes the file succeeds. Readers should open,
+read, and close the file. Use a dedicated private directory on a local
+filesystem.
+
+The heartbeat never opens another adapter, polls a radio, queries storage,
+exposes message content, or constitutes delivery evidence. A fresh heartbeat
+is not proof of fresh health observations or recipient delivery.
 
 ### medre probe: health checks on the status file
 
@@ -1109,18 +1120,24 @@ Readiness details:
   observed within that window; it fails when health scope is not `retained`
   or the observation is older than the window.
 
-Every mode also rejects missing, symlinked, non-regular, oversized, or
-malformed files (including duplicate JSON members), unsupported schemas, stale heartbeats, timestamps far in
-the future, and — unless `--no-process-check` is passed — observations that
-predate the current container's PID 1 or the heartbeat PID's current process
-start time, or heartbeat PIDs that no longer exist. This last fence is what
-lets a restarted container fail closed instead of qualifying on its
-predecessor's surviving status file. The fence needs readable process
-metadata for PID 1 and the heartbeat PID in the same PID namespace: where
-the kernel hides it, the probe still verifies PID existence but cannot date
-the process and skips that start-time comparison. Use `--no-process-check`
-only for offline inspection where `/proc` lifetime verification is
-impossible.
+Every mode also rejects
+
+- missing, symlinked, non-regular, oversized, or malformed files (including
+  duplicate JSON members),
+- unsupported schemas,
+- stale heartbeats,
+- timestamps far in the future, and — unless `--no-process-check` is passed —
+  observations that predate the current container's PID 1 or the heartbeat
+  PID's current process start time, or heartbeat PIDs that no longer exist.
+
+This last fence is what lets a restarted container fail closed instead of
+qualifying on its predecessor's surviving status file. The fence needs
+readable process metadata for PID 1 and the heartbeat PID in the same PID
+namespace: where the kernel hides it, the probe still verifies PID existence
+but cannot date the process and skips that start-time comparison.
+
+Use `--no-process-check` only for offline inspection where `/proc` lifetime
+verification is impossible.
 
 `--max-age SECONDS` and `--max-future-skew SECONDS` override the freshness
 budgets. `--json` prints the structured result (`ok`, `mode`, `code`,

@@ -69,39 +69,44 @@ the backup.
 These rules hold on every path; the tooling enforces them and the guarded
 migration depends on them.
 
-**MEDRE never automatically downgrades an upgraded database.** An upgrade
-is one-directional: additive, transactional, and idempotent. A database
-whose catalog declares objects the running build does not declare may hold
-a NEWER catalog written by a newer build, and every open path refuses it
-with a `StorageDowngradeRefusedError` that names both catalog states —
-the stored object inventory and this build's declared inventory — instead
-of planning or executing any schema downgrade. `medre storage status`
-reports the same refusal as an `unsupported` verdict with an explicit
-"automatic downgrade refused" diagnostic. When you see it, do not reset:
-the database is preserved untouched. Resolve it with a compatible build
-that declares that catalog, or make a deliberate recovery or reset
-decision. Never point an older build at an upgraded database expecting it
-to "just work"; that refusal is the tooling keeping the evidence intact.
+**MEDRE never automatically downgrades an upgraded database.** An upgrade is
+one-directional: additive, transactional, and idempotent.
+
+A database whose catalog declares objects the running build does not declare
+may hold a NEWER catalog written by a newer build, and every open path refuses
+it with a `StorageDowngradeRefusedError` that names both catalog states — the
+stored object inventory and this build's declared inventory — instead of
+planning or executing any schema downgrade. `medre storage status` reports the
+same refusal as an `unsupported` verdict with an explicit "automatic downgrade
+refused" diagnostic.
+
+When you see it, do not reset: the database is preserved untouched. Resolve it
+with a compatible build that declares that catalog, or make a deliberate
+recovery or reset decision. Never point an older build at an upgraded database
+expecting it to "just work"; that refusal is the tooling keeping the evidence
+intact.
 
 **When explicitly supplied the stopped live database, MEDRE refuses a divergent
-core-state restore.**
-Evidence backfill also runs before any erase: a guarded upgrade copies
-legacy uncertainty out of free-form diagnostics into the typed evidence
-tables while the legacy columns still exist, so no history is erased
-before its replacement is durably in place. A backup, however, is a
-point-in-time copy, and restoring an old one can silently discard
-delivery evidence recorded after it was taken. The stopped-state restore
-refuses any existing destination outright, so it cannot overwrite a live
-installation directly; the remaining risk is switching the installation
-root to a restored copy afterward. **Always** supply `--against-live` for
-such a switch. The restore compares the verified staged core database to the
-stopped live database: any receipt watermark difference refuses the restore,
-and a different logical catalog or row history refuses it even when
-watermarks are equal. Purely physical maintenance on the live database
-(`VACUUM`, `ANALYZE`) does not refuse, because the comparison hashes the
-logical catalog and row content rather than physical layout. Two branches may
-assign the same receipt sequence to different records, and a native handoff
-or operator decision need not advance that sequence:
+core-state restore.** Evidence backfill also runs before any erase: a guarded
+upgrade copies legacy uncertainty out of free-form diagnostics into the typed
+evidence tables while the legacy columns still exist, so no history is erased
+before its replacement is durably in place.
+
+A backup, however, is a point-in-time copy, and restoring an old one can
+silently discard delivery evidence recorded after it was taken. The
+stopped-state restore refuses any existing destination outright, so it cannot
+overwrite a live installation directly; the remaining risk is switching the
+installation root to a restored copy afterward. **Always** supply
+`--against-live` for such a switch.
+
+The restore compares the verified staged core database to the stopped live
+database: any receipt watermark difference refuses the restore, and a
+different logical catalog or row history refuses it even when watermarks are
+equal. Purely physical maintenance on the live database (`VACUUM`, `ANALYZE`)
+does not refuse, because the comparison hashes the logical catalog and row
+content rather than physical layout. Two branches may assign the same receipt
+sequence to different records, and a native handoff or operator decision need
+not advance that sequence:
 
 ```bash
 python -m medre.maintenance.stopped_cli restore \
@@ -113,15 +118,19 @@ python -m medre.maintenance.stopped_cli restore \
 The command reports `refused` and exits nonzero when the core histories
 contradict, including equal-watermark divergence and a backup whose watermark
 is strictly newer than the live database's. An unreadable live database also
-refuses. There is no comparison-passing restore over a live database that has
-advanced, diverged, or become unreadable: capture a fresh stopped snapshot of
-that installation and restore it against the same live database, or restore
-to an unused destination and reconcile the evidence explicitly. A supplied
+refuses.
+
+There is no comparison-passing restore over a live database that has advanced,
+diverged, or become unreadable: capture a fresh stopped snapshot of that
+installation and restore it against the same live database, or restore to an
+unused destination and reconcile the evidence explicitly. A supplied
 `--against-live` path that does not exist, like an omitted one, skips the
-check and is only appropriate for a genuinely new installation without a
-prior authoritative database. Core equality does not prove that transport-side
-sends or operator actions outside the selected state files are included;
-reconcile those effects before activating the restored installation.
+check and is only appropriate for a genuinely new installation without a prior
+authoritative database.
+
+Core equality does not prove that transport-side sends or operator actions
+outside the selected state files are included; reconcile those effects before
+activating the restored installation.
 
 A restored database may contain content from before collection, including
 copies in SQLite page images. Keep the restored database offline and assess its
@@ -195,18 +204,22 @@ because a database was created by an older release.
 ### Step-by-step reset procedure
 
 **Reset freely only when you intend to discard the entire test bridge state.**
-A new installation does not need to preserve an empty or disposable
-SQLite database. Once you have sent real traffic, however, MEDRE may have
-queued outbound deliveries awaiting a retry or native handoff confirmation.
-Clearing the database drops those pending operations and the native IDs used to
-correlate replies and avoid unsafe duplicate sends. It also discards historical
+A new installation does not need to preserve an empty or disposable SQLite
+database.
+
+Once you have sent real traffic, however, MEDRE may have queued outbound
+deliveries awaiting a retry or native handoff confirmation. Clearing the
+database drops those pending operations and the native IDs used to correlate
+replies and avoid unsafe duplicate sends. It also discards historical
 inspection data; this is an operator choice, not a requirement to archive
-messages forever. Stop MEDRE and all other SQLite readers/writers before any
-reset, inspect outstanding work if it matters, and keep a private archive only
-when you actually need one. See
-[inspect a stale store before reset](#inspect-a-stale-store-before-reset).
-The failed-delivery recovery view does not enumerate queued work and may refuse
-an incompatible schema.
+messages forever.
+
+Stop MEDRE and all other SQLite readers/writers before any reset, inspect
+outstanding work if it matters, and keep a private archive only when you
+actually need one. See
+[inspect a stale store before reset](#inspect-a-stale-store-before-reset). The
+failed-delivery recovery view does not enumerate queued work and may refuse an
+incompatible schema.
 
 1. **Resolve the database path.** `medre paths` shows the state directory;
    `medre storage status --storage-path PATH` inspects the schema. Use the
@@ -384,18 +397,20 @@ Run the sweep explicitly with:
 medre storage sweep-telemetry --storage-path /path/to/medre.sqlite --yes
 ```
 
-The sweep runs online: both tables' removals commit in one transaction
-that serializes with any running MEDRE writer, so scheduling it (for
-example from a cron or systemd timer) does not require stopping the bridge.
-It prints a content-free JSON report with the per-table removal counts and
-the cutoffs, and refuses without `--yes`. On a busy writer it can fail with
-a busy-lock message; retry when the writer is idle. Any other SQLite
-failure reports the underlying error instead. Before deleting, the
-sweep classifies the catalog and sweeps only a current catalog or a
-recognized additive predecessor: a database without a MEDRE stamp, without
-recognizable MEDRE authority tables, or carrying an otherwise unsupported
-catalog is refused and its rows are left unchanged. `storage reset` keeps
-the broader ownership gate because it is an explicit destructive recovery.
+The sweep runs online: both tables' removals commit in one transaction that
+serializes with any running MEDRE writer, so scheduling it (for example from a
+cron or systemd timer) does not require stopping the bridge. It prints a
+content-free JSON report with the per-table removal counts and the cutoffs,
+and refuses without `--yes`. On a busy writer it can fail with a busy-lock
+message; retry when the writer is idle. Any other SQLite failure reports the
+underlying error instead.
+
+Before deleting, the sweep classifies the catalog and sweeps only a current
+catalog or a recognized additive predecessor: a database without a MEDRE
+stamp, without recognizable MEDRE authority tables, or carrying an otherwise
+unsupported catalog is refused and its rows are left unchanged.
+`storage reset` keeps the broader ownership gate because it is an explicit
+destructive recovery.
 
 The sweep never deletes delivery evidence. Receipts, delivery observations,
 outbox rows, native references, canonical events, the bounds of
@@ -414,27 +429,33 @@ medre inspect work-status --adapter matrix --storage-path /path/to/medre.sqlite
 medre inspect work-status --json --storage-path /path/to/medre.sqlite
 ```
 
-The command reads one consistent snapshot of durable storage and reports,
-per destination, how many current delivery generations are outstanding and
-why: recorded unstarted work, scheduled future retry, reserved work, or
-native queue admission. Unstarted includes pending work and retries not
-classified as scheduled, including previously attempted work. These categories
-and grace flags are not worker claimability checks. Each destination shows the oldest known anchor (or an
-item with unknown age when none are usable), its precise age origin, the
-selected delivery identity, and a read-only event-level inspection of its
-recovery facts. The follow-up reads current state, not this snapshot. Match the
-plan, channel and outbox ID; if the generation has changed, resample work
-status. An event may have multiple deliveries. POSIX shells receive a quoted command;
-Windows receives a JSON argument list (not shell code). Pass those arguments
-to `medre`, preserving each item, for example from a Python subprocess.
-The live comparison clock is sampled just after pinning the snapshot;
-an explicit comparison time does not reconstruct a historical database.
-Retry deadlines, lease expiry, queue grace and age anchors are compared as
-instants. Equal-generation authority retains its shared stored-text tie-break.
-Missing or unusable anchors give unknown age; an unusable retry deadline
-does not prove it is due.
-The view does not normalize retained data or change scheduler eligibility.
-For noncanonical legacy timestamp spellings the current dispatch guards may
+The command reads one consistent snapshot of durable storage and reports, per
+destination, how many current delivery generations are outstanding and why:
+recorded unstarted work, scheduled future retry, reserved work, or native
+queue admission. Unstarted includes pending work and retries not classified as
+scheduled, including previously attempted work. These categories and grace
+flags are not worker claimability checks.
+
+Each destination shows the oldest known anchor (or an item with unknown age
+when none are usable), its precise age origin, the selected delivery identity,
+and a read-only event-level inspection of its recovery facts. The follow-up
+reads current state, not this snapshot. Match the plan, channel and outbox ID;
+if the generation has changed, resample work status. An event may have
+multiple deliveries.
+
+POSIX shells receive a quoted command; Windows receives a JSON argument list
+(not shell code). Pass those arguments to `medre`, preserving each item, for
+example from a Python subprocess.
+
+The live comparison clock is sampled just after pinning the snapshot; an
+explicit comparison time does not reconstruct a historical database. Retry
+deadlines, lease expiry, queue grace and age anchors are compared as instants.
+Equal-generation authority retains its shared stored-text tie-break. Missing
+or unusable anchors give unknown age; an unusable retry deadline does not
+prove it is due.
+
+The view does not normalize retained data or change scheduler eligibility. For
+noncanonical legacy timestamp spellings the current dispatch guards may
 compare differently; inspect the exact delivery before acting. Reading the
 view starts no adapter, opens no native profile, and submits, replays,
 retires, or migrates nothing.

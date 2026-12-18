@@ -102,16 +102,21 @@ delivered lines look like:
 The two-letter tag is the origin code core composes for a known foreign
 source.
 
+### Set a source label
+
 Set a source label when you bridge several channels from one network: on a
 tagged foreign line the label joins the sender as
 `[MT] Alice/Your MT Groupname: Meet at the trailhead`, while a same-transport
 route keeps the bare sender — no tag and no label — unless the destination's
-`relay_prefix` template adds them. That template overrides the composed
-default, and an empty `relay_prefix` disables the prefix. On radio targets the
-tagged composed prefix truncates the sender to five characters, while an
-untagged same-transport relay keeps the short sender name untruncated (a
-MeshCore line without a contact label falls back to its public-key prefix);
-the prefix and message share the same byte budget.
+`relay_prefix` template adds them.
+
+That template overrides the composed default, and an empty `relay_prefix`
+disables the prefix.
+
+On radio targets the tagged composed prefix truncates the sender to five
+characters, while an untagged same-transport relay keeps the short sender name
+untruncated (a MeshCore line without a contact label falls back to its
+public-key prefix); the prefix and message share the same byte budget.
 
 MEDRE records what happened at each destination. A chat server accepting a
 message and a radio taking a packet for transmission are different results.

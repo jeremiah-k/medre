@@ -63,40 +63,43 @@ single readiness line:
 2026-10-18T20:00:01-0500 [INFO] medre: All adapters ready — MEDRE runtime running
 ```
 
-The banner renders after every adapter has settled, so adapter blocks
-report confirmed facts rather than startup previews. Each adapter block
-carries the instance name, its status (`ready`, `degraded`, `failed`, or
-`build failed`) and startup attempt duration (where a start was attempted),
-with the adapter's startup-info facts packed beneath in the shared
-`label value · label value` grammar;
-last-known cached facts keep their `(cached)` marker, and suppressed
-rows keep the `… +N more` marker. Degraded and failed blocks render a
-reason line. A failed start keeps its attempt duration, excluding cleanup;
-a build failure has no startup duration. Failed instances may show last-known
-cached facts, which do not imply connectivity or readiness. The final line
-claims full readiness only when every attempted adapter is ready; otherwise
-it reports the honest count, for
-example `MEDRE runtime running — 1/2 adapter(s) ready, 1 failed`.
-If the banner cannot be rendered, the CLI logs a warning and continues running
-until shutdown.
+The banner renders after every adapter has settled, so adapter blocks report
+confirmed facts rather than startup previews. Each adapter block carries the
+instance name, its status (`ready`, `degraded`, `failed`, or `build failed`)
+and startup attempt duration (where a start was attempted), with the adapter's
+startup-info facts packed beneath in the shared `label value · label value`
+grammar; last-known cached facts keep their `(cached)` marker, and suppressed
+rows keep the `… +N more` marker.
 
-This abbreviated text example omits some component logs.
-The `Core`, `Python` and `Adapter` lines report the running installation:
-adapter entries show installed versions and a compact provenance label —
+Degraded and failed blocks render a reason line. A failed start keeps its
+attempt duration, excluding cleanup; a build failure has no startup duration.
+Failed instances may show last-known cached facts, which do not imply
+connectivity or readiness.
+
+The final line claims full readiness only when every attempted adapter is
+ready; otherwise it reports the honest count, for example `MEDRE runtime
+running — 1/2 adapter(s) ready, 1 failed`. If the banner cannot be rendered,
+the CLI logs a warning and continues running until shutdown.
+
+This abbreviated text example omits some component logs. The `Core`, `Python`
+and `Adapter` lines report the running installation: adapter entries show
+installed versions and a compact provenance label —
 `github:owner/repo@<commit>` (or `git:host/path@<commit>` for other hosts,
 `hg:`/`svn:` revisions), `pypi` when no direct URL is recorded, `editable:`/
 `local:` for local directories, or `url:` for a direct source location.
-Community distributions appear with their normalized
-package name in brackets. This is an inventory, not a list of enabled adapters
-or proof of installed bytes or qualification. Unreadable metadata yields `?`,
-`unknown`, or an incomplete-inventory notice without stopping startup.
+
+Community distributions appear with their normalized package name in brackets.
+This is an inventory, not a list of enabled adapters or proof of installed
+bytes or qualification. Unreadable metadata yields `?`, `unknown`, or an
+incomplete-inventory notice without stopping startup.
+
 URL userinfo, queries and fragments are redacted, but paths and hostnames may
 be private; review logs before sharing. See the
 [package-management spec](../spec/package-management.md#startup-installation-summary).
+
 Adapter startup durations depend on the SDK and connection. `Routes` counts
 configured routes; `Routing` separates current live eligibility from
-build-time registration (the expanded-registration count itself logs at
-DEBUG).
+build-time registration (the expanded-registration count itself logs at DEBUG).
 
 ### Startup Checklist
 
@@ -158,19 +161,24 @@ All commands print a human-readable error to stderr before exiting nonzero.
 
 The N-of-M form (`MEDRE runtime running — 1/2 adapter(s) ready, …`) confirms
 only that adapter owners started and settled; the all-ready form
-(`All adapters ready — MEDRE runtime running`) also reflects healthy
-startup observations. Matrix keeps its first sync inside
-startup for up to `initial_sync_timeout_seconds` after room joins (45 seconds
-by default), logging the wait as startup progress. An acknowledgement within
-that budget permits healthy startup without an initial degradation warning.
-A native sync failure or reconnect is reported immediately. On wait expiry,
-Matrix starts with its actual degraded health and keeps native recovery active.
+(`All adapters ready — MEDRE runtime running`) also reflects healthy startup
+observations.
+
+Matrix keeps its first sync inside startup for up to
+`initial_sync_timeout_seconds` after room joins (45 seconds by default),
+logging the wait as startup progress. An acknowledgement within that budget
+permits healthy startup without an initial degradation warning. A native sync
+failure or reconnect is reported immediately. On wait expiry, Matrix starts
+with its actual degraded health and keeps native recovery active.
+
 Set the wait to `0` for immediate classification. The runtime's per-adapter
 startup deadline covers login, joins, and the wait together; allow a larger
-runtime budget when needed. Later native notifications update current health automatically. Look for
+runtime budget when needed.
+
+Later native notifications update current health automatically. Look for
 `Adapter <id> health changed: degraded -> healthy` and
-`Runtime current health: healthy`; a fresh manual probe is not required just
-to acknowledge native recovery.
+`Runtime current health: healthy`; a fresh manual probe is not required just to
+acknowledge native recovery.
 
 The startup record remains a historical observation. Runtime snapshots expose
 later reports under live health without rewriting that record. A late callback
@@ -224,7 +232,23 @@ MEDRE shuts down in reverse dependency order: adapters → pipeline runner → s
 | Other pending outbox items                                             | Preserved — remain in storage, reclaimable on next startup                          |
 | Non-terminal outbox (`pending`, `retry_wait`, `in_progress`, `queued`) | Preserved as resumable work. `ShutdownEvidence.resume_expected=True` when present.  |
 
-Non-terminal outbox items survive shutdown in SQLite. On next startup, due retry work is claimed from the durable outbox by the RetryWorker (if retry is enabled). Pending and expired-lease outbox items are reclaimed through `claim_due_outbox_items()` or the normal dispatch path; `queued` rows are the durable confirmation-pending disposition and are never claimed or re-dispatched. Receipts remain immutable evidence rather than scheduling authority. Eligible work can be retried under a fresh claim. Radio recovery continues only a proven-unsent suffix; accepted parts are not replayed, and unknown or submitting native handoffs remain held. Non-terminal outbox work is intentionally preserved as resumable work, not cancelled. The `ShutdownEvidence` record reports `resume_expected=True` when pending work was left at shutdown, and `outbox_shutdown_policy="resumable"` signals that the resumable policy is active.
+Non-terminal outbox items survive shutdown in SQLite. On next startup, due
+retry work is claimed from the durable outbox by the RetryWorker (if retry is
+enabled).
+
+Pending and expired-lease outbox items are reclaimed through
+`claim_due_outbox_items()` or the normal dispatch path; `queued` rows are the
+durable confirmation-pending disposition and are never claimed or
+re-dispatched. Receipts remain immutable evidence rather than scheduling
+authority. Eligible work can be retried under a fresh claim.
+
+Radio recovery continues only a proven-unsent suffix; accepted parts are not
+replayed, and unknown or submitting native handoffs remain held. Non-terminal
+outbox work is intentionally preserved as resumable work, not cancelled.
+
+The `ShutdownEvidence` record reports `resume_expected=True` when pending work
+was left at shutdown, and `outbox_shutdown_policy="resumable"` signals that
+the resumable policy is active.
 
 ### Signal Handling
 

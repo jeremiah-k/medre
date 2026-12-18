@@ -36,28 +36,29 @@ medre replay --mode dry_run --config my-bridge.yaml
 medre replay --mode best_effort --config my-bridge.yaml
 ```
 
-`best_effort` starts the configured runtime in the replay-delivery scope
-(real adapters included — delivery requires them), executes the
-re-delivery, holds adapters open for a bounded drain of in-flight
-outbound deliveries, then stops. The pre-stop drain and the runtime
-stop's own capacity drain share one `limits.shutdown_drain_timeout_seconds`
-deadline — congestion cannot spend the documented drain budget twice
-(the CLI passes its already-running deadline into `stop()`). Queue-backed
-completions (and native failures) are finalized by the
-adapters' real `DeliveryFeedback` through the lifecycle authority, carrying
-the replay attempt's own `source`/`replay_run_id` lineage; the bounded drain
-is only a wait and never infers per-message delivery truth. A replay body
-failure or cancellation stays the operator-facing error: secondary
-teardown failures are logged, never silently swallowed, and never replace
-the primary failure. The
-replay-delivery scope starts storage, pipeline, and adapters
-only: the durable-ingress and retry workers do not run, so the replay
-never dispatches unrelated due `pending`/`retry_wait` outbox rows and
-never routes live ingress received during the window. Ingress received
-while scoped still crosses the durable admission boundary (canonical
-event + pending work marker committed) and is processed by the next
-normal live start — deferred, not lost. Other modes run without starting
-adapters and without delivery side effects.
+`best_effort` starts the configured runtime in the replay-delivery scope (real
+adapters included — delivery requires them), executes the re-delivery, holds
+adapters open for a bounded drain of in-flight outbound deliveries, then stops.
+The pre-stop drain and the runtime stop's own capacity drain share one
+`limits.shutdown_drain_timeout_seconds` deadline — congestion cannot spend the
+documented drain budget twice (the CLI passes its already-running deadline into
+`stop()`).
+
+Queue-backed completions (and native failures) are finalized by the adapters'
+real `DeliveryFeedback` through the lifecycle authority, carrying the replay
+attempt's own `source`/`replay_run_id` lineage; the bounded drain is only a
+wait and never infers per-message delivery truth. A replay body failure or
+cancellation stays the operator-facing error: secondary teardown failures are
+logged, never silently swallowed, and never replace the primary failure.
+
+The replay-delivery scope starts storage, pipeline, and adapters only: the
+durable-ingress and retry workers do not run, so the replay never dispatches
+unrelated due `pending`/`retry_wait` outbox rows and never routes live ingress
+received during the window. Ingress received while scoped still crosses the
+durable admission boundary (canonical event + pending work marker committed)
+and is processed by the next normal live start — deferred, not lost.
+
+Other modes run without starting adapters and without delivery side effects.
 
 ### Find Current Unresolved Deliveries
 
@@ -1078,17 +1079,20 @@ medre recover --event EVENT --storage-path private.sqlite \
   --exact-plan-id PLAN --exact-adapter matrix --exact-channel '!room-a:example.org' --json
 ```
 
-Use `--exact-no-channel` in place of `--exact-channel` when the stored
-delivery identity has no channel. The returned `observed_fingerprint` identifies
-the current snapshot and `excluded_sibling_count` makes the limited scope
-visible. **This is not a send command.** A replay without an exact-target
-flag still uses broad adapter/route selection and can affect other rooms.
-Use `medre replay --exact-target-json` with the values from the exact
-preview to scope replay to one delivery. Uncertain, active or scheduled
-attempts remain under their original
-lifecycle owner; an audited resume/resolve decision over an unstarted target
-is recorded separately with `medre resolve --action` (see
+Use `--exact-no-channel` in place of `--exact-channel` when the stored delivery
+identity has no channel. The returned `observed_fingerprint` identifies the
+current snapshot and `excluded_sibling_count` makes the limited scope visible.
+
+**This is not a send command.** A replay without an exact-target flag still
+uses broad adapter/route selection and can affect other rooms. Use
+`medre replay --exact-target-json` with the values from the exact preview to
+scope replay to one delivery.
+
+Uncertain, active or scheduled attempts remain under their original lifecycle
+owner; an audited resume/resolve decision over an unstarted target is recorded
+separately with `medre resolve --action` (see
 [exact-target decisions](exact-target-decisions.md)).
+
 An absent or ambiguous exact target exits with `5` (not found), while malformed
 selector flags exit with `2` (configuration). Storage/data errors are not
 reclassified as missing destinations.

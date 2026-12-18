@@ -37,12 +37,18 @@ by upgrading.
 
 ## Scope
 
-In scope: credential or token leakage through logs, diagnostics, reports, or
-example files; violations of the content privacy ceiling and retention
-boundaries; storage integrity; evidence claims that overstate what was
-observed; unsafe defaults in the deployment surfaces (Docker, Compose, Helm).
+In scope:
 
-Out of scope: attacks that require local shell access or control of the
-host's configuration files, denial of service against self-hosted
-deployments, and vulnerabilities in third-party chat or radio services
-themselves.
+- credential or token leakage through logs, diagnostics, reports, or example
+  files;
+- violations of the content privacy ceiling and retention boundaries;
+- storage integrity;
+- evidence claims that overstate what was observed;
+- unsafe defaults in the deployment surfaces (Docker, Compose, Helm).
+
+Out of scope:
+
+- attacks that require local shell access or control of the host's
+  configuration files,
+- denial of service against self-hosted deployments, and
+- vulnerabilities in third-party chat or radio services themselves.

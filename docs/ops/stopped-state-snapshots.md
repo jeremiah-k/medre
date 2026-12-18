@@ -23,6 +23,8 @@ stopped-installation capture — native identity material, credentials, and
 transport-owned stores are outside its scope and still require this
 workflow.
 
+## `create_stopped_snapshot(root, output, entries, runtime_stopped=True)`
+
 `create_stopped_snapshot(root, output, entries, runtime_stopped=True)` uses
 SQLite's backup API for every selected plaintext SQLite file, including adapter
 ledgers and native profiles, to retain committed WAL content in each standalone
@@ -32,8 +34,14 @@ paths, duplicate names, invalid database integrity, and existing destinations
 are rejected. The stopped-runtime flag is an explicit operator assertion,
 **not proof** that a native process is absent.
 
+## `verify_stopped_snapshot(output)`
+
 `verify_stopped_snapshot(output)` rejects missing, altered, unexpected or
-symlinked content. `restore_stopped_snapshot(output, new_root,
+symlinked content.
+
+## `restore_stopped_snapshot(output, new_root, runtime_stopped=True)`
+
+`restore_stopped_snapshot(output, new_root,
  runtime_stopped=True)` verifies first and restores atomically into an
 **absent destination directory**. Staged copies must match the original verified digests even if the snapshot
 changes during restore. A destination is exclusively reserved before publication;
@@ -42,22 +50,27 @@ including ones created during staging, are preserved.
 Use a separate administrative switch of the installation root only after
 validating native identity/profiles and confirming all old owners are stopped.
 
+## `--against-live` comparison
+
 Restoring into a new directory does not automatically compare an existing
 installation. When the restored directory may replace an existing installation,
 pass its stopped core database with `--against-live PATH` (or `live_database`).
 That option compares the **verified staged database** against the stopped live
-core database. Any receipt high-water difference refuses the restore in either
-direction — a lower one would erase newer delivery evidence, and a higher one
-marks the branches as divergent — and a different logical catalog or row
-history is refused **even when the high-water numbers match**: operator
-decisions and native effects need not append receipts, and different branches
-can allocate the same sequence. Purely physical maintenance on the live
-database (`VACUUM`, `ANALYZE`) does not refuse. An unreadable live database
-also refuses the restore. A `--against-live` path that is omitted or does not
-exist skips this comparison and MUST NOT be treated as evidence that a
-replacement is safe. Never start both installations together. Reconcile
-transport-side effects separately, since a matching core database does not
-attest native systems. See
+core database.
+
+Any receipt high-water difference refuses the restore in either direction — a
+lower one would erase newer delivery evidence, and a higher one marks the
+branches as divergent — and a different logical catalog or row history is
+refused **even when the high-water numbers match**: operator decisions and
+native effects need not append receipts, and different branches can allocate
+the same sequence. Purely physical maintenance on the live database (`VACUUM`,
+`ANALYZE`) does not refuse. An unreadable live database also refuses the
+restore.
+
+A `--against-live` path that is omitted or does not exist skips this comparison
+and MUST NOT be treated as evidence that a replacement is safe. Never start
+both installations together. Reconcile transport-side effects separately, since
+a matching core database does not attest native systems. See
 [operator workflows](operator-workflows.md) for the full policy wording.
 
 No delivery attempt is sent, reopened, or changed by these functions. A
@@ -126,14 +139,18 @@ names from the installed SDK and the configured `database_prefix`; include
 **every** profile database and identity-bearing file. Include the
 `profile.medre-owner.lock` Linux ownership guard as an opaque identity file
 when present; do not rely on its saved bytes to establish a live lock after
-restore. Map configured `state_dir`, `native_cache_dir` (`XDG_CACHE_HOME`),
+restore.
+
+Map configured `state_dir`, `native_cache_dir` (`XDG_CACHE_HOME`),
 `database_prefix`, and any other identity-bearing XDG directories into the
 selected common root. If configured state lives outside that root, stop the
 native SDK and prepare a coherent transport-owned export before capture; do
 not point a manifest through symlinks or claim that a copied partial tree is
-complete. An inventory's declared adapter set is closed and each listed
-adapter must own selected state, but this cannot detect unlisted native
-state. The operator must compare the inventory to actual adapter locations.
+complete.
+
+An inventory's declared adapter set is closed and each listed adapter must own
+selected state, but this cannot detect unlisted native state. The operator must
+compare the inventory to actual adapter locations.
 
 ```bash
 python -m medre.maintenance.stopped_cli capture \
