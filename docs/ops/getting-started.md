@@ -100,12 +100,14 @@ Use [first-run evidence](first-run-walkthrough.md) to find the event and read
 its delivery receipts. Check the recipient separately from MEDRE's recorded
 handoff.
 
-MEDRE stores messages and delivery records locally. For local retention,
-an opt-in relay-only policy can logically collect eligible, settled message
-text. For dispatch, an explicitly enabled hard content ceiling fences new local
+MEDRE stores messages and delivery records locally. For local retention, an
+opt-in relay-only policy can logically collect eligible, settled message text.
+
+For dispatch, an explicitly enabled hard content ceiling fences new local
 native dispatch starts when the deadline is observed, and work already accepted
-by a transport may still arrive later. The guarded
-retirement sweep for expired unstarted work is disabled by default.
+by a transport may still arrive later. The guarded retirement sweep for expired
+unstarted work is disabled by default.
+
 General timed retention profiles and physical erasure are not available, and
 copies held by connected transports and adapters are unaffected. See
 [privacy and message storage](message-storage.md) before bridging sensitive

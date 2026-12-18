@@ -138,21 +138,23 @@ association makes the other the sole owner. Only a finding for the event that
 is already the blob's sole owner predicts that deletion.
 
 A failing verification means content-potential values exist now for an
-enforced event. It does not mean the receipt was wrong: the receipt
-records what its transaction removed and verified. Enable
-[`retry.ceiling_sweep`](configuration.md#content-ceiling-sweep),
-run MEDRE in live mode, and re-run verification after the sweep reaches
-the receipt's page. A passing window covers only its examined receipts.
-Check `receipts_examined` for an empty window and audit separately for
-elapsed ceilings awaiting enforcement. A failed single-event verdict
-distinguishes `event_state=no_receipt` from `event_state=receipt_failed`.
-With no receipt there is no purge proof: verify the event exists and its
-ceiling has elapsed before asking enforcement to create a receipt. An
-unknown event cannot be fixed by sweeping. `receipt_failed` means proof
-exists but residual content remains: enable the sweep and re-verify after
-it revisits the receipt. If residual stores remain after that page was
-processed, stop and investigate — that is a loud inconsistency, not a
-normal state.
+enforced event. It does not mean the receipt was wrong: the receipt records
+what its transaction removed and verified. Enable
+[`retry.ceiling_sweep`](configuration.md#content-ceiling-sweep), run MEDRE in
+live mode, and re-run verification after the sweep reaches the receipt's page.
+
+A passing window covers only its examined receipts. Check `receipts_examined`
+for an empty window and audit separately for elapsed ceilings awaiting
+enforcement.
+
+A failed single-event verdict distinguishes `event_state=no_receipt` from
+`event_state=receipt_failed`. With no receipt there is no purge proof: verify
+the event exists and its ceiling has elapsed before asking enforcement to
+create a receipt. An unknown event cannot be fixed by sweeping.
+`receipt_failed` means proof exists but residual content remains: enable the
+sweep and re-verify after it revisits the receipt. If residual stores remain
+after that page was processed, stop and investigate — that is a loud
+inconsistency, not a normal state.
 
 ## Rehearse on a disposable copy
 
@@ -323,52 +325,59 @@ installation and erases no bytes anywhere: the copy still holds freed pages
 and WAL images, and so does the live store until the explicit erasure
 procedure in [the ceiling specification](../spec/content-privacy-ceiling.md)
 is performed on it. Events whose ceiling has not elapsed stay `not_elapsed`
-and untouched. Each pass is bounded twice: it enforces at most 50 elapsed
-events without a receipt and revisits at most 50 already-receipted events
-for late-write residuals, each bound advancing a durable cursor that wraps
-at the end of its queue. A copy with more pending or residual work than one
-pass covers therefore needs repeated passes, and an empty `elapsed_pending`
-list alone is not the finish line: a late write landing on a receipt the
-residual cursor has not yet revisited keeps `residual_enforced` populated
-while `elapsed_pending` is already empty and the first verify page passes.
-The rehearsal is complete when one audit call reports
-`"elapsed_pending": []` and `"residual_enforced": []` with both `*_has_more`
-flags false — page the audit lists with `--after-event` and their
-`*_next_after_event` values when a report says otherwise — and every
-`verify` page reports `"verdict": "passed"` from the first receipt through
-`receipts_has_more: false` (exit code 0 on each page). The production path
-is the opt-in sweep below; the rehearsal predicts its behavior because both
-call the same guarded transition, and the enabled sweep repeats its bounded
-passes on its own schedule.
+and untouched.
+
+Each pass is bounded twice: it enforces at most 50 elapsed events without a
+receipt and revisits at most 50 already-receipted events for late-write
+residuals, each bound advancing a durable cursor that wraps at the end of its
+queue. A copy with more pending or residual work than one pass covers
+therefore needs repeated passes, and an empty `elapsed_pending` list alone is
+not the finish line: a late write landing on a receipt the residual cursor has
+not yet revisited keeps `residual_enforced` populated while `elapsed_pending`
+is already empty and the first verify page passes.
+
+The rehearsal is complete when one audit call reports `"elapsed_pending": []`
+and `"residual_enforced": []` with both `*_has_more` flags false — page the
+audit lists with `--after-event` and their `*_next_after_event` values when a
+report says otherwise — and every `verify` page reports `"verdict": "passed"`
+from the first receipt through `receipts_has_more: false` (exit code 0 on each
+page).
+
+The production path is the opt-in sweep below; the rehearsal predicts its
+behavior because both call the same guarded transition, and the enabled sweep
+repeats its bounded passes on its own schedule.
 
 ## Failure and corruption policy
 
-A failed sweep tick changes nothing durable. Each event's enforcement runs
-as one `BEGIN IMMEDIATE` transaction, and a verification failure rolls the
-whole transaction back: no receipt is written, no partial purge commits,
-and the durable cursor stays where it was. The worker logs the failure,
-increments `ceiling_sweep_errors` in the runtime snapshot, and leaves the
-content expired and read-denied; the audit keeps reporting
-`elapsed_pending`, and the next due tick retries. When an external writer
-holds the SQLite write reservation longer than the storage connection's
-5,000 ms busy timeout, the colliding tick fails with one lock-busy error
-and later ticks proceed; the measured pressure campaign under exactly that
-pressure still receipted every target once the holds ended. The sweep
-never blocks native retry processing by design: delivery claims continue
-around the maintenance step.
+A failed sweep tick changes nothing durable. Each event's enforcement runs as
+one `BEGIN IMMEDIATE` transaction, and a verification failure rolls the whole
+transaction back: no receipt is written, no partial purge commits, and the
+durable cursor stays where it was. The worker logs the failure, increments
+`ceiling_sweep_errors` in the runtime snapshot, and leaves the content expired
+and read-denied; the audit keeps reporting `elapsed_pending`, and the next due
+tick retries.
+
+When an external writer holds the SQLite write reservation longer than the
+storage connection's 5,000 ms busy timeout, the colliding tick fails with one
+lock-busy error and later ticks proceed; the measured pressure campaign under
+exactly that pressure still receipted every target once the holds ended.
+
+The sweep never blocks native retry processing by design: delivery claims
+continue around the maintenance step.
 
 A failed verification is not a broken receipt. `verdict: "failed"` with
-`event_state: "receipt_failed"` means content-potential values exist now
-for an enforced event — usually the documented late-write case. Keep the
-sweep enabled and re-run verification after it revisits the receipt's
-page; the receipt stays immutable and is never rewritten or deleted. If
-residual stores remain after a full cursor cycle has passed the event,
-stop and investigate before broadening enablement: that is a loud
-inconsistency, not a normal state. `event_state: "no_receipt"` on an
-`elapsed_pending` event is the expected pre-enforcement answer — enable
-the sweep, or rehearse first on a copy. `no_receipt` for an event the
-audit reports as `unknown` cannot be fixed by sweeping; check the event
-identifier and the store path instead.
+`event_state: "receipt_failed"` means content-potential values exist now for
+an enforced event — usually the documented late-write case. Keep the sweep
+enabled and re-run verification after it revisits the receipt's page; the
+receipt stays immutable and is never rewritten or deleted. If residual stores
+remain after a full cursor cycle has passed the event, stop and investigate
+before broadening enablement: that is a loud inconsistency, not a normal
+state.
+
+`event_state: "no_receipt"` on an `elapsed_pending` event is the expected
+pre-enforcement answer — enable the sweep, or rehearse first on a copy.
+`no_receipt` for an event the audit reports as `unknown` cannot be fixed by
+sweeping; check the event identifier and the store path instead.
 
 A corrupt store is a restore, never a repair. If `medre storage status`
 or a reopen reports an integrity failure, stop every writer, keep a

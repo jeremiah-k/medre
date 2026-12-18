@@ -39,14 +39,17 @@ admission. A stopped or replaced client, cancellation, missing native packet ID
 or uncertain SDK call holds the remaining message for inspection. No individual
 packet acknowledgement means the whole message reached a recipient.
 
-The queue measures its gap from completion so slower grant/SDK work cannot cause
-the following message to burst. Cancelling a native operation already executing
-in a thread cannot prove that it stopped; retain its uncertain evidence. Partial
-messages with a proven-unsent tail can continue through the configured retry
-worker after a reconnect or restart. Accepted packets are retained; unknown
-submissions remain held. Existing retry limits and backoff apply. Select only
-the intended reviewed sources and keep hardware evidence
-separate from local SDK handoffs. Defaults and package versions are unchanged.
+The queue measures its gap from completion so slower grant/SDK work cannot
+cause the following message to burst. Cancelling a native operation already
+executing in a thread cannot prove that it stopped; retain its uncertain
+evidence.
+
+Partial messages with a proven-unsent tail can continue through the configured
+retry worker after a reconnect or restart. Accepted packets are retained;
+unknown submissions remain held. Existing retry limits and backoff apply.
+
+Select only the intended reviewed sources and keep hardware evidence separate
+from local SDK handoffs. Defaults and package versions are unchanged.
 
 ## Troubleshoot an interrupted multipart message
 
@@ -68,35 +71,45 @@ medre inspect radio-attempt outbox-EXAMPLE 1 --storage-path /path/to/medre.sqlit
 
 `review_candidate` means there is an accepted prefix, an unsent tail, and
 parseable, consistent native payload fingerprints. An explicit native channel
-that disagrees with the retained target keeps the attempt held; an absent native
-channel does not manufacture a contradiction. `held` identifies a missing,
-contradictory or uncertain fact. Neither status grants a native call. A separate runtime
-operation must verify the original accepting attempts, exact latest history,
-matching channel rendering, and a new independently owned outbox claim before
-sending through the existing paced adapter. The CLI opens storage read-only,
-including when retained evidence is malformed; it does not claim work, recover
-submitting packets, or send anything.
+that disagrees with the retained target keeps the attempt held; an absent
+native channel does not manufacture a contradiction. `held` identifies a
+missing, contradictory or uncertain fact. Neither status grants a native call.
+
+A separate runtime operation must verify the original accepting attempts,
+exact latest history, matching channel rendering, and a new independently
+owned outbox claim before sending through the existing paced adapter.
+
+The CLI opens storage read-only, including when retained evidence is
+malformed; it does not claim work, recover submitting packets, or send
+anything.
 
 The JSON contains the plan fingerprint, per-packet state and a
 `handoff_recorded` presence flag, alongside current parent identity/status.
-The planned wire text and scoped handoff references are withheld. Inspection
-does not start adapters, mutate progress, recover submissions or authorize another
-send. A submitting packet remains submitting in the report; after explicit
-owned recovery it becomes unknown. Neither state is proof of RF delivery.
+The planned wire text and scoped handoff references are withheld.
+
+Inspection does not start adapters, mutate progress, recover submissions or
+authorize another send. A submitting packet remains submitting in the report;
+after explicit owned recovery it becomes unknown. Neither state is proof of RF
+delivery.
+
 The configured retry worker can continue a proven-unsent suffix under a fresh
 owned attempt. Changed rendering or channel semantics keeps the message held.
 Retain uncertain evidence for investigation; inspection does not force resend
 or promote unknown packets.
 
 Deterministic tests cover rendering, session send ownership, storage and core
-aggregation. The [native evidence index](../dev/native-evidence-index.json)
-records bounded physical Meshtastic and MeshCore process-crash qualification:
-an accepted prefix continued without duplicate packets, and an interrupted
-uncommitted handoff caused no additional native submissions. The run used
-normal lease expiry and independent receivers, with eight-second late-duplicate
-windows. Radio firmware resets, host power loss and longer outages remain outside
-that evidence. Native packet observations keep their protocol-specific meaning;
-these external receiver logs do not change delivery confirmation levels.
+aggregation.
+
+The [native evidence index](../dev/native-evidence-index.json) records bounded
+physical Meshtastic and MeshCore process-crash qualification: an accepted
+prefix continued without duplicate packets, and an interrupted uncommitted
+handoff caused no additional native submissions. The run used normal lease
+expiry and independent receivers, with eight-second late-duplicate windows.
+Radio firmware resets, host power loss and longer outages remain outside that
+evidence.
+
+Native packet observations keep their protocol-specific meaning; these
+external receiver logs do not change delivery confirmation levels.
 
 The required `radio_attempt_progress` table was introduced in core #342.
 It is not an allowlisted missing-table migration. A store that already has the

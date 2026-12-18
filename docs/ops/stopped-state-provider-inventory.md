@@ -31,18 +31,23 @@ its own declaration module; core resolves it through the adapter spec and
 keeps only the core database declaration in core. Every selected file must
 live inside the common state root; two adapters claiming the same file, a
 adapter whose installed distribution ships no declaration, or required state
-outside the root are refused. `check` resolves the same closed selection as
-`plan`, so a configured distribution without a usable declaration is refused
-as unsupported before any ownership primitive is touched. It then acquires
-each file-backed adapter's own ownership primitive — the flock guard or
-lease database a running worker would hold — and releases it when the command
-exits. A primitive refusal means a local owner is still active or the
-primitive has never been created; it never means another host is inactive.
+outside the root are refused.
+
+`check` resolves the same closed selection as `plan`, so a configured
+distribution without a usable declaration is refused as unsupported before any
+ownership primitive is touched. It then acquires each file-backed adapter's own
+ownership primitive — the flock guard or lease database a running worker would
+hold — and releases it when the command exits. A primitive refusal means a
+local owner is still active or the primitive has never been created; it never
+means another host is inactive.
+
 Strict checking (the default) refuses the command when a file-backed adapter
 has no implemented primitive; `--lenient` permits that explicitly unsupported
 primitive and records its scope. A held lock, absent required guard, or failed
-acquisition still refuses even with `--lenient`. Because CLI invocations are separate processes, retaining
-exclusion across a capture requires the library API in a single process: enter
+acquisition still refuses even with `--lenient`.
+
+Because CLI invocations are separate processes, retaining exclusion across a
+capture requires the library API in a single process: enter
 `medre.maintenance.stopped_declare.retain_local_exclusion` around the
 `create_stopped_snapshot` call, so no local owner can start between the check
 and the capture. A capture run without that retained exclusion is a capture

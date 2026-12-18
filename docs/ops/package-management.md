@@ -59,17 +59,21 @@ uv retains packages another installed distribution still depends on.
 
 `--dry-run` displays the uv request without changing files or packages. MEDRE
 redacts URL userinfo and query strings from its own output; a redacted preview
-is not a copyable command. Use credential helpers or native uv management
-if necessary. uv streams its own output; do not embed secrets in requirements.
+is not a copyable command. Use credential helpers or native uv management if
+necessary.
+
+uv streams its own output; do not embed secrets in requirements.
 Package-changing commands stream uv's progress and return its failure status.
-On Windows, they print the uv preview and exit 2 without changing packages;
-run an unredacted command in PowerShell after `medre.exe` exits so its executable
-is not locked. If the preview is redacted, manage the request with uv directly. `--dry-run` remains a successful preview on every platform.
-Stop running bridges before changing packages and restart them afterward.
-An empty `medre adapters` inventory explains the active environment and points
-to source inspection and installation before generating a sample.
-Adapter discovery is fixed for the lifetime of a MEDRE process. Check
-`medre adapters` and `medre config check --config bridge.yaml` before restarting.
+On Windows, they print the uv preview and exit 2 without changing packages; run
+an unredacted command in PowerShell after `medre.exe` exits so its executable
+is not locked. If the preview is redacted, manage the request with uv directly.
+`--dry-run` remains a successful preview on every platform.
+
+Stop running bridges before changing packages and restart them afterward. An
+empty `medre adapters` inventory explains the active environment and points to
+source inspection and installation before generating a sample. Adapter
+discovery is fixed for the lifetime of a MEDRE process. Check `medre adapters`
+and `medre config check --config bridge.yaml` before restarting.
 
 The helpers verify that the executing MEDRE belongs to the persistent tool
 named `medre` in `uv tool dir`. A project virtualenv, pip installation, or
@@ -117,16 +121,19 @@ medre sources switch core --requirement 'medre>=0.1,<0.2' --dry-run
 ```
 
 Remove `--dry-run` to execute a reviewed command. A preview validates the
-selection and prints the request (redacting URL credentials and query strings); it does not resolve versions or
-promise that a package is available. Select core as `core` or `medre`; select
-adapters by catalog alias or explicit installed distribution name (an exact
-installed name takes precedence over a conflicting alias). Optional
-extras such as `matrix[e2e]` are retained and can be added. Switching never
-installs an absent distribution; use `adapters install` first. Inline index
-constraints in the form `ALIAS[EXTRAS]==VERSION` override the alias's source
-and select the chosen released version. Replace `VERSION` with the version you
-intend to deploy. For source switching, `--version` selects an exact release;
-use it only when deliberately pinning that package.
+selection and prints the request (redacting URL credentials and query strings);
+it does not resolve versions or promise that a package is available.
+
+Select core as `core` or `medre`; select adapters by catalog alias or explicit
+installed distribution name (an exact installed name takes precedence over a
+conflicting alias). Optional extras such as `matrix[e2e]` are retained and can
+be added. Switching never installs an absent distribution; use
+`adapters install` first.
+
+Inline index constraints in the form `ALIAS[EXTRAS]==VERSION` override the
+alias's source and select the chosen released version. Replace `VERSION` with
+the version you intend to deploy. For source switching, `--version` selects an
+exact release; use it only when deliberately pinning that package.
 
 `--all` selects core and explicitly installed first-party adapters, retaining
 community and unrelated requests. Repository, ref, version, path and explicit
@@ -142,20 +149,23 @@ Use `sources show` to see both authorities. Existing catalog overrides are not
 automatically migrated to index defaults.
 
 Switching preserves installed extras, conditional selection and unrelated
-requests. Scoped changes refuse unselected moving Git or local sources that
-uv could refresh. Switch those packages together or select immutable unselected
+requests. Scoped changes refuse unselected moving Git or local sources that uv
+could refresh. Switch those packages together or select immutable unselected
 sources first. For a deliberate mixed development environment, pass
 `--allow-refresh` to explicitly permit unselected moving sources to refresh;
 the preview states that permission. This preserves requested sources, not the
-previously resolved working-tree bytes or commits. Unsupported custom
-receipt settings are refused rather than discarded. Editable mode survives
-supported request replay, and an explicit switch away from editable mode removes
-it. Source switching does not roll back databases; check state compatibility
-before downgrading. Windows prints a preview for execution after MEDRE exits;
-manage redacted requests using uv directly.
-A core release predating these commands also removes their CLI surface when
-selected. Use uv directly if that older CLI cannot perform the next switch;
-uv's tool receipt retains the installed request independently of CLI version.
+previously resolved working-tree bytes or commits.
+
+Unsupported custom receipt settings are refused rather than discarded. Editable
+mode survives supported request replay, and an explicit switch away from
+editable mode removes it. Source switching does not roll back databases; check
+state compatibility before downgrading.
+
+Windows prints a preview for execution after MEDRE exits; manage redacted
+requests using uv directly. A core release predating these commands also
+removes their CLI surface when selected. Use uv directly if that older CLI
+cannot perform the next switch; uv's tool receipt retains the installed request
+independently of CLI version.
 
 For project deployments, use `uv add`, `[tool.uv.sources]`, `uv lock`, and
 `uv sync --locked`; these helpers manage persistent uv tools only. For core
@@ -291,29 +301,33 @@ packages stayed at their installed commits, so uv could not advance them.
 State: overlay (recorded from adapter-test.yaml at 2026-12-05T09:15:00+00:00); return with 'medre sources restore'
 ```
 
-Afterwards `medre sources restore` returns the receipt to the original
-request text, tracking `@main` again, and drops the added SDK requirement.
-Because the adapter still depends on the SDK at an equal version, uv would
-keep the overlay's build installed — so the dropped distribution is
-reinstalled from the build the restored request resolves, and `medre
-sources show` (and the restore output itself) names any overlay-added
-package that is still installed from its overlay source instead of
-claiming completion. A second `restore` refuses because nothing is
-recorded any more. Re-applying the same or a second file keeps the original
-restore point, so the pre-overlay state stays reachable until one
-successful restore. The restore point is written before the installer runs
-and marked as not completed until it succeeds, so a failed or interrupted install leaves the previous request reachable,
-not necessarily the packages untouched. Inspect `sources show` and replay
-the restore point. A record write failure after successful installation exits
-non-zero and names the record path. Restore points belong to the interpreter
-prefix that created them; use a separate `MEDRE_HOME` for each installation.
+Afterwards `medre sources restore` returns the receipt to the original request
+text, tracking `@main` again, and drops the added SDK requirement. Because the
+adapter still depends on the SDK at an equal version, uv would keep the
+overlay's build installed — so the dropped distribution is reinstalled from the
+build the restored request resolves, and `medre sources show` (and the restore
+output itself) names any overlay-added package that is still installed from its
+overlay source instead of claiming completion.
+
+A second `restore` refuses because nothing is recorded any more. Re-applying
+the same or a second file keeps the original restore point, so the pre-overlay
+state stays reachable until one successful restore. The restore point is
+written before the installer runs and marked as not completed until it
+succeeds, so a failed or interrupted install leaves the previous request
+reachable, not necessarily the packages untouched.
+
+Inspect `sources show` and replay the restore point. A record write failure
+after successful installation exits non-zero and names the record path.
+Restore points belong to the interpreter prefix that created them; use a
+separate `MEDRE_HOME` for each installation.
+
 State-changing commands are serialized using a lock beside the environment
 prefix and another beside the state record. The prefix's parent must be
 writable, and these lock files must not be removed while an operation is
 running. The installer inherits both locks, so a replacement process cannot
-begin a MEDRE source-state replay while the installer is still running even
-if the initiating MEDRE process exits. Other installers do not honor these
-locks; do not run them against the same environment during a replay.
+begin a MEDRE source-state replay while the installer is still running even if
+the initiating MEDRE process exits. Other installers do not honor these locks;
+do not run them against the same environment during a replay.
 
 When an overlay changes core, save the original installer request separately
 before applying it. The replacement core may predate the source-state CLI;
@@ -328,34 +342,38 @@ medre sources capture
 ```
 
 writes `sources-overlay.yaml` beside MEDRE's config (or pass `--output PATH`)
-with one entry per explicit request (active Git sources at their installed commits) — then edit the
-lines under test and hand the file over. Applying an unedited captured file on the originating installation changes
-nothing. For a narrow hand-off, remove entries that should remain at the
-tester's installed sources; a named local path must exist on the recipient
-host and is not an immutable artifact. Capture reads the tool receipt or
-installed metadata and works without uv.
+with one entry per explicit request (active Git sources at their installed
+commits) — then edit the lines under test and hand the file over. Applying an
+unedited captured file on the originating installation changes nothing. For a
+narrow hand-off, remove entries that should remain at the tester's installed
+sources; a named local path must exist on the recipient host and is not an
+immutable artifact. Capture reads the tool receipt or installed metadata and
+works without uv.
+
 Installers that keep no explicit request (pipx, a plain virtual environment)
-get the same commands: the first state command records the installed medre
-and `medre-adapter-*` packages as the baseline — Git requirements at their
-installed commits, index requirements at their installed versions, so a
-replay never moves untouched packages to newer releases — extras cannot be
-discovered and are recorded as none (capture, edit, re-apply to add them),
-and every change prints which environment was changed and that the
-installer's own record was not updated. `medre sources restore` returns to
-a saved overlay request only while one exists. A system interpreter, a deployment project, and a developer
-checkout are refused before anything changes. `medre adapters reset`
-remains available to return selected first-party adapters (and, with
-`--include-core`, core) to their built-in main branches while dropping the
-`integration` extra. Until a release carrying these commands reaches the
-configured index, `medre sources main` and `medre sources pypi` can replace
-this build with a core that does not have them. Before switching, save the
-complete original installer request (including extras, editable modes and
+get the same commands: the first state command records the installed medre and
+`medre-adapter-*` packages as the baseline — Git requirements at their
+installed commits, index requirements at their installed versions, so a replay
+never moves untouched packages to newer releases — extras cannot be discovered
+and are recorded as none (capture, edit, re-apply to add them), and every
+change prints which environment was changed and that the installer's own record
+was not updated. `medre sources restore` returns to a saved overlay request
+only while one exists. A system interpreter, a deployment project, and a
+developer checkout are refused before anything changes.
+
+`medre adapters reset` remains available to return selected first-party
+adapters (and, with `--include-core`, core) to their built-in main branches
+while dropping the `integration` extra. Until a release carrying these commands
+reaches the configured index, `medre sources main` and `medre sources pypi` can
+replace this build with a core that does not have them. Before switching, save
+the complete original installer request (including extras, editable modes and
 source refs), for example from the uv tool receipt. Reinstall it using the
-original installer if the destination CLI lacks these commands. A plain
-`pypi` or `main` switch creates no overlay restore point. On Windows,
-source-state changes are preview-only: save and replay the original
-installer request directly after MEDRE exits. Running the displayed command
-does not create or complete a MEDRE restore point.
+original installer if the destination CLI lacks these commands.
+
+A plain `pypi` or `main` switch creates no overlay restore point. On Windows,
+source-state changes are preview-only: save and replay the original installer
+request directly after MEDRE exits. Running the displayed command does not
+create or complete a MEDRE restore point.
 
 `medre upgrade matrix meshcore --sync-sources` still applies catalog
 requirements to selected installed packages, but it refuses when an
@@ -378,16 +396,20 @@ medre upgrade matrix meshcore      # Select adapters by alias or distribution na
 ```
 
 Bulk upgrades delegate to uv's native tool upgrade, preserving saved installer
-settings and requirements. Scoped upgrades rebuild the complete supported request
-with uv's selective upgrade flags. Other explicit requests, extras, markers and
-source constraints remain present; uv can adjust shared dependencies to satisfy
-compatibility. uv can also re-resolve unselected floating Git sources and local
-source directories or archives. Scoped commands refuse those requests before
-changing anything: pin unselected Git sources to full commits, replace mutable
-local sources with immutable package requirements, or use a whole-tool upgrade.
-This preserves the meaning of core-only/adapter-only without leaving
-hidden pins in the receipt. Custom receipt settings that cannot be replayed cause scoped
-updates to refuse with guidance to use uv directly or a native bulk upgrade.
+settings and requirements. Scoped upgrades rebuild the complete supported
+request with uv's selective upgrade flags.
+
+Other explicit requests, extras, markers and source constraints remain
+present; uv can adjust shared dependencies to satisfy compatibility. uv can
+also re-resolve unselected floating Git sources and local source directories or
+archives. Scoped commands refuse those requests before changing anything: pin
+unselected Git sources to full commits, replace mutable local sources with
+immutable package requirements, or use a whole-tool upgrade.
+
+This preserves the meaning of core-only/adapter-only without leaving hidden
+pins in the receipt. Custom receipt settings that cannot be replayed cause
+scoped updates to refuse with guidance to use uv directly or a native bulk
+upgrade.
 
 Adapters are identified from installed distribution metadata, including third-party
 adapters, without importing their SDKs. A broken adapter can be updated or
@@ -442,22 +464,27 @@ settings or constraints rather than discarding them.
 Use uv directly for those adapter changes. `medre update` delegates receipt
 handling to uv and retains those settings.
 
-uv owns package resolution and installation. Resolver failures leave the helper
-without a success message; inspect uv's error and `uv tool list --show-with`
-before retrying. The helper does not implement its own resolver, environment
-backup, rollback, or automatic service restart. For a pipx install or a plain
-virtual environment, `medre sources pypi`, `main`, `overlay` and `restore`
-drive `uv pip install --python <environment interpreter>` in place: the
-request is validated with `--dry-run` first, MEDRE's own state record
+uv owns package resolution and installation. Resolver failures leave the
+helper without a success message; inspect uv's error and
+`uv tool list --show-with` before retrying. The helper does not implement its
+own resolver, environment backup, rollback, or automatic service restart.
+
+For a pipx install or a plain virtual environment, `medre sources pypi`,
+`main`, `overlay` and `restore` drive
+`uv pip install --python <environment interpreter>` in place: the request is
+validated with `--dry-run` first, MEDRE's own state record
 (`source_overlay.json` in MEDRE's state directory) is the source of truth
-because pip keeps no explicit request, and the installer's own record is left untouched — use
-`medre sources restore` while an overlay restore point exists; otherwise use the saved original installer request. System
-interpreters (PEP 668), identified uv deployment projects, and developer source
-checkouts are refused before any change. A plain virtual environment has no
-reliable ownership marker when a deployment creates it outside the project
-root. Confirm that the environment is not project-managed with `--allow-in-place`
-on each state-changing command, including previews and restore. This option
-is not an override for a detected project or checkout. For example:
+because pip keeps no explicit request, and the installer's own record is left
+untouched — use `medre sources restore` while an overlay restore point exists;
+otherwise use the saved original installer request.
+
+System interpreters (PEP 668), identified uv deployment projects, and
+developer source checkouts are refused before any change. A plain virtual
+environment has no reliable ownership marker when a deployment creates it
+outside the project root. Confirm that the environment is not project-managed
+with `--allow-in-place` on each state-changing command, including previews and
+restore. This option is not an override for a detected project or checkout.
+For example:
 
 ```bash
 medre sources overlay test.yaml --allow-in-place --dry-run

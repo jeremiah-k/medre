@@ -923,15 +923,19 @@ retry:
 
 Then run MEDRE in live mode with SQLite storage to purge content behind
 installed, elapsed ceilings. The sweep defaults to disabled and can run with
-`retry.enabled: false`; unsupported backends cannot perform the purge. Set
-`limit` caps first-time enforcement per step, and `interval_seconds` controls
-how often the maintenance worker wakes. Each step separately examines up to
-`max(25, limit)` prior enforcement receipts for residual content and up to
-`max(25, limit)` pending candidates. Residual re-purges do not consume the
-first-time enforcement budget; neither budget bounds writer waiting time or
-transaction latency. Run `medre config check` before
-deployment; `limit` must be a whole-number YAML integer such as `50`, not
-`50.0`. See the [storage contract](../spec/content-privacy-ceiling.md#4-enforcement-transition)
+`retry.enabled: false`; unsupported backends cannot perform the purge.
+
+- Set `limit` caps first-time enforcement per step, and
+- `interval_seconds` controls how often the maintenance worker wakes.
+
+Each step separately examines up to `max(25, limit)` prior enforcement
+receipts for residual content and up to `max(25, limit)` pending candidates.
+Residual re-purges do not consume the first-time enforcement budget; neither
+budget bounds writer waiting time or transaction latency.
+
+Run `medre config check` before deployment; `limit` must be a whole-number
+YAML integer such as `50`, not `50.0`. See the
+[storage contract](../spec/content-privacy-ceiling.md#4-enforcement-transition)
 and [audit commands](content-ceiling-audit.md) for the observed ceiling
 states, the disposable-copy rehearsal, the failure policy, and the measured
 opt-in rollout profile.

@@ -315,17 +315,20 @@ workflow branch, optionally set `core_ref` to a different core branch, tag, or
 full SHA, and choose `dev_tag` (default `dev`; for example `dev-my-feature`).
 The build resolves that ref once and qualifies the resulting image, then
 publishes both `dev_tag` and `dev_tag-FULL_CORE_SHA` through the same release
-environment. Manual builds cannot choose `latest`, a release tag, or a tag
-ending in a full-SHA suffix (reserved for generated provenance tags). Only the
-workflow revision derives the allowed publication tags from the event and the
-resolved checkout SHA; a selected core checkout cannot grant itself release-tag
-authority. PR and main pushes qualify the event SHA; they never publish. The
-release environment still authorizes the selected code: qualification is not a
-security sandbox for arbitrary untrusted source. Use an image digest for exact
-lab qualification; rerunning a build can replace the same SHA-bearing tag with
-refreshed system or transitive packages. Adapter refs still come from that core
-revision's committed compatibility manifest; no moving adapter branches are
-implicitly selected.
+environment.
+
+Manual builds cannot choose `latest`, a release tag, or a tag ending in a
+full-SHA suffix (reserved for generated provenance tags). Only the workflow
+revision derives the allowed publication tags from the event and the resolved
+checkout SHA; a selected core checkout cannot grant itself release-tag
+authority. PR and main pushes qualify the event SHA; they never publish.
+
+The release environment still authorizes the selected code: qualification is
+not a security sandbox for arbitrary untrusted source. Use an image digest for
+exact lab qualification; rerunning a build can replace the same SHA-bearing
+tag with refreshed system or transitive packages. Adapter refs still come from
+that core revision's committed compatibility manifest; no moving adapter
+branches are implicitly selected.
 
 To update a standalone Compose deployment to a published release tag:
 
@@ -415,18 +418,23 @@ other projects.
 
 The source catalog is supplied as a BuildKit secret and not copied into the
 image. The root build context allowlist excludes `config.yaml`,
-`compose.override.yaml`, and `docker/sources.local.yaml`. Selected source URLs
-must use public HTTP(S), Git over HTTP(S), or local file URLs, without userinfo,
-query strings, or unsupported fragments. Archive SHA-256 and package
-subdirectory fragments are supported. The builder refuses unsafe direct-source
-metadata, including transitive direct sources, before copying the runtime
-environment; verification repeats that check in the installed image. Keep
-credentials out of URL paths, wheel contents, source trees, and build inputs as
-well. Host Git credentials are not forwarded. For private adapter development,
-use an explicit trusted local checkout context. Native SDK assets, including
-SimpleX's SQLite library, are resolved and initialized during the build. Image
-verification exercises native initialization without contacting chat services.
-No operator identities or database profiles are retained in the image.
+`compose.override.yaml`, and `docker/sources.local.yaml`.
+
+Selected source URLs must use public HTTP(S), Git over HTTP(S), or local file
+URLs, without userinfo, query strings, or unsupported fragments. Archive
+SHA-256 and package subdirectory fragments are supported. The builder refuses
+unsafe direct-source metadata, including transitive direct sources, before
+copying the runtime environment; verification repeats that check in the
+installed image.
+
+Keep credentials out of URL paths, wheel contents, source trees, and build
+inputs as well. Host Git credentials are not forwarded. For private adapter
+development, use an explicit trusted local checkout context.
+
+Native SDK assets, including SimpleX's SQLite library, are resolved and
+initialized during the build. Image verification exercises native
+initialization without contacting chat services. No operator identities or
+database profiles are retained in the image.
 
 Use `make verify` to inspect installed adapters and perform the offline SimpleX
 native-library check, comparing actual packages and direct-source records with
