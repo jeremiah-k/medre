@@ -102,6 +102,8 @@ delivered lines look like:
 The two-letter tag is the origin code core composes for a known foreign
 source.
 
+### Set a source label
+
 Set a source label when you bridge several channels from one network: on a
 tagged foreign line the label joins the sender as
 `[MT] Alice/Your MT Groupname: Meet at the trailhead`, while a same-transport

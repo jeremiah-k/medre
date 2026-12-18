@@ -100,6 +100,8 @@ Use [first-run evidence](first-run-walkthrough.md) to find the event and read
 its delivery receipts. Check the recipient separately from MEDRE's recorded
 handoff.
 
+## privacy and message storage
+
 MEDRE stores messages and delivery records locally. For local retention, an
 opt-in relay-only policy can logically collect eligible, settled message text.
 

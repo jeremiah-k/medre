@@ -23,6 +23,8 @@ stopped-installation capture — native identity material, credentials, and
 transport-owned stores are outside its scope and still require this
 workflow.
 
+## `create_stopped_snapshot(root, output, entries, runtime_stopped=True)`
+
 `create_stopped_snapshot(root, output, entries, runtime_stopped=True)` uses
 SQLite's backup API for every selected plaintext SQLite file, including adapter
 ledgers and native profiles, to retain committed WAL content in each standalone
@@ -32,8 +34,14 @@ paths, duplicate names, invalid database integrity, and existing destinations
 are rejected. The stopped-runtime flag is an explicit operator assertion,
 **not proof** that a native process is absent.
 
+## `verify_stopped_snapshot(output)`
+
 `verify_stopped_snapshot(output)` rejects missing, altered, unexpected or
-symlinked content. `restore_stopped_snapshot(output, new_root,
+symlinked content.
+
+## `restore_stopped_snapshot(output, new_root, runtime_stopped=True)`
+
+`restore_stopped_snapshot(output, new_root,
  runtime_stopped=True)` verifies first and restores atomically into an
 **absent destination directory**. Staged copies must match the original verified digests even if the snapshot
 changes during restore. A destination is exclusively reserved before publication;
@@ -41,6 +49,8 @@ a temporary empty reservation is not a valid snapshot. Existing directories,
 including ones created during staging, are preserved.
 Use a separate administrative switch of the installation root only after
 validating native identity/profiles and confirming all old owners are stopped.
+
+## `--against-live` comparison
 
 Restoring into a new directory does not automatically compare an existing
 installation. When the restored directory may replace an existing installation,

@@ -20,6 +20,8 @@ medre config current                                    # show precedence
 medre config unset                                      # forget the selection
 ```
 
+## The default terminal view
+
 The default terminal view **draws a Unicode graph in terminal cells** using
 [Termaid](https://github.com/fasouto/termaid), included in MEDRE's base
 dependencies. It works offline in local terminals and SSH sessions; it needs no
@@ -33,12 +35,16 @@ channels.
 source/destination contexts. These views come from the _same_ offline route
 plan and make no claims about live connectivity.
 
+## The contexts Mermaid view
+
 The **contexts** Mermaid view groups route-connected endpoint pairs and makes
 context remaps (`3 → 2`, etc.) visible. Grouping uses _topological connected
 components_, not room names or message histories; wildcard source filters are
 shown as `*` nodes rather than expanded into hypothetical conversations.
 Connected components describe configured edges, not equivalence between
 conversations or native addressing schemes.
+
+## The adapters view
 
 The **adapters** view aggregates routes into a compact network overview, at the
 cost of hiding individual channels. Matching reverse route groups share one
@@ -66,6 +72,8 @@ layout is limited to 200 nodes and 500 context connections; oversized previews
 fail with a text/Mermaid fallback hint. For large graphs, try
 `--view adapters`, `--format text`, or SVG export to avoid terminal width
 limits.
+
+## Abbreviation is not redaction
 
 Room and long-address identifiers are abbreviated for readability by default.
 **Abbreviation is not redaction:** short names remain visible, and distinct
