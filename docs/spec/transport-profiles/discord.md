@@ -20,7 +20,7 @@ The values below bind directly to the [machine-readable capability declaration](
 | ------------------- | --------------- |
 | text                | `True`          |
 | title               | `False`         |
-| replies             | `"unsupported"` |
+| replies             | `"native"`      |
 | reactions           | `"unsupported"` |
 | edits               | `"unsupported"` |
 | deletes             | `"unsupported"` |
@@ -41,7 +41,8 @@ The values below bind directly to the [machine-readable capability declaration](
 
 The [machine-readable declaration](discord-capabilities.json) is checked
 against the real adapter and SDK-free fake. Plain text in allowed guild
-channels is supported. Replies, reactions, edits, deletes, direct messages,
+channels is supported, and reply relations deliver as native replies with a
+destination-scoped fallback. Reactions, edits, deletes, direct messages,
 attachments, typing, presence, and store-and-forward are unsupported.
 Discord's documented 2,000-character message budget is enforced before native
 submission.
@@ -118,9 +119,10 @@ adapter implements it.
   ID, and `source_native_ref` carries that channel and the native
   message ID with no thread identity; the adapter never reconstructs a
   destination from visible text, mention metadata, or member names.
-- Replies, reactions, edits, deletes, attachments, and typing are
-  capability-gated off (`"unsupported"` or `false`), and admitted text
-  events carry zero relations.
+- Reactions, edits, deletes, attachments, and typing are capability-gated
+  off (`"unsupported"` or `false`); admitted reply relations render as
+  native replies and degrade to the destination-scoped fallback when the
+  target is missing.
 
 ### Cancellation, retry, and uncertain outcomes
 

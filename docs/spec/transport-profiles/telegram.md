@@ -21,7 +21,7 @@ The values below bind directly to the [machine-readable capability declaration](
 | ------------------- | --------------- |
 | text                | `True`          |
 | title               | `False`         |
-| replies             | `"unsupported"` |
+| replies             | `"native"`      |
 | reactions           | `"unsupported"` |
 | edits               | `"unsupported"` |
 | deletes             | `"unsupported"` |
@@ -42,8 +42,10 @@ The values below bind directly to the [machine-readable capability declaration](
 
 The [machine-readable declaration](telegram-capabilities.json) is checked
 against the real adapter and SDK-free fake. Plain text in allowed chats and
-forum topics is supported. Replies, reactions, edits, deletes, attachments,
-typing, presence, and store-and-forward are unsupported. Telegram's documented
+forum topics is supported, and reply relations deliver as native replies with
+a budgeted inline fallback when the target is gone. Reactions, edits, deletes,
+attachments, typing, presence, and store-and-forward are unsupported.
+Telegram's documented
 4,096-character message budget is enforced before native submission.
 
 The renderer uses [composed source attribution](../routing-delivery.md#1754-renderer-lookup)
@@ -119,9 +121,10 @@ adapter implements it.
   the native message ID as `native_message_id`, and, for a forum topic,
   the topic as `native_thread_id`; the adapter never reconstructs a
   destination from visible text or sender metadata.
-- Replies, reactions, edits, deletes, attachments, and typing are
-  capability-gated off (`"unsupported"` or `false`), and admitted text
-  events carry zero relations.
+- Reactions, edits, deletes, attachments, and typing are capability-gated
+  off (`"unsupported"` or `false`); admitted reply relations render as
+  native replies and degrade to the budgeted inline fallback when the
+  target is missing.
 
 ### Cancellation, retry, and uncertain outcomes
 

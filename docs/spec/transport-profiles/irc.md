@@ -96,7 +96,7 @@ Machine-readable capability declaration: [`irc-capabilities.json`](irc-capabilit
 | ------------------- | --------------- |
 | text                | `True`          |
 | title               | `False`         |
-| replies             | `"unsupported"` |
+| replies             | `"fallback"`    |
 | reactions           | `"unsupported"` |
 | edits               | `"unsupported"` |
 | deletes             | `"unsupported"` |
@@ -209,11 +209,11 @@ adapter implements it.
   identity — the server `msgid` when present — with no thread identity; the
   adapter never reconstructs a destination from visible text or prefix
   parsing.
-- Replies, reactions, edits, deletes, attachments, and typing are
-  capability-gated off (`"unsupported"` or `false`), and admitted text
-  events carry zero relations. Delivery is gated per destination: an
-  unjoined configured channel is refused transiently while joined channels
-  keep relaying.
+- Reactions, edits, deletes, attachments, and typing are capability-gated
+  off (`"unsupported"` or `false`); admitted reply relations degrade to
+  inline fallback text. Delivery is gated per destination: an unjoined
+  configured channel is refused transiently while joined channels keep
+  relaying.
 
 ### Cancellation, retry, and uncertain outcomes
 
