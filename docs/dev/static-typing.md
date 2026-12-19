@@ -30,7 +30,7 @@ runtime dependency of every synced environment.
 The default check and `--all` analyze the same whole-tree targets and both
 return a nonzero status on failure. They check the sibling working trees as
 provided; they do not select or verify compatibility manifest revisions.
-Use checkouts at the manifest pins when reproducing pin-specific results.
+Use `--manifest` when reproducing pin-specific results at the manifest pins.
 Both run the real
 `mypy --strict` checker and analyze imported core symbols for adapters through
 `MYPYPATH`, not by replacing MEDRE core with an untyped stub. Each repository
@@ -56,6 +56,12 @@ known type, or add broad per-module ignores to make this migration look complete
 adapter repos; the default is the core repository's parent. The gate requires
 all eight adapter repositories to be present, and fails if one is
 missing rather than claiming incomplete coverage as success.
+`--manifest` builds the audit workspace from the compatibility manifest
+instead of auditing the sibling trees as supplied: core is cloned at the
+running checkout's HEAD and every manifest distribution is fetched
+read-only from its remote at the pinned commit. The default build root is
+a fresh temporary directory, `--workspace` selects an empty one, and the
+built path is printed so the materialized trees stay inspectable.
 
 ## Status
 
