@@ -2,7 +2,7 @@
   {
     "transport": "matrix",
     "repository": "jeremiah-k/medre-adapter-matrix",
-    "ref": "402953ec5aa7864ed76ef6369cf833cf0418f13b",
+    "ref": "bc7851934b65f1508fc5afdf21f475f0d77f7303",
     "extras": "e2e",
     "local_integration": false,
     "distribution": "medre-adapter-matrix",
@@ -44,7 +44,7 @@
   {
     "transport": "chatmail",
     "repository": "jeremiah-k/medre-adapter-chatmail",
-    "ref": "5086b0d88ebfbbf59b22a3f8c233c4dd497c118f",
+    "ref": "54e74fa94a5eb2628308fe47d400746aa264006a",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-chatmail"
