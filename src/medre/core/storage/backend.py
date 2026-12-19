@@ -1876,6 +1876,29 @@ class StorageBackend(Protocol):
         """
         ...
 
+    async def get_newer_landed_mutation_sibling(
+        self,
+        *,
+        outbox_id: str,
+        event_id: str,
+        target_adapter: str,
+        native_channel_id: str | None,
+        native_message_id: str,
+        target_event_id: str | None,
+    ) -> str | None:
+        """Return the event that landed a newer mutation of the same native
+        target message after *outbox_id* was scheduled.
+
+        Authority: **list/get** (read-only).  The sibling is another event
+        with an ``edit`` / ``delete`` relation on the same native target
+        whose delivery to the same destination produced a ``sent`` receipt
+        and whose durable obligation was created after *outbox_id*.
+        Returns the sibling event id, or ``None`` when no newer sibling
+        landed.  Delivery-ordering evidence only: the read never
+        authorizes, schedules, or transitions anything.
+        """
+        ...
+
     async def list_outbox_items_for_delivery(
         self,
         identity: DeliveryIdentity,

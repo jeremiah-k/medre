@@ -924,6 +924,84 @@ class _OutboxMixin(_EvidenceDiagnosticsReadMixin):
             )
         return [_row_to_outbox_item(r) for r in rows]
 
+    async def get_newer_landed_mutation_sibling(
+        self,
+        *,
+        outbox_id: str,
+        event_id: str,
+        target_adapter: str,
+        native_channel_id: str | None,
+        native_message_id: str,
+        target_event_id: str | None,
+    ) -> str | None:
+        """Return the event that landed a newer mutation of the same target.
+
+        Authority: **list/get** (read-only).  A sibling is another event
+        carrying an ``edit`` / ``delete`` relation on the same native
+        target message — matched by the relation's own native ref triple,
+        or by a resolved target event when the stored relation predates
+        its native ref — whose delivery to THIS destination produced a
+        ``sent`` receipt and whose durable obligation was scheduled after
+        *outbox_id* was created.  Sibling events admitted earlier never
+        match, whatever their landing time: the ordering fact is the
+        sibling's admission position, not its receipt clock.
+
+        Returns the sibling event id, or ``None`` when no newer sibling
+        landed.  Callers use the result as delivery-ordering evidence: a
+        retry of an older mutation must not apply over a newer delivered
+        state.  The read never authorizes, schedules, or transitions
+        anything.
+        """
+        row = await self._read_one(
+            """SELECT r.event_id AS sibling_event_id
+                 FROM event_relations r
+                 JOIN delivery_outbox cur ON cur.outbox_id = ?
+                WHERE r.relation_type IN ('edit', 'delete')
+                  AND r.event_id <> ?
+                  AND (
+                        (
+                            r.target_native_adapter = ?
+                            AND COALESCE(r.target_native_channel_id, '') =
+                                COALESCE(?, '')
+                            AND r.target_native_message_id = ?
+                        )
+                        OR (
+                            r.target_event_id IS NOT NULL
+                            AND r.target_event_id = ?
+                        )
+                      )
+                  AND EXISTS (
+                        SELECT 1
+                          FROM delivery_outbox sib
+                         WHERE sib.event_id = r.event_id
+                           AND sib.target_adapter = cur.target_adapter
+                           AND COALESCE(sib.target_channel, '') =
+                               COALESCE(cur.target_channel, '')
+                           AND sib.created_at > cur.created_at
+                  )
+                  AND EXISTS (
+                        SELECT 1
+                          FROM delivery_receipts rc
+                         WHERE rc.event_id = r.event_id
+                           AND rc.status = 'sent'
+                           AND rc.target_adapter = cur.target_adapter
+                           AND COALESCE(rc.target_channel, '') =
+                               COALESCE(cur.target_channel, '')
+                  )
+                LIMIT 1""",
+            (
+                outbox_id,
+                event_id,
+                target_adapter,
+                native_channel_id,
+                native_message_id,
+                target_event_id,
+            ),
+        )
+        if row is None:
+            return None
+        return str(row["sibling_event_id"])
+
     async def claim_due_outbox_items(
         self,
         now: str,
