@@ -22,8 +22,8 @@ The values below bind directly to the [machine-readable capability declaration](
 | text                | `True`          |
 | title               | `False`         |
 | replies             | `"native"`      |
-| reactions           | `"unsupported"` |
-| edits               | `"unsupported"` |
+| reactions           | `"native"`      |
+| edits               | `"fallback"`    |
 | deletes             | `"unsupported"` |
 | attachments         | `False`         |
 | metadata_fields     | `False`         |
@@ -38,15 +38,16 @@ The values below bind directly to the [machine-readable capability declaration](
 | max_text_bytes      | `None`          |
 | max_text_chars      | `4096`          |
 | threads             | `"unsupported"` |
-| typing              | `False`         |
+| typing              | `True`          |
 
 The [machine-readable declaration](telegram-capabilities.json) is checked
 against the real adapter and SDK-free fake. Plain text in allowed chats and
 forum topics is supported, and reply relations deliver as native replies with
-a budgeted inline fallback when the target is gone. Reactions, edits, deletes,
-attachments, typing, presence, and store-and-forward are unsupported.
-Telegram's documented
-4,096-character message budget is enforced before native submission.
+a budgeted inline fallback when the target is gone. Reactions and typing are
+native, and edits fall back to readable text instead of rewriting the native
+message. Deletes, attachments, presence, and store-and-forward are
+unsupported. Telegram's documented 4,096-character message budget is
+enforced before native submission.
 
 The renderer uses [composed source attribution](../routing-delivery.md#1754-renderer-lookup)
 when `relay_prefix` is unset. An empty string disables the prefix, and a
@@ -121,10 +122,12 @@ adapter implements it.
   the native message ID as `native_message_id`, and, for a forum topic,
   the topic as `native_thread_id`; the adapter never reconstructs a
   destination from visible text or sender metadata.
-- Reactions, edits, deletes, attachments, and typing are capability-gated
-  off (`"unsupported"` or `false`); admitted reply relations render as
-  native replies and degrade to the budgeted inline fallback when the
-  target is missing.
+- Reactions and typing are native, outbound edits render as readable
+  fallback text, and deletes remain `"unsupported"`. Native reactions
+  deliver within the route's declared chat or topic scope; attachments,
+  presence, and store-and-forward are `false`, and threads are
+  `"unsupported"`. Admitted reply relations render as native replies and
+  degrade to the budgeted inline fallback when the target is missing.
 
 ### Cancellation, retry, and uncertain outcomes
 
