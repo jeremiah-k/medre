@@ -941,10 +941,14 @@ class _OutboxMixin(_EvidenceDiagnosticsReadMixin):
         target message — matched by the relation's own native ref triple,
         or by a resolved target event when the stored relation predates
         its native ref — whose delivery to THIS destination produced a
-        ``sent`` receipt and whose durable obligation was scheduled after
-        *outbox_id* was created.  Sibling events admitted earlier never
-        match, whatever their landing time: the ordering fact is the
-        sibling's admission position, not its receipt clock.
+        ``sent`` receipt belonging to that same qualifying obligation and
+        whose durable obligation was scheduled after *outbox_id* was
+        created.  The ordering fact is the sibling's durable admission
+        order — ``(created_at, outbox_id)``, a total order that never
+        reads the receipt clock — so sibling events admitted earlier never
+        match, whatever their landing time, and a sent receipt from an
+        earlier generation of the sibling event cannot suppress through a
+        later unlanded obligation.
 
         Returns the sibling event id, or ``None`` when no newer sibling
         landed.  Callers use the result as delivery-ordering evidence: a
@@ -977,16 +981,22 @@ class _OutboxMixin(_EvidenceDiagnosticsReadMixin):
                            AND sib.target_adapter = cur.target_adapter
                            AND COALESCE(sib.target_channel, '') =
                                COALESCE(cur.target_channel, '')
-                           AND sib.created_at > cur.created_at
-                  )
-                  AND EXISTS (
-                        SELECT 1
-                          FROM delivery_receipts rc
-                         WHERE rc.event_id = r.event_id
-                           AND rc.status = 'sent'
-                           AND rc.target_adapter = cur.target_adapter
-                           AND COALESCE(rc.target_channel, '') =
-                               COALESCE(cur.target_channel, '')
+                           AND (
+                                 sib.created_at > cur.created_at
+                                 OR (
+                                      sib.created_at = cur.created_at
+                                      AND sib.outbox_id > cur.outbox_id
+                                    )
+                               )
+                           AND EXISTS (
+                                 SELECT 1
+                                   FROM delivery_receipts rc
+                                  WHERE rc.outbox_id = sib.outbox_id
+                                    AND rc.status = 'sent'
+                                    AND rc.target_adapter = cur.target_adapter
+                                    AND COALESCE(rc.target_channel, '') =
+                                        COALESCE(cur.target_channel, '')
+                               )
                   )
                 LIMIT 1""",
             (

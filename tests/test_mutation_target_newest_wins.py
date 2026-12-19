@@ -9,11 +9,16 @@ state. These tests prove the delivery-point gate:
 * a retry whose native mutation target already received a newer landed
   mutation is SUPPRESSED with evidence before rendering and adapter
   dispatch, and the newer delivered state stays;
+* a newer mutation that lands inside the dispatch window — after the
+  pre-render ordering read but before the fenced native call — still
+  suppresses the older dispatch at the native-start re-check;
 * the retry of the newest mutation still delivers;
 * retries of unrelated native targets in the same destination are
   unaffected;
 * the sibling match keys on the durable relation evidence (resolved
-  target event and the relation's own native ref triple).
+  target event and the relation's own native ref triple), orders
+  equal-timestamp admissions by the durable outbox identity, and only
+  counts a sent receipt belonging to the qualifying sibling obligation.
 
 All adapters are the generic synthetic presentation fake — no SDK imports,
 no platform conditionals.
@@ -24,16 +29,23 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from medre.adapters.fakes.presentation import FakePresentationAdapter
-from medre.core.contracts.adapter import AdapterCapabilities, AdapterSendError
+from medre.core.contracts.adapter import (
+    AdapterCapabilities,
+    AdapterHandoffResult,
+    AdapterSendError,
+)
 from medre.core.engine.pipeline import PipelineRunner
 from medre.core.events import CanonicalEvent
-from medre.core.events.canonical import DeliveryReceipt, NativeMessageRef, NativeRef
-from medre.core.planning.delivery_plan import (
-    DeliveryPlan,
-    DeliveryStrategy,
-    RetryPolicy,
+from medre.core.events.canonical import (
+    DeliveryReceipt,
+    EventRelation,
+    NativeMessageRef,
+    NativeRef,
 )
+from medre.core.planning.delivery_plan import RetryPolicy
+from medre.core.rendering.renderer import RenderingResult
 from medre.core.routing import Route, Router, RouteSource, RouteTarget
+from medre.core.storage.backend import DeliveryOutboxItem
 from medre.core.storage.sqlite.storage import SQLiteStorage
 from medre.runtime.retry import RetryWorker
 from tests.helpers.pipeline import make_event, make_pipeline_config_for_pipeline
@@ -114,9 +126,7 @@ def _edit_relation(
     *,
     target_event_id: str | None,
     target_native_ref: NativeRef | None,
-):
-    from medre.core.events.canonical import EventRelation
-
+) -> EventRelation:
     return EventRelation(
         relation_type="edit",
         target_event_id=target_event_id,
@@ -138,15 +148,6 @@ def _route() -> Route:
     )
 
 
-def _plan(event: CanonicalEvent) -> DeliveryPlan:
-    return DeliveryPlan(
-        plan_id="plan:mutation-order",
-        event_id=event.event_id,
-        target=RouteTarget(adapter=DEST_ADAPTER, channel=DEST_CHANNEL),
-        primary_strategy=DeliveryStrategy(method="direct"),
-    )
-
-
 class _RecordingEditAdapter(FakePresentationAdapter):
     """Presentation fake recording delivery order.
 
@@ -165,7 +166,7 @@ class _RecordingEditAdapter(FakePresentationAdapter):
         )
         self.fail_once: set[str] = set()
 
-    async def deliver(self, result):
+    async def deliver(self, result: RenderingResult) -> AdapterHandoffResult:
         if result.event_id in self.fail_once:
             self.fail_once.discard(result.event_id)
             raise AdapterSendError("simulated transient edit failure", transient=True)
@@ -223,209 +224,554 @@ def _delivered_event_ids(adapter: _RecordingEditAdapter) -> list[str]:
     return [result.event_id for result in adapter.delivered_payloads]
 
 
+def _make_landing_receipt(
+    *,
+    receipt_id: str,
+    event_id: str,
+    outbox_id: str,
+    delivery_plan_id: str = "plan:mutation-order",
+) -> DeliveryReceipt:
+    """A sent landing receipt correlated to one durable obligation."""
+    return DeliveryReceipt(
+        receipt_id=receipt_id,
+        event_id=event_id,
+        delivery_plan_id=delivery_plan_id,
+        target_adapter=DEST_ADAPTER,
+        target_channel=DEST_CHANNEL,
+        route_id="route-1",
+        status="sent",
+        attempt_number=1,
+        outbox_id=outbox_id,
+        created_at=datetime.now(timezone.utc),
+    )
+
+
+async def _land_sibling(
+    storage: SQLiteStorage,
+    *,
+    receipt_id: str,
+    sibling_row: DeliveryOutboxItem,
+) -> None:
+    """Commit a sibling landing correlated to its durable obligation."""
+    landing = _make_landing_receipt(
+        receipt_id=receipt_id,
+        event_id=sibling_row.event_id,
+        outbox_id=sibling_row.outbox_id,
+        delivery_plan_id=sibling_row.delivery_plan_id,
+    )
+    await storage.append_receipt(landing)
+    await storage.mark_outbox_sent(
+        sibling_row.outbox_id,
+        receipt_id=landing.receipt_id,
+        attempt_number=1,
+    )
+
+
+def _make_sibling_row(
+    *,
+    outbox_id: str,
+    event_id: str,
+    created_at: str,
+    attempt_number: int = 1,
+) -> DeliveryOutboxItem:
+    return DeliveryOutboxItem(
+        outbox_id=outbox_id,
+        event_id=event_id,
+        route_id="route-1",
+        delivery_plan_id="plan:mutation-order",
+        target_adapter=DEST_ADAPTER,
+        target_channel=DEST_CHANNEL,
+        attempt_number=attempt_number,
+        created_at=created_at,
+        updated_at=created_at,
+        next_attempt_at=(
+            datetime.fromisoformat(created_at) + timedelta(hours=1)
+        ).isoformat(),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Newest-delivered-wins ordering gate
 # ---------------------------------------------------------------------------
 
 
-class TestStaleRetryDroppedWithEvidence:
-    async def test_retry_of_older_edit_after_newer_edit_landed_is_dropped(
-        self,
-        temp_storage: SQLiteStorage,
-    ) -> None:
-        """A retry whose native target already received a newer landed edit
-        is suppressed with evidence; the newer delivered state stays."""
-        await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
+async def test_retry_of_older_edit_after_newer_edit_landed_is_dropped(
+    temp_storage: SQLiteStorage,
+) -> None:
+    """A retry whose native target already received a newer landed edit
+    is suppressed with evidence; the newer delivered state stays."""
+    await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
 
-        adapter = _RecordingEditAdapter(DEST_ADAPTER)
-        runner = _make_runner(temp_storage, adapter)
-        await runner.start()
-        try:
-            older = _edit_event(
-                "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
-            )
-            newer = _edit_event(
-                "edit-evt-newer", "newer body", target_event_id=ORIGINAL_A_ID
-            )
+    adapter = _RecordingEditAdapter(DEST_ADAPTER)
+    runner = _make_runner(temp_storage, adapter)
+    await runner.start()
+    try:
+        older = _edit_event(
+            "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
+        )
+        newer = _edit_event(
+            "edit-evt-newer", "newer body", target_event_id=ORIGINAL_A_ID
+        )
 
-            # The older edit's first attempt fails transiently; the newer
-            # edit lands. The older row sits in retry_wait.
-            adapter.fail_once.add(older.event_id)
-            await runner.handle_ingress(older)
-            await runner.handle_ingress(newer)
+        # The older edit's first attempt fails transiently; the newer
+        # edit lands. The older row sits in retry_wait.
+        adapter.fail_once.add(older.event_id)
+        await runner.handle_ingress(older)
+        await runner.handle_ingress(newer)
 
-            landed = await temp_storage.list_receipts_for_event(newer.event_id)
-            assert [r.status for r in landed] == ["sent"]
+        landed = await temp_storage.list_receipts_for_event(newer.event_id)
+        assert [r.status for r in landed] == ["sent"]
 
-            # The retry cycle: without per-target ordering the stale retry
-            # applies after the newer edit landed.
-            await _run_retry_cycles(temp_storage, runner, cycles=3)
+        # The retry cycle: without per-target ordering the stale retry
+        # applies after the newer edit landed.
+        await _run_retry_cycles(temp_storage, runner, cycles=3)
 
-            # The stale retry never reached the adapter: the delivered
-            # state stays the newer edit.
-            assert _delivered_event_ids(adapter) == [newer.event_id]
+        # The stale retry never reached the adapter: the delivered
+        # state stays the newer edit.
+        assert _delivered_event_ids(adapter) == [newer.event_id]
 
-            receipts = await temp_storage.list_receipts_for_event(older.event_id)
-            statuses = [r.status for r in receipts]
-            assert "failed" in statuses
-            assert "suppressed" in statuses
-            suppressed = next(r for r in receipts if r.status == "suppressed")
-            assert suppressed.receipt_kind == "lifecycle"
-            assert suppressed.failure_kind == "capability_suppressed"
-            assert suppressed.error is not None
-            assert suppressed.error.startswith("mutation_target_superseded:")
-            assert newer.event_id in suppressed.error
+        receipts = await temp_storage.list_receipts_for_event(older.event_id)
+        statuses = [r.status for r in receipts]
+        assert "failed" in statuses
+        assert "suppressed" in statuses
+        suppressed = next(r for r in receipts if r.status == "suppressed")
+        assert suppressed.receipt_kind == "lifecycle"
+        assert suppressed.failure_kind == "capability_suppressed"
+        assert suppressed.error is not None
+        assert suppressed.error.startswith("mutation_target_superseded:")
+        assert newer.event_id in suppressed.error
 
-            items = await temp_storage.list_outbox_items_for_event(older.event_id)
-            assert [item.status for item in items] == ["abandoned"]
-        finally:
-            await runner.stop()
-
-    async def test_retry_dropped_by_sibling_native_ref_without_resolved_target(
-        self,
-        temp_storage: SQLiteStorage,
-    ) -> None:
-        """A sibling whose stored relation carries only its native ref
-        (target event resolved only on the in-flight copy) still orders the
-        retry: the relation's own native ref triple is durable evidence."""
-        await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
-
-        adapter = _RecordingEditAdapter(DEST_ADAPTER)
-        runner = _make_runner(temp_storage, adapter)
-        await runner.start()
-        try:
-            older = _edit_event(
-                "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
-            )
-            # The newer sibling is stored exactly as an adapter emits it:
-            # the relation carries the native ref of the edited message and
-            # no resolved target event id, so only the relation's own
-            # native ref triple can identify its target.
-            newer = _edit_event(
-                "edit-evt-newer",
-                "newer body",
-                target_event_id=None,
-                target_native_ref=NativeRef(DEST_ADAPTER, DEST_CHANNEL, "out-msg-1"),
-            )
-
-            adapter.fail_once.add(older.event_id)
-            await runner.handle_ingress(older)
-            await temp_storage.append(newer)
-
-            # The sibling landed: its durable obligation for this
-            # destination was scheduled after the older row and its
-            # delivery produced a sent receipt.
-            sibling_row = make_outbox_item(
-                delivery_plan_id="plan:mutation-order",
-                target_adapter=DEST_ADAPTER,
-                target_channel=DEST_CHANNEL,
-                event_id=newer.event_id,
-            )
-            await temp_storage.create_outbox_item(sibling_row)
-            landing = DeliveryReceipt(
-                receipt_id="rcpt-sibling-landing",
-                event_id=newer.event_id,
-                delivery_plan_id=sibling_row.delivery_plan_id,
-                target_adapter=DEST_ADAPTER,
-                target_channel=DEST_CHANNEL,
-                route_id=sibling_row.route_id,
-                status="sent",
-                attempt_number=1,
-                outbox_id=sibling_row.outbox_id,
-                created_at=datetime.now(timezone.utc),
-            )
-            await temp_storage.append_receipt(landing)
-            await temp_storage.mark_outbox_sent(
-                sibling_row.outbox_id,
-                receipt_id=landing.receipt_id,
-                attempt_number=1,
-            )
-
-            await _run_retry_cycles(temp_storage, runner, cycles=3)
-
-            # The stale retry never reached the adapter; the newer sibling
-            # in this scenario is durable landing evidence only.
-            assert _delivered_event_ids(adapter) == []
-            receipts = await temp_storage.list_receipts_for_event(older.event_id)
-            assert any(r.status == "suppressed" for r in receipts)
-            items = await temp_storage.list_outbox_items_for_event(older.event_id)
-            assert [item.status for item in items] == ["abandoned"]
-        finally:
-            await runner.stop()
+        items = await temp_storage.list_outbox_items_for_event(older.event_id)
+        assert [item.status for item in items] == ["abandoned"]
+    finally:
+        await runner.stop()
 
 
-class TestNewestEditRetryStillWorks:
-    async def test_retry_of_newest_edit_delivers(
-        self,
-        temp_storage: SQLiteStorage,
-    ) -> None:
-        """A retry of the newest edit delivers: only an older landed
-        sibling, never blocks the newest mutation's own retry."""
-        await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
+async def test_retry_dropped_by_sibling_native_ref_without_resolved_target(
+    temp_storage: SQLiteStorage,
+) -> None:
+    """A sibling whose stored relation carries only its native ref
+    (target event resolved only on the in-flight copy) still orders the
+    retry: the relation's own native ref triple is durable evidence."""
+    await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
 
-        adapter = _RecordingEditAdapter(DEST_ADAPTER)
-        runner = _make_runner(temp_storage, adapter)
-        await runner.start()
-        try:
-            older = _edit_event(
-                "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
-            )
-            newer = _edit_event(
-                "edit-evt-newer", "newer body", target_event_id=ORIGINAL_A_ID
-            )
+    adapter = _RecordingEditAdapter(DEST_ADAPTER)
+    runner = _make_runner(temp_storage, adapter)
+    await runner.start()
+    try:
+        older = _edit_event(
+            "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
+        )
+        # The newer sibling is stored exactly as an adapter emits it:
+        # the relation carries the native ref of the edited message and
+        # no resolved target event id, so only the relation's own
+        # native ref triple can identify its target.
+        newer = _edit_event(
+            "edit-evt-newer",
+            "newer body",
+            target_event_id=None,
+            target_native_ref=NativeRef(DEST_ADAPTER, DEST_CHANNEL, "out-msg-1"),
+        )
 
-            # The older edit lands; the newest edit fails its first attempt.
-            await runner.handle_ingress(older)
-            adapter.fail_once.add(newer.event_id)
-            await runner.handle_ingress(newer)
+        adapter.fail_once.add(older.event_id)
+        await runner.handle_ingress(older)
+        await temp_storage.append(newer)
 
-            await _run_retry_cycles(temp_storage, runner, cycles=3)
+        # The sibling landed: its durable obligation for this
+        # destination was scheduled after the older row and its
+        # delivery produced a sent receipt.
+        sibling_row = make_outbox_item(
+            delivery_plan_id="plan:mutation-order",
+            target_adapter=DEST_ADAPTER,
+            target_channel=DEST_CHANNEL,
+            event_id=newer.event_id,
+        )
+        await temp_storage.create_outbox_item(sibling_row)
+        await _land_sibling(
+            temp_storage,
+            receipt_id="rcpt-sibling-landing",
+            sibling_row=sibling_row,
+        )
 
-            # The newest edit's retry reached the adapter and delivered.
-            assert _delivered_event_ids(adapter) == [
-                older.event_id,
-                newer.event_id,
-            ]
-            receipts = await temp_storage.list_receipts_for_event(newer.event_id)
-            assert "sent" in [r.status for r in receipts]
-            items = await temp_storage.list_outbox_items_for_event(newer.event_id)
-            assert [item.status for item in items] == ["sent"]
-        finally:
-            await runner.stop()
+        await _run_retry_cycles(temp_storage, runner, cycles=3)
+
+        # The stale retry never reached the adapter; the newer sibling
+        # in this scenario is durable landing evidence only.
+        assert _delivered_event_ids(adapter) == []
+        receipts = await temp_storage.list_receipts_for_event(older.event_id)
+        assert any(r.status == "suppressed" for r in receipts)
+        items = await temp_storage.list_outbox_items_for_event(older.event_id)
+        assert [item.status for item in items] == ["abandoned"]
+    finally:
+        await runner.stop()
 
 
-class TestUnrelatedTargetsUnaffected:
-    async def test_retry_of_other_native_target_still_delivers(
-        self,
-        temp_storage: SQLiteStorage,
-    ) -> None:
-        """A newer edit of a DIFFERENT native message in the same
-        destination never blocks the older message's retry."""
-        await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
-        await _seed_original(temp_storage, ORIGINAL_B_ID, "out-msg-2")
+async def test_sibling_landing_between_ordering_reads_suppresses_at_native_start(
+    temp_storage: SQLiteStorage,
+) -> None:
+    """A newer sibling that lands inside the dispatch window — after the
+    pre-render ordering read, while rendering waits — suppresses the older
+    mutation at the pre-native re-check, before the fenced native call."""
+    await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
 
-        adapter = _RecordingEditAdapter(DEST_ADAPTER)
-        runner = _make_runner(temp_storage, adapter)
-        await runner.start()
-        try:
-            older = _edit_event("edit-evt-a", "body a", target_event_id=ORIGINAL_A_ID)
-            newer_other_target = _edit_event(
-                "edit-evt-b", "body b", target_event_id=ORIGINAL_B_ID
-            )
+    adapter = _RecordingEditAdapter(DEST_ADAPTER)
+    runner = _make_runner(temp_storage, adapter)
+    await runner.start()
+    try:
+        older = _edit_event(
+            "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
+        )
+        newer = _edit_event(
+            "edit-evt-newer", "newer body", target_event_id=ORIGINAL_A_ID
+        )
+        await temp_storage.append(newer)
 
-            adapter.fail_once.add(older.event_id)
-            await runner.handle_ingress(older)
-            await runner.handle_ingress(newer_other_target)
+        # The older mutation is admitted first and its first attempt fails,
+        # so its durable obligation sits in retry_wait.
+        adapter.fail_once.add(older.event_id)
+        await runner.handle_ingress(older)
 
-            await _run_retry_cycles(temp_storage, runner, cycles=3)
+        # A queued newer obligation is admitted after the older row.
+        sibling_row = make_outbox_item(
+            delivery_plan_id="plan:mutation-order",
+            target_adapter=DEST_ADAPTER,
+            target_channel=DEST_CHANNEL,
+            event_id=newer.event_id,
+        )
+        await temp_storage.create_outbox_item(sibling_row)
 
-            # Both edits reached the adapter: the unrelated target's newer
-            # edit landed, and the older message's retry still delivered.
-            assert _delivered_event_ids(adapter) == [
-                newer_other_target.event_id,
-                older.event_id,
-            ]
-            receipts = await temp_storage.list_receipts_for_event(older.event_id)
-            assert "sent" in [r.status for r in receipts]
-        finally:
-            await runner.stop()
+        # Deferred hand-off finalization runs concurrently with the older
+        # mutation's retry dispatch: the sibling's landing commits between
+        # the pre-render ordering read and the pre-native re-check.
+        original_read = temp_storage.get_newer_landed_mutation_sibling
+        reads = {"count": 0}
+
+        async def _read_with_window_landing(**kwargs: object) -> str | None:
+            reads["count"] += 1
+            if reads["count"] == 1:
+                await _land_sibling(
+                    temp_storage,
+                    receipt_id="rcpt-sibling-window-landing",
+                    sibling_row=sibling_row,
+                )
+                return None
+            return await original_read(**kwargs)  # type: ignore[arg-type]
+
+        temp_storage.get_newer_landed_mutation_sibling = (  # type: ignore[method-assign]
+            _read_with_window_landing
+        )
+
+        await _run_retry_cycles(temp_storage, runner, cycles=2)
+
+        # The pre-native re-check saw the window landing: the stale native
+        # call never started and the obligation finalizes as an abandon.
+        assert _delivered_event_ids(adapter) == []
+        receipts = await temp_storage.list_receipts_for_event(older.event_id)
+        suppressed = [r for r in receipts if r.status == "suppressed"]
+        assert len(suppressed) == 1
+        assert suppressed[0].receipt_kind == "lifecycle"
+        assert suppressed[0].error is not None
+        assert suppressed[0].error.startswith("mutation_target_superseded:")
+        assert newer.event_id in suppressed[0].error
+        items = await temp_storage.list_outbox_items_for_event(older.event_id)
+        assert [item.status for item in items] == ["abandoned"]
+    finally:
+        await runner.stop()
+
+
+async def test_lease_lost_during_native_start_ordering_read_refuses_dispatch(
+    temp_storage: SQLiteStorage,
+) -> None:
+    """A worker lease that expires while the native-start ordering read
+    waits never reaches the native call: the final authorization runs
+    after that read, so the lost lease refuses the dispatch instead of
+    starting a duplicate native mutation from stale authority."""
+    await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
+
+    adapter = _RecordingEditAdapter(DEST_ADAPTER)
+    runner = _make_runner(temp_storage, adapter)
+    await runner.start()
+    try:
+        older = _edit_event(
+            "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
+        )
+
+        original_read = temp_storage.get_newer_landed_mutation_sibling
+        reads = {"count": 0}
+        competing_claims: list[list[str]] = []
+
+        async def _read_with_lease_loss(**kwargs: object) -> str | None:
+            reads["count"] += 1
+            if reads["count"] == 2:
+                # The native-start ordering read can wait unboundedly on
+                # storage; a lease expiring inside that wait lets another
+                # worker claim the row while this worker's authorization
+                # has already been observed.
+                claim_now = (
+                    datetime.now(timezone.utc) + timedelta(hours=1)
+                ).isoformat()
+                claimed = await temp_storage.claim_due_outbox_items(
+                    claim_now, "competing-worker", lease_seconds=30
+                )
+                competing_claims.append([item.event_id for item in claimed])
+            return await original_read(**kwargs)  # type: ignore[arg-type]
+
+        temp_storage.get_newer_landed_mutation_sibling = (  # type: ignore[method-assign]
+            _read_with_lease_loss
+        )
+
+        await runner.handle_ingress(older)
+
+        # The second ordering read ran before the final authorization, so
+        # the competing claim it observed refuses this dispatch and no
+        # native call starts on stale authority.
+        assert competing_claims and competing_claims[0] == [older.event_id]
+        assert _delivered_event_ids(adapter) == []
+        receipts = await temp_storage.list_receipts_for_event(older.event_id)
+        assert not [r for r in receipts if r.status == "sent"]
+    finally:
+        await runner.stop()
+
+
+async def test_equal_admission_timestamp_orders_by_durable_outbox_identity(
+    temp_storage: SQLiteStorage,
+) -> None:
+    """Two obligations admitted with an equal ``created_at`` still order:
+    the landed sibling holding the greater durable outbox identity
+    suppresses the older mutation's retry."""
+    await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
+
+    adapter = _RecordingEditAdapter(DEST_ADAPTER)
+    runner = _make_runner(temp_storage, adapter)
+    await runner.start()
+    try:
+        older = _edit_event(
+            "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
+        )
+        newer = _edit_event(
+            "edit-evt-newer", "newer body", target_event_id=ORIGINAL_A_ID
+        )
+        await temp_storage.append(newer)
+
+        adapter.fail_once.add(older.event_id)
+        await runner.handle_ingress(older)
+        rows = await temp_storage.list_outbox_items_for_event(older.event_id)
+        older_row = rows[0]
+        assert older_row.created_at is not None
+
+        # Equal durable admission timestamp; the tie breaks on the stored
+        # outbox identity. 'obox-zzzz-…' sorts after every generated id.
+        sibling_row = _make_sibling_row(
+            outbox_id="obox-zzzz-newer-sibling",
+            event_id=newer.event_id,
+            created_at=older_row.created_at,
+        )
+        await temp_storage.create_outbox_item(sibling_row)
+        await _land_sibling(
+            temp_storage,
+            receipt_id="rcpt-tied-sibling-landing",
+            sibling_row=sibling_row,
+        )
+
+        await _run_retry_cycles(temp_storage, runner, cycles=3)
+
+        assert _delivered_event_ids(adapter) == []
+        receipts = await temp_storage.list_receipts_for_event(older.event_id)
+        suppressed = [r for r in receipts if r.status == "suppressed"]
+        assert suppressed
+        assert suppressed[0].error is not None
+        assert suppressed[0].error.startswith("mutation_target_superseded:")
+    finally:
+        await runner.stop()
+
+
+async def test_equal_admission_timestamp_lesser_identity_sibling_does_not_suppress(
+    temp_storage: SQLiteStorage,
+) -> None:
+    """The durable identity order cuts both ways: a landed sibling with an
+    equal timestamp but lesser outbox identity is ordered BEFORE the
+    current obligation and never suppresses its retry."""
+    await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
+
+    adapter = _RecordingEditAdapter(DEST_ADAPTER)
+    runner = _make_runner(temp_storage, adapter)
+    await runner.start()
+    try:
+        older = _edit_event(
+            "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
+        )
+        newer = _edit_event(
+            "edit-evt-newer", "newer body", target_event_id=ORIGINAL_A_ID
+        )
+        await temp_storage.append(newer)
+
+        adapter.fail_once.add(older.event_id)
+        await runner.handle_ingress(older)
+        rows = await temp_storage.list_outbox_items_for_event(older.event_id)
+        older_row = rows[0]
+        assert older_row.created_at is not None
+
+        # 'obox-0000-…' sorts before every generated id.
+        sibling_row = _make_sibling_row(
+            outbox_id="obox-0000-older-sibling",
+            event_id=newer.event_id,
+            created_at=older_row.created_at,
+        )
+        await temp_storage.create_outbox_item(sibling_row)
+        await _land_sibling(
+            temp_storage,
+            receipt_id="rcpt-tied-lesser-sibling-landing",
+            sibling_row=sibling_row,
+        )
+
+        await _run_retry_cycles(temp_storage, runner, cycles=3)
+
+        assert _delivered_event_ids(adapter) == [older.event_id]
+        receipts = await temp_storage.list_receipts_for_event(older.event_id)
+        assert not [r for r in receipts if r.status == "suppressed"]
+    finally:
+        await runner.stop()
+
+
+async def test_stale_generation_receipt_does_not_suppress_pending_newer_obligation(
+    temp_storage: SQLiteStorage,
+) -> None:
+    """A sent receipt from an EARLIER obligation generation of the sibling
+    event must not pair with a LATER pending obligation of the same event:
+    only a sent receipt for the qualifying sibling obligation suppresses."""
+    await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
+
+    adapter = _RecordingEditAdapter(DEST_ADAPTER)
+    runner = _make_runner(temp_storage, adapter)
+    await runner.start()
+    try:
+        older = _edit_event(
+            "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
+        )
+        newer = _edit_event(
+            "edit-evt-newer", "newer body", target_event_id=ORIGINAL_A_ID
+        )
+        await temp_storage.append(newer)
+
+        adapter.fail_once.add(older.event_id)
+        await runner.handle_ingress(older)
+        rows = await temp_storage.list_outbox_items_for_event(older.event_id)
+        older_row = rows[0]
+        assert older_row.created_at is not None
+        admitted_at = datetime.fromisoformat(older_row.created_at)
+
+        # Generation 1 landed BEFORE the older obligation was admitted.
+        landed_generation = _make_sibling_row(
+            outbox_id="obox-gen1-landed",
+            event_id=newer.event_id,
+            created_at=(admitted_at - timedelta(seconds=5)).isoformat(),
+        )
+        await temp_storage.create_outbox_item(landed_generation)
+        await _land_sibling(
+            temp_storage,
+            receipt_id="rcpt-gen1-landing",
+            sibling_row=landed_generation,
+        )
+
+        # A later replay obligation for the same sibling event is admitted
+        # AFTER the older row and has not landed. The replay allocator
+        # issues it as a fresh generation with a new attempt number.
+        pending_generation = _make_sibling_row(
+            outbox_id="obox-gen2-pending",
+            event_id=newer.event_id,
+            created_at=(admitted_at + timedelta(seconds=5)).isoformat(),
+            attempt_number=2,
+        )
+        await temp_storage.create_outbox_item(pending_generation)
+
+        await _run_retry_cycles(temp_storage, runner, cycles=3)
+
+        # The older mutation's retry delivers: the qualifying newer
+        # obligation has no sent receipt of its own.
+        assert _delivered_event_ids(adapter) == [older.event_id]
+        receipts = await temp_storage.list_receipts_for_event(older.event_id)
+        assert not [r for r in receipts if r.status == "suppressed"]
+        sibling_receipts = await temp_storage.list_receipts_for_event(newer.event_id)
+        landing_receipts = {
+            r.receipt_id: r.status for r in sibling_receipts if r.outbox_id is not None
+        }
+        assert landing_receipts["rcpt-gen1-landing"] == "sent"
+        assert "rcpt-gen2-landing" not in landing_receipts
+        sibling_items = await temp_storage.list_outbox_items_for_event(newer.event_id)
+        statuses = {item.outbox_id: item.status for item in sibling_items}
+        assert statuses[pending_generation.outbox_id] == "pending"
+    finally:
+        await runner.stop()
+
+
+async def test_retry_of_newest_edit_delivers(
+    temp_storage: SQLiteStorage,
+) -> None:
+    """A retry of the newest edit delivers: only an older landed
+    sibling, never blocks the newest mutation's own retry."""
+    await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
+
+    adapter = _RecordingEditAdapter(DEST_ADAPTER)
+    runner = _make_runner(temp_storage, adapter)
+    await runner.start()
+    try:
+        older = _edit_event(
+            "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
+        )
+        newer = _edit_event(
+            "edit-evt-newer", "newer body", target_event_id=ORIGINAL_A_ID
+        )
+
+        # The older edit lands; the newest edit fails its first attempt.
+        await runner.handle_ingress(older)
+        adapter.fail_once.add(newer.event_id)
+        await runner.handle_ingress(newer)
+
+        await _run_retry_cycles(temp_storage, runner, cycles=3)
+
+        # The newest edit's retry reached the adapter and delivered.
+        assert _delivered_event_ids(adapter) == [
+            older.event_id,
+            newer.event_id,
+        ]
+        receipts = await temp_storage.list_receipts_for_event(newer.event_id)
+        assert "sent" in [r.status for r in receipts]
+        items = await temp_storage.list_outbox_items_for_event(newer.event_id)
+        assert [item.status for item in items] == ["sent"]
+    finally:
+        await runner.stop()
+
+
+async def test_retry_of_other_native_target_still_delivers(
+    temp_storage: SQLiteStorage,
+) -> None:
+    """A newer edit of a DIFFERENT native message in the same
+    destination never blocks the older message's retry."""
+    await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
+    await _seed_original(temp_storage, ORIGINAL_B_ID, "out-msg-2")
+
+    adapter = _RecordingEditAdapter(DEST_ADAPTER)
+    runner = _make_runner(temp_storage, adapter)
+    await runner.start()
+    try:
+        older = _edit_event("edit-evt-a", "body a", target_event_id=ORIGINAL_A_ID)
+        newer_other_target = _edit_event(
+            "edit-evt-b", "body b", target_event_id=ORIGINAL_B_ID
+        )
+
+        adapter.fail_once.add(older.event_id)
+        await runner.handle_ingress(older)
+        await runner.handle_ingress(newer_other_target)
+
+        await _run_retry_cycles(temp_storage, runner, cycles=3)
+
+        # Both edits reached the adapter: the unrelated target's newer
+        # edit landed, and the older message's retry still delivered.
+        assert _delivered_event_ids(adapter) == [
+            newer_other_target.event_id,
+            older.event_id,
+        ]
+        receipts = await temp_storage.list_receipts_for_event(older.event_id)
+        assert "sent" in [r.status for r in receipts]
+    finally:
+        await runner.stop()
