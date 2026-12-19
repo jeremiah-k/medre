@@ -82,7 +82,10 @@ from medre.core.planning.delivery_plan import (
     DeliveryPlan,
     DeliveryStrategyMethod,
 )
-from medre.core.planning.relation_binding import mutation_binding_suppression_error
+from medre.core.planning.relation_binding import (
+    MUTATION_RELATION_TYPES,
+    mutation_binding_suppression_error,
+)
 from medre.core.rendering.renderer import CapabilityLevel as _CapLevel
 from medre.core.rendering.renderer import RenderingPipeline, RenderingResult
 from medre.core.routing.models import Route, RouteTarget
@@ -518,6 +521,55 @@ class TargetDeliveryService:
             return DeliveryExecutionEvidence(authority_receipt=receipt)
         return DeliveryExecutionEvidence(attempt_receipt=receipt)
 
+    async def _stale_mutation_target_error(
+        self,
+        render_event: CanonicalEvent,
+        plan: DeliveryPlan,
+        outbox_id: str | None,
+    ) -> str | None:
+        """Return the stable suppression reason for a superseded mutation.
+
+        A mutation delivery is superseded when a newer mutation of the same
+        native target message already landed in this destination: another
+        event's ``edit`` / ``delete`` relation on the same native target
+        whose delivery produced a ``sent`` receipt and whose durable
+        obligation was scheduled after *outbox_id* was created.  The
+        ordering fact is the sibling's admission position, never its
+        receipt clock, so a late-landing older sibling never suppresses a
+        newer event's own retry.
+
+        Returns ``None`` when no durable obligation row backs this
+        dispatch, when the relation is not a proven (``bound_owned``)
+        mutation — the binding gate owns unbound suppression — or when no
+        newer sibling landed.  Otherwise returns
+        ``mutation_target_superseded:<sibling event id>``.
+        """
+        if outbox_id is None:
+            return None
+        for rel in render_event.relations:
+            if rel.relation_type not in MUTATION_RELATION_TYPES:
+                continue
+            fact = rel.target_fact
+            if fact is None or fact.status != "bound_owned":
+                continue
+            native_message_id = fact.native_message_id
+            target_adapter = fact.adapter or plan.target.adapter
+            if not native_message_id or not target_adapter:
+                # Without the exact destination identity the ordering fact
+                # is undecidable; the binding gate still owns authorization.
+                continue
+            sibling_event_id = await self._storage.get_newer_landed_mutation_sibling(
+                outbox_id=outbox_id,
+                event_id=render_event.event_id,
+                target_adapter=target_adapter,
+                native_channel_id=fact.native_channel_id,
+                native_message_id=native_message_id,
+                target_event_id=rel.target_event_id,
+            )
+            if sibling_event_id is not None:
+                return f"mutation_target_superseded:{sibling_event_id}"
+        return None
+
     async def _deliver_to_target_scoped(
         self,
         event: CanonicalEvent,
@@ -909,6 +961,54 @@ class TargetDeliveryService:
             )
             await self._storage.append_receipt(_gate_receipt)
             return _gate_receipt
+
+        # Phase 2.75 (ordering): newest-delivered-wins for native mutation
+        # targets.  The durable outbox orders retries by due time across
+        # events, so a retry of an older ``message.edited`` /
+        # ``message.deleted`` event can be claimed after a newer mutation
+        # of the SAME native target message already landed — applying it
+        # would overwrite the newer delivered state.  For every bound
+        # mutation relation, a newer landed sibling proves this delivery's
+        # content is older than the target's current state.  Such a
+        # delivery is SUPPRESSED with evidence before rendering and
+        # adapter dispatch, exactly like the binding gate above: the
+        # suppressed lifecycle receipt finalizes the durable obligation as
+        # a terminal abandon, and the newest delivered state stands.  The
+        # check compares against a durable obligation row, so dispatches
+        # without an outbox identity are not ordered here.
+        _stale_mutation_error = await self._stale_mutation_target_error(
+            _render_event, plan, outbox_id
+        )
+        if _stale_mutation_error is not None:
+            self._log.info(
+                "mutation_target_superseded: suppressing stale mutation delivery: "
+                "event_id=%s target_adapter=%s route_id=%s reason=%s",
+                event.event_id,
+                adapter_id,
+                route.id,
+                _stale_mutation_error,
+            )
+            _stale_receipt = build_delivery_receipt(
+                receipt_id=receipt_id,
+                event_id=event.event_id,
+                delivery_plan_id=plan.plan_id,
+                target_adapter=adapter_id or "",
+                target_channel=target.channel,
+                route_id=route.id,
+                status="suppressed",
+                receipt_kind="lifecycle",
+                error=_stale_mutation_error,
+                failure_kind=DeliveryFailureKind.CAPABILITY_SUPPRESSED.value,
+                attempt_number=attempt_number,
+                parent_receipt_id=parent_receipt_id,
+                source=source,
+                replay_run_id=replay_run_id,
+                outbox_id=outbox_id,
+                **plan_capability_receipt_fields(plan),
+                **self._lifecycle.extract_retry_fields(plan),
+            )
+            await self._storage.append_receipt(_stale_receipt)
+            return _stale_receipt
 
         # Validate the strategy method against the strict
         # DeliveryStrategyMethod literal type accepted by
