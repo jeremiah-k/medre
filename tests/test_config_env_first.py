@@ -11,6 +11,7 @@ Split from test_config_env.py to stay under the 1 500-line limit.
 from __future__ import annotations
 
 import os
+from typing import Any
 
 import pytest
 
@@ -1212,3 +1213,90 @@ class TestRouteNormalizedTokenCollision:
         base = _make_base_config()
         result = apply_env_overrides(base)
         assert result.routes.routes[0].source_adapters == ("MY_ADAPTER_TOKEN",)
+
+
+# ---------------------------------------------------------------------------
+# Area 4: Room/channel alias twins in override mode
+# ---------------------------------------------------------------------------
+
+
+def _make_config_with_route_fields(**route_fields: Any) -> RuntimeConfig:
+    """RuntimeConfig with a single route carrying extra room/channel fields."""
+    route = RouteConfig(
+        route_id="toml-route",
+        source_adapters=("adapter-a",),
+        dest_adapters=("adapter-b",),
+        directionality=RouteDirectionality.SOURCE_TO_DEST,
+        enabled=True,
+        **route_fields,
+    )
+    return RuntimeConfig(
+        runtime=RuntimeOptions(name="test"),
+        logging=LoggingConfig(level="INFO"),
+        storage=StorageConfig(backend="sqlite", path="/tmp/test.db"),
+        adapters=AdapterConfigSet(),
+        routes=RouteConfigSet(routes=(route,)),
+    )
+
+
+class TestRouteAliasTwinOverride:
+    """A single-field room/channel override supersedes the seeded alias twin.
+
+    Route validation aliases room into channel and rejects a pair whose
+    members differ, so an existing route carries both twins into the
+    override round-trip. Overriding one member must not collide with the
+    seeded sibling.
+    """
+
+    def test_dest_channel_override_supersedes_seeded_dest_room(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Overriding dest_channel on a route whose dest_room is set applies
+        the override instead of colliding with the seeded alias twin."""
+        monkeypatch.setenv("MEDRE_ROUTE__TOML_ROUTE__DEST_CHANNEL", "room-b")
+        base = _make_config_with_route_fields(dest_room="room-a")
+
+        overridden = apply_env_overrides(base).routes.routes[0]
+
+        assert overridden.dest_channel == "room-b"
+        assert overridden.dest_room is None
+
+    def test_dest_room_override_supersedes_seeded_dest_channel(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Overriding dest_room on a route whose dest_channel is set re-aliases
+        both twins to the override value."""
+        monkeypatch.setenv("MEDRE_ROUTE__TOML_ROUTE__DEST_ROOM", "room-b")
+        base = _make_config_with_route_fields(dest_channel="room-a")
+
+        overridden = apply_env_overrides(base).routes.routes[0]
+
+        assert overridden.dest_room == "room-b"
+        assert overridden.dest_channel == "room-b"
+
+    def test_source_channel_override_supersedes_seeded_source_room(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Overriding source_channel on a route whose source_room is set applies
+        the override instead of colliding with the seeded alias twin."""
+        monkeypatch.setenv("MEDRE_ROUTE__TOML_ROUTE__SOURCE_CHANNEL", "room-y")
+        base = _make_config_with_route_fields(source_room="room-x")
+
+        overridden = apply_env_overrides(base).routes.routes[0]
+
+        assert overridden.source_channel == "room-y"
+        assert overridden.source_room is None
+
+    def test_route_without_route_overrides_keeps_alias_fields(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A route whose dest_room is set round-trips unchanged when no route
+        env overrides are present."""
+        base = _make_config_with_route_fields(dest_room="room-a", priority=7)
+
+        route = apply_env_overrides(base).routes.routes[0]
+
+        assert route.dest_room == "room-a"
+        assert route.dest_channel == "room-a"
+        assert route.priority == 7
+        assert route.enabled is True
