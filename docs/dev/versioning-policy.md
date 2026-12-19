@@ -37,7 +37,8 @@ as prereleases in GitHub; development image tags use a separate `dev`
 namespace. An already-published `0.1.0` must not be followed by `0.1.0a1`
 (which sorts earlier under PEP 440). The exact-commit manifest supplies
 source reproducibility; no broad package-version constraint is a compatibility
-proof.
+proof. The family's distribution levels are checked mechanically against that
+manifest; see the [family version level guard](family-version-guard.md).
 
 **Persisted databases:** The SQLite version stamp identifies a storage
 generation. Exact catalog validation identifies which layouts a build

@@ -1480,6 +1480,23 @@ def _build_route_data_from_env_fields(
                 f"source_room, dest_room{extra}."
             )
 
+    # Room and channel are alias twins: route validation aliases room into
+    # channel and rejects a pair whose members differ. An existing route
+    # carries both twins through the override round-trip, so overriding one
+    # member collides with the seeded sibling. Drop the seeded sibling when
+    # exactly one member of a pair is overridden: the override value stands
+    # and validation re-aliases the pair. Overriding both members keeps both
+    # and validation still rejects differing values.
+    if existing is not None:
+        for channel_field, room_field in (
+            ("source_channel", "source_room"),
+            ("dest_channel", "dest_room"),
+        ):
+            channel_set = channel_field in field_map
+            room_set = room_field in field_map
+            if channel_set != room_set:
+                route_data.pop(room_field if channel_set else channel_field)
+
     # Validate via from_dict which catches:
     # - empty source/dest adapters
     # - room/channel alias conflicts
