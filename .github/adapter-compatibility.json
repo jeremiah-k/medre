@@ -52,7 +52,7 @@
   {
     "transport": "simplexchat",
     "repository": "jeremiah-k/medre-adapter-simplexchat",
-    "ref": "98552e79fcb081e66ebda9019f8cc5dd3d17a22b",
+    "ref": "c4c78e0bad75846965d0480c6a72e1b3a9d3f2a6",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-simplexchat"
