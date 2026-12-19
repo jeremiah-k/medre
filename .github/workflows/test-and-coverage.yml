@@ -57,7 +57,7 @@ jobs:
           fi
 
   adapter-merge-gate:
-    name: Merged adapter compatibility pins
+    name: Merged adapter pins and family versions
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -72,6 +72,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: uv run --no-project --python 3.13 python scripts/ci/adapter_matrix.py --check-merged
+      - name: Enforce family version levels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: uv run --no-project --python 3.13 python scripts/ci/check_family_versions.py
 
   quality:
     name: Python quality and whitespace
