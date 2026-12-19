@@ -60,7 +60,7 @@
   {
     "transport": "telegram",
     "repository": "jeremiah-k/medre-adapter-telegram",
-    "ref": "1b487ba558fc6c6ace3e4078031818b06f377ec9",
+    "ref": "a49eae4c39a9afa99b069b7964e6666252dbd690",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-telegram"
