@@ -21,9 +21,9 @@ The values below bind directly to the [machine-readable capability declaration](
 | text                | `True`          |
 | title               | `False`         |
 | replies             | `"native"`      |
-| reactions           | `"unsupported"` |
-| edits               | `"unsupported"` |
-| deletes             | `"unsupported"` |
+| reactions           | `"native"`      |
+| edits               | `"native"`      |
+| deletes             | `"native"`      |
 | attachments         | `False`         |
 | metadata_fields     | `False`         |
 | store_and_forward   | `False`         |
@@ -37,15 +37,15 @@ The values below bind directly to the [machine-readable capability declaration](
 | max_text_bytes      | `None`          |
 | max_text_chars      | `2000`          |
 | threads             | `"unsupported"` |
-| typing              | `False`         |
+| typing              | `True`          |
 
 The [machine-readable declaration](discord-capabilities.json) is checked
 against the real adapter and SDK-free fake. Plain text in allowed guild
 channels is supported, and reply relations deliver as native replies with a
-destination-scoped fallback. Reactions, edits, deletes, direct messages,
-attachments, typing, presence, and store-and-forward are unsupported.
-Discord's documented 2,000-character message budget is enforced before native
-submission.
+destination-scoped fallback. Reactions, edits, deletes, and typing are
+native; direct messages, attachments, presence, store-and-forward, and
+threads are unsupported. Discord's documented 2,000-character message
+budget is enforced before native submission.
 
 The renderer uses [composed source attribution](../routing-delivery.md#1754-renderer-lookup)
 when `relay_prefix` is unset. An empty string disables the prefix, and a
@@ -119,10 +119,12 @@ adapter implements it.
   ID, and `source_native_ref` carries that channel and the native
   message ID with no thread identity; the adapter never reconstructs a
   destination from visible text, mention metadata, or member names.
-- Reactions, edits, deletes, attachments, and typing are capability-gated
-  off (`"unsupported"` or `false`); admitted reply relations render as
-  native replies and degrade to the destination-scoped fallback when the
-  target is missing.
+- Replies, reactions, edits, deletes, and typing are native; native edits
+  and deletes require a destination-scoped `bound_owned` target fact.
+  Admitted reply relations render as native replies and degrade to the
+  destination-scoped fallback when the target is missing. Attachments,
+  presence, and store-and-forward are `false`, and threads are
+  `"unsupported"`.
 
 ### Cancellation, retry, and uncertain outcomes
 

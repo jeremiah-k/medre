@@ -402,10 +402,10 @@ table and SDK pins.
   routable, and bot creation, Message Content Intent, and channel permissions
   are explicit operator actions that startup does not perform (transport
   profile at the manifest pin).
-- Plain text only: replies, reactions, edits, deletes, attachments, typing,
-  presence, and store-and-forward are unsupported, and Discord's documented
-  2,000-character message budget is enforced before native submission
-  (transport profile).
+- Discord delivers replies, reactions, edits, deletes, and typing natively;
+  attachments, presence, and store-and-forward are unsupported, and
+  Discord's documented 2,000-character message budget is enforced before
+  native submission (transport profile).
 - Delivery feedback reports native send acceptance or failure; native
   acceptance MUST NOT be promoted into remote recipient delivery or read
   confirmation (transport profile).
@@ -443,10 +443,10 @@ table and SDK pins.
 - Routes address exact allowlisted chat IDs, or `CHAT_ID/TOPIC_ID` for a
   forum topic; a group migration to a supergroup requires replacing the
   address before further sends (transport profile at the manifest pin).
-- Plain text only: replies, reactions, edits, deletes, attachments, typing,
-  presence, and store-and-forward are unsupported, and Telegram's documented
-  4,096-character message budget is enforced before native submission
-  (transport profile).
+- Replies, reactions, and typing are native, outbound edits render as
+  readable fallback text, and deletes, attachments, presence, and
+  store-and-forward are unsupported; Telegram's documented 4,096-character
+  message budget is enforced before native submission (transport profile).
 - Telegram retains pending updates for up to 24 hours, so a restart receives
   retained updates again and deduplicates them by native identity (transport
   profile).
