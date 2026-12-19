@@ -45,8 +45,9 @@ read it, and an absent file means strict level equality.
 ## Where it runs
 
 - CI: the `adapter-merge-gate` job of `.github/workflows/test-and-coverage.yml`
-  runs the guard on every push to `main` and every pull request, so an
-  unauthorized family bump fails red before review concludes.
+  runs the guard on every push to `main` and every pull request targeting
+  `main` or a `**-review` branch, so an unauthorized family bump fails red
+  before review concludes.
 - Locally, as a lane gate:
 
   ```bash
