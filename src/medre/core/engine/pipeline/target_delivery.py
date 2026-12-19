@@ -1256,6 +1256,52 @@ class TargetDeliveryService:
                             error="content_authority_denied",
                         ),
                     ) from None
+                # Phase 2.8 (native-start ordering): the Phase 2.75 snapshot
+                # was read before rendering, and rendering plus the
+                # authorization and retained-plan lookups above can wait
+                # arbitrarily long. Nothing serializes that wait against a
+                # newer sibling's landing — deferred hand-off finalization
+                # and concurrent adapter lanes commit outside this pipeline
+                # task — so the fenced native call re-runs the same
+                # storage-authoritative read before starting native work.
+                # Applying an older mutation over a sibling that landed
+                # inside the window would overwrite newer delivered state;
+                # the suppression evidence and terminal-abandon settlement
+                # match the Phase 2.75 gate exactly.
+                _native_stale_error = await self._stale_mutation_target_error(
+                    _render_event, plan, outbox_id
+                )
+                if _native_stale_error is not None:
+                    self._log.info(
+                        "mutation_target_superseded: suppressing stale mutation "
+                        "at native start: event_id=%s target_adapter=%s route_id=%s "
+                        "reason=%s",
+                        event.event_id,
+                        adapter_id,
+                        route.id,
+                        _native_stale_error,
+                    )
+                    _native_stale_receipt = build_delivery_receipt(
+                        receipt_id=receipt_id,
+                        event_id=event.event_id,
+                        delivery_plan_id=plan.plan_id,
+                        target_adapter=adapter_id or "",
+                        target_channel=target.channel,
+                        route_id=route.id,
+                        status="suppressed",
+                        receipt_kind="lifecycle",
+                        error=_native_stale_error,
+                        failure_kind=DeliveryFailureKind.CAPABILITY_SUPPRESSED.value,
+                        attempt_number=attempt_number,
+                        parent_receipt_id=parent_receipt_id,
+                        source=source,
+                        replay_run_id=replay_run_id,
+                        outbox_id=outbox_id,
+                        **plan_capability_receipt_fields(plan),
+                        **self._lifecycle.extract_retry_fields(plan),
+                    )
+                    await self._storage.append_receipt(_native_stale_receipt)
+                    return _native_stale_receipt
             # Authorization and retained-plan lookup can themselves wait, so
             # the final dispatch-start fence is synchronous. For the direct
             # path the clock observation and the adapter invocation are
