@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
+from inspect import signature
 from typing import TYPE_CHECKING, Any, Mapping, cast
 
 from medre.adapter_registry import get_adapter_spec, iter_adapter_specs
@@ -201,15 +202,71 @@ def _dependency_available(spec: AdapterSpec) -> bool:
     return bool(spec.dependency_probe.load())
 
 
-def _build_fake_adapter(spec: AdapterSpec, adapter_id: str) -> AdapterContract:
-    """Construct the registered fake adapter without importing live SDKs."""
+def _route_declared_channels(
+    routes: tuple[Any, ...], adapter_id: str
+) -> tuple[str, ...]:
+    """Collect the delivery channels routes declare toward *adapter_id*.
+
+    *routes* is the expanded runtime route table; disabled routes never
+    expand. Each returned channel is one the runtime can address to this
+    adapter as a delivery target — a standard leg's configured destination
+    channel, a reverse leg's configured source channel, or a context-map
+    destination — declared once in declaration order.
+    """
+    channels: dict[str, None] = {}
+    for route in routes:
+        for target in route.targets:
+            if target.adapter == adapter_id and target.channel is not None:
+                channels.setdefault(target.channel, None)
+    return tuple(channels)
+
+
+def _fake_allowlist_kwargs(
+    fake_cls: Any,
+    destinations: tuple[str, ...],
+) -> dict[str, tuple[str, ...]]:
+    """Bind the declared destinations to the fake factory's allowlist parameter.
+
+    Allowlist parameter names are adapter-owned (``chat_allowlist``,
+    ``channel_allowlist``); the destination set rides under whichever
+    keyword the factory declares. A factory without an allowlist parameter
+    keeps its own default scope, and a factory declaring an allowlist
+    without a default still receives the configuration's channels.
+    """
+    if not destinations:
+        return {}
+    try:
+        parameters = signature(fake_cls).parameters
+    except (TypeError, ValueError):
+        return {}
+    return {
+        name: destinations
+        for name, parameter in parameters.items()
+        if name.endswith("_allowlist")
+        and parameter.kind in (parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY)
+    }
+
+
+def _build_fake_adapter(
+    spec: AdapterSpec,
+    adapter_id: str,
+    destinations: tuple[str, ...] = (),
+) -> AdapterContract:
+    """Construct the registered fake adapter without importing live SDKs.
+
+    The route-declared destination set rides in under the fake's own
+    allowlist parameter, so the constructed fake admits the channels the
+    configuration addresses to it while its destination gate still refuses
+    undeclared destinations.
+    """
     if spec.fake_adapter is None:
         raise RuntimeConfigError(
             f"Adapter provider {spec.transport!r} does not declare a fake implementation"
         )
     try:
         fake_cls = spec.fake_adapter.load()
-        return cast(AdapterContract, fake_cls(adapter_id=adapter_id))
+        kwargs = _fake_allowlist_kwargs(fake_cls, destinations)
+        return cast(AdapterContract, fake_cls(adapter_id=adapter_id, **kwargs))
     except (ImportError, AttributeError, TypeError) as exc:
         raise RuntimeConfigError(
             f"Could not construct fake adapter {adapter_id!r} "
@@ -783,7 +840,11 @@ class RuntimeBuilder:
 
         adapter_kind = getattr(rtc, "adapter_kind", "real")
         if adapter_kind == "fake":
-            return _build_fake_adapter(spec, adapter_id)
+            return _build_fake_adapter(
+                spec,
+                adapter_id,
+                _route_declared_channels(self._adapter_preparation_routes, adapter_id),
+            )
 
         if config is None:
             raise RuntimeConfigError(
