@@ -513,11 +513,18 @@ async def test_initial_event_preparation_keeps_unreserved_claim_alive(
     route.targets = [RouteTarget("radio", "out")]
     await _stage(temp_storage, runner)
     entered, release, renewed = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    holding = asyncio.Event()
     resolve = runner._resolve_relations
     renew = temp_storage.renew_outbox_lease
 
     async def paused_projection(event):
         entered.set()
+        # The pause holds the observation window open: the projection stays
+        # paused until a lease renewal completed for the unreserved claim in
+        # this paused state, so the watcher cannot miss a renewal by losing
+        # a scheduling race.
+        if await wait_until(renewed.is_set, timeout=10):
+            holding.set()
         await release.wait()
         return await resolve(event)
 
@@ -540,7 +547,10 @@ async def test_initial_event_preparation_keeps_unreserved_claim_alive(
     task = asyncio.create_task(dispatcher._process_due(datetime.now(timezone.utc)))
     try:
         await asyncio.wait_for(entered.wait(), 1)
-        assert await wait_until(renewed.is_set, timeout=0.5)
+        observed_renewal_while_paused = await wait_until(holding.is_set, timeout=15)
+        assert (
+            observed_renewal_while_paused
+        ), "no lease renewal completed while the initial projection was paused"
         waiting = (await temp_storage.list_outbox_items_for_event("event"))[0]
         assert waiting.status == "in_progress"
         assert waiting.active_attempt is None and waiting.attempt_number == 0
