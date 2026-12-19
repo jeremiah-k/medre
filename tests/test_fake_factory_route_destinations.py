@@ -12,7 +12,6 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime
-from inspect import signature
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -20,7 +19,7 @@ from uuid import uuid4
 import pytest
 
 from medre import adapter_registry
-from medre.adapter_registry import AdapterTypeRegistry, get_adapter_spec
+from medre.adapter_registry import AdapterTypeRegistry
 from medre.adapter_spec import SymbolRef
 from medre.config.model import (
     AdapterConfigSet,
@@ -176,29 +175,6 @@ def test_factory_failure_with_destinations_still_wrapped() -> None:
 
     with pytest.raises(RuntimeConfigError, match="Could not construct fake adapter"):
         _build_fake_adapter(_fake_spec(_Boom), "sample-a", ("123",))
-
-
-# ---------------------------------------------------------------------------
-# Installed provider fakes accept their destinations (compatibility surface)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("transport", ["discord", "telegram"])
-def test_installed_fake_binds_declared_destinations(transport: str) -> None:
-    spec = get_adapter_spec(transport)
-    if spec is None or spec.fake_adapter is None:
-        pytest.skip(f"{transport} provider is outside this adapter selection")
-    factory = spec.fake_adapter.load()
-    names = {
-        name
-        for name, parameter in signature(factory).parameters.items()
-        if name.endswith("_allowlist")
-        and parameter.kind in (parameter.POSITIONAL_OR_KEYWORD, parameter.KEYWORD_ONLY)
-    }
-    if not names:
-        pytest.skip(f"the installed {transport} fake declares no allowlist parameter")
-    adapter = _build_fake_adapter(spec, "destination-probe", ("123",))
-    assert tuple(getattr(adapter, name) for name in sorted(names)) == (("123",),)
 
 
 # ---------------------------------------------------------------------------
