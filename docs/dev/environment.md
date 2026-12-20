@@ -96,7 +96,13 @@ checkout outside a parent uv workspace, whose shared lock/environment ownership
 is deliberately refused. When running printed uv commands manually, unset
 `UV_PROJECT_ENVIRONMENT` and `UV_PROJECT` first. No adapter clones are
 needed. Running the same command again restores the selection after a core sync.
-It does not edit `pyproject.toml`, `uv.lock`, or compatibility pins.
+It does not edit `pyproject.toml`, `uv.lock`, or compatibility pins. It also
+removes the untracked build residue the editable installs leave in the
+checkout tree: the `*.egg-info` directories setuptools writes beside the
+packages it builds (that in-tree metadata duplicates the environment's
+installed `.dist-info`) and the `__pycache__` bytecode that importing the
+editable checkout scatters through `src`. Pinned qualification checkouts
+refuse both as non-inputs.
 
 `dev sync` asks uv for a Python version that meets the highest minimum in the
 selected snapshot entries. Editable adapters use their own declared minimum when

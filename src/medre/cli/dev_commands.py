@@ -121,6 +121,7 @@ def _development(args: argparse.Namespace) -> None:
                     )
                 raise SystemExit(result.returncode if result.returncode > 0 else 1)
         if args.dev_command == "sync":
+            environment.clean_build_residue()
             print(
                 "Checkout ready. Run 'uv run --no-sync medre adapters' or 'uv run --no-sync pytest -q'."
             )

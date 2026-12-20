@@ -1190,3 +1190,110 @@ def test_timed_out_development_command_reports_the_deadline(
         main(["dev", dev_command, "--project", str(checkout)])
     assert exc.value.code == 124
     assert "timed out" in capsys.readouterr().err
+
+
+def _git_checkout(path: Path) -> None:
+    """Commit ``path`` as a minimal Git checkout for residue classification."""
+    subprocess.run(["git", "init", "-q", "-b", "main", str(path)], check=True)
+    subprocess.run(
+        ["git", "-C", str(path), "config", "user.name", "MEDRE fixture"], check=True
+    )
+    subprocess.run(
+        ["git", "-C", str(path), "config", "user.email", "fixture@example.invalid"],
+        check=True,
+    )
+    subprocess.run(["git", "-C", str(path), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(path), "commit", "-q", "-m", "seed"], check=True)
+
+
+def test_sync_cleans_the_egg_info_the_editable_build_leaves(
+    checkout, monkeypatch, capsys
+):
+    """After the documented sync, ``src`` must pass the qualification probe."""
+    _git_checkout(checkout)
+    residue = checkout / "src" / "medre.egg-info"
+    residue.mkdir(parents=True)
+    (residue / "PKG-INFO").write_text("Name: medre\n")
+    bytecode = checkout / "src" / "medre" / "__pycache__"
+    bytecode.mkdir(parents=True)
+    (bytecode / "probe.cpython-314.pyc").write_bytes(b"\x00")
+    # Untracked residue elsewhere stays untouched; the guard probes src only.
+    (checkout / "kept.py").write_text("keep = True\n")
+    import medre.cli.dev_commands as dev_cli
+
+    real_run = subprocess.run
+    runs = []
+
+    def run(command, **kwargs):
+        if command[:1] == ["git"]:
+            return real_run(command, **kwargs)
+        runs.append(command)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(dev_cli.subprocess, "run", run)
+    main(["dev", "sync", "--project", str(checkout)])
+    assert "Checkout ready" in capsys.readouterr().out
+    assert len(runs) == 2
+    assert not residue.exists()
+    assert not bytecode.exists()
+    assert (checkout / "kept.py").is_file()
+    others = real_run(
+        ["git", "-C", str(checkout), "ls-files", "--others", "--", "src", "repeater"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert others == ""
+
+
+def test_sync_leaves_unclassifiable_residue_alone(checkout, monkeypatch):
+    """Without a Git classification nothing is deleted from the checkout."""
+    residue = checkout / "src" / "medre.egg-info"
+    residue.mkdir(parents=True)
+    (residue / "PKG-INFO").write_text("Name: medre\n")
+    import medre.cli.dev_commands as dev_cli
+
+    real_run = subprocess.run
+
+    def run(command, **kwargs):
+        if command[:1] == ["git"]:
+            return real_run(command, **kwargs)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(dev_cli.subprocess, "run", run)
+    main(["dev", "sync", "--project", str(checkout)])
+    assert residue.is_dir()
+
+
+def test_clean_build_residue_sweeps_editable_adapter_checkouts(checkout, tmp_path):
+    """The sweep covers the core checkout and every editable adapter checkout."""
+    tracked = tmp_path / "adapter" / "medre_adapter_matrix.egg-info"
+    tracked.mkdir(parents=True)
+    (tracked / "PKG-INFO").write_text("Name: medre-adapter-matrix\n")
+    adapter = tracked.parent
+    _git_checkout(checkout)
+    _git_checkout(adapter)
+    core_residue = checkout / "src" / "medre.egg-info"
+    core_residue.mkdir(parents=True)
+    (core_residue / "PKG-INFO").write_text("Name: medre\n")
+    adapter_residue = adapter / "src" / "medre_adapter_matrix.egg-info"
+    adapter_residue.mkdir(parents=True)
+    (adapter_residue / "PKG-INFO").write_text("Name: medre-adapter-matrix\n")
+    adapter_bytecode = adapter / "src" / "medre_adapter_matrix" / "__pycache__"
+    adapter_bytecode.mkdir(parents=True)
+    (adapter_bytecode / "probe.cpython-314.pyc").write_bytes(b"\x00")
+    environment = DevEnvironment(
+        root=checkout,
+        sources={},
+        adapters=[],
+        editable={"matrix": adapter},
+        sdk=False,
+        snapshot={},
+        editable_python={},
+    )
+    removed = environment.clean_build_residue()
+    assert not core_residue.exists()
+    assert not adapter_residue.exists()
+    assert not adapter_bytecode.exists()
+    assert tracked.is_dir()
+    assert sorted(removed) == [adapter_bytecode, adapter_residue, core_residue]
