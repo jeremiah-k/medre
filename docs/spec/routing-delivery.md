@@ -1152,12 +1152,24 @@ Suppressed deliveries carry the stable reason
 The ordering fact is the sibling's admission position, never its receipt
 clock: a sibling admitted earlier never suppresses a newer event's own
 retry, whatever its landing time. Siblings are matched from stored relation
-evidence — the relation's own native ref triple, or its resolved target
-event — and scoped to this destination by the sibling's own obligations and
-receipts, so mutations of unrelated native messages in the same destination
-never order each other. Dispatches without a durable obligation row are not
-ordered here; the gate reads storage and never authorizes, schedules, or
-transitions anything by itself.
+evidence — the relation's own native ref triple, its resolved target event,
+or, for a relation stored before its target resolved (raw origin-side
+reference, NULL target event id), that raw reference naming one of the
+target event's stored native references. A sibling landing is scoped to
+this destination by the sibling's own obligation plus a sent receipt
+whose stored evidence matches this target: a receipt naming a route-level
+channel orders this target only when that channel names this target's
+native channel — the complete native identity, since native message ids
+are not unique per adapter — together with this target's
+adapter-confirmed native message id, a receipt stored without a
+route-level channel names a default-channel route and orders by the
+confirmed id, and a receipt landing in the obligation's own destination
+channel orders by that channel whatever id the adapter confirmed
+(route-level channel strings differ legitimately across default-channel
+and explicit-channel routes to the same native message), so mutations of
+unrelated native messages never order each other. Dispatches without a
+durable obligation row are not ordered here; the gate reads storage and
+never authorizes, schedules, or transitions anything by itself.
 
 ## 12. Policy Pipeline
 

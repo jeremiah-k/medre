@@ -1890,9 +1890,17 @@ class StorageBackend(Protocol):
         target message after *outbox_id* was scheduled.
 
         Authority: **list/get** (read-only).  The sibling is another event
-        with an ``edit`` / ``delete`` relation on the same native target
+        with a mutation relation on the same native target — matched by
+        the relation's own native ref triple, its resolved target event,
+        or, for a relation stored before its target resolved, its raw
+        reference among the target event's stored native references —
         whose delivery to the same destination produced a ``sent`` receipt
-        and whose durable obligation was created after *outbox_id*.
+        (a receipt naming a route-level channel must name this target's
+        native channel together with the adapter-confirmed native message
+        id, a receipt stored without a route-level channel attributes by
+        the confirmed id, and otherwise the destination channel
+        attributes) and whose durable obligation was created after
+        *outbox_id*.
         Returns the sibling event id, or ``None`` when no newer sibling
         landed.  Delivery-ordering evidence only: the read never
         authorizes, schedules, or transitions anything.

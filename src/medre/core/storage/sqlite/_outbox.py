@@ -943,14 +943,27 @@ class _OutboxMixin(_EvidenceDiagnosticsReadMixin):
         """Return the event that landed a newer mutation of the same target.
 
         Authority: **list/get** (read-only).  A sibling is another event
-        carrying an ``edit`` / ``delete`` relation on the same native
-        target message — matched by the relation's own native ref triple,
-        or by a resolved target event when the stored relation predates
-        its native ref — whose delivery to THIS destination produced a
-        ``sent`` receipt belonging to that same qualifying obligation and
-        whose durable obligation was scheduled after *outbox_id* was
-        created.  The ordering fact is the sibling's durable admission
-        order — ``(created_at, outbox_id)``, a total order that never
+        carrying a mutation relation on the same native target message —
+        matched by the relation's own native ref triple, by a resolved
+        target event, or, for a relation stored before its target
+        resolved (raw origin-side reference, NULL target event id), by
+        that raw reference naming one of the target event's stored
+        native references — whose delivery to THIS destination produced
+        a ``sent`` receipt belonging to that same qualifying obligation
+        and whose durable obligation was scheduled after *outbox_id* was
+        created.  A landing is attributed to this destination by the
+        sibling receipt's stored evidence: a receipt naming a route
+        channel orders this target only when that channel names this
+        target's native channel — the complete native identity, since
+        native message ids are not unique per adapter — together with
+        the adapter-confirmed native message id of the target, a
+        receipt stored without a route channel (default-channel
+        obligation) orders by the confirmed id alone, and a receipt
+        landing in the obligation's own destination channel orders by
+        that channel whatever id the adapter confirmed for the newer
+        mutation.  The ordering fact is the
+        sibling's durable admission order — ``(created_at, outbox_id)``,
+        a total order that never
         reads the receipt clock — so sibling events admitted earlier never
         match, whatever their landing time, and a sent receipt from an
         earlier generation of the sibling event cannot suppress through a
@@ -983,14 +996,25 @@ class _OutboxMixin(_EvidenceDiagnosticsReadMixin):
                             r.target_event_id IS NOT NULL
                             AND r.target_event_id = ?
                         )
+                        OR (
+                            r.target_event_id IS NULL
+                            AND EXISTS (
+                                  SELECT 1
+                                    FROM native_message_refs nr
+                                   WHERE nr.event_id = ?
+                                     AND nr.adapter = r.target_native_adapter
+                                     AND COALESCE(nr.native_channel_id, '') =
+                                         COALESCE(r.target_native_channel_id, '')
+                                     AND nr.native_message_id =
+                                         r.target_native_message_id
+                            )
+                        )
                       )
                   AND EXISTS (
                         SELECT 1
                           FROM delivery_outbox sib
                          WHERE sib.event_id = r.event_id
                            AND sib.target_adapter = cur.target_adapter
-                           AND COALESCE(sib.target_channel, '') =
-                               COALESCE(cur.target_channel, '')
                            AND (
                                  sib.created_at > cur.created_at
                                  OR (
@@ -1004,8 +1028,18 @@ class _OutboxMixin(_EvidenceDiagnosticsReadMixin):
                                   WHERE rc.outbox_id = sib.outbox_id
                                     AND rc.status = 'sent'
                                     AND rc.target_adapter = cur.target_adapter
-                                    AND COALESCE(rc.target_channel, '') =
-                                        COALESCE(cur.target_channel, '')
+                                    AND (
+                                          (
+                                            rc.adapter_message_id = ?
+                                            AND (
+                                                  COALESCE(rc.target_channel, '') =
+                                                      ''
+                                                  OR rc.target_channel IS ?
+                                                )
+                                          )
+                                          OR COALESCE(rc.target_channel, '') =
+                                              COALESCE(cur.target_channel, '')
+                                        )
                                )
                   )
                 LIMIT 1""",
@@ -1017,6 +1051,9 @@ class _OutboxMixin(_EvidenceDiagnosticsReadMixin):
                 native_channel_id,
                 native_message_id,
                 target_event_id,
+                target_event_id,
+                native_message_id,
+                native_channel_id,
             ),
         )
         if row is None:

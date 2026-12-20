@@ -230,6 +230,8 @@ def _make_landing_receipt(
     event_id: str,
     outbox_id: str,
     delivery_plan_id: str = "plan:mutation-order",
+    adapter_message_id: str | None = None,
+    target_channel: str | None = DEST_CHANNEL,
 ) -> DeliveryReceipt:
     """A sent landing receipt correlated to one durable obligation."""
     return DeliveryReceipt(
@@ -237,11 +239,12 @@ def _make_landing_receipt(
         event_id=event_id,
         delivery_plan_id=delivery_plan_id,
         target_adapter=DEST_ADAPTER,
-        target_channel=DEST_CHANNEL,
+        target_channel=target_channel,
         route_id="route-1",
         status="sent",
         attempt_number=1,
         outbox_id=outbox_id,
+        adapter_message_id=adapter_message_id,
         created_at=datetime.now(timezone.utc),
     )
 
@@ -251,6 +254,7 @@ async def _land_sibling(
     *,
     receipt_id: str,
     sibling_row: DeliveryOutboxItem,
+    adapter_message_id: str | None = None,
 ) -> None:
     """Commit a sibling landing correlated to its durable obligation."""
     landing = _make_landing_receipt(
@@ -258,6 +262,8 @@ async def _land_sibling(
         event_id=sibling_row.event_id,
         outbox_id=sibling_row.outbox_id,
         delivery_plan_id=sibling_row.delivery_plan_id,
+        adapter_message_id=adapter_message_id,
+        target_channel=sibling_row.target_channel,
     )
     await storage.append_receipt(landing)
     await storage.mark_outbox_sent(
@@ -343,6 +349,267 @@ async def test_retry_of_older_edit_after_newer_edit_landed_is_dropped(
 
         items = await temp_storage.list_outbox_items_for_event(older.event_id)
         assert [item.status for item in items] == ["abandoned"]
+    finally:
+        await runner.stop()
+
+
+def _source_native_ref(msg_id: str) -> NativeMessageRef:
+    """The origin-side ref of an original message, as ingress persists it."""
+    return NativeMessageRef(
+        id=f"nref-{msg_id}-source",
+        event_id=ORIGINAL_A_ID,
+        adapter=ORIGIN_ADAPTER,
+        native_channel_id=DEST_CHANNEL,
+        native_message_id=msg_id,
+        native_thread_id=None,
+        native_relation_id=None,
+        direction="inbound",
+        metadata={},
+    )
+
+
+async def test_sibling_with_unresolved_source_ref_still_orders_retry(
+    temp_storage: SQLiteStorage,
+) -> None:
+    """A sibling stored before its target resolved — NULL target event id,
+    raw source-side native ref — is still matched through the resolved
+    target's stored native references.
+
+    Ingress persists a mutation relation exactly as the adapter decoded it:
+    the target reference names the origin platform's message, and the
+    canonical target event id fills in only when the original was already
+    admitted at sibling ingress. A sibling admitted earlier keeps the raw
+    source-space reference and a NULL target event id, so the destination-
+    scoped fact triple and the resolved target event cannot identify it
+    directly; the resolved target's own stored references must."""
+    await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
+    await temp_storage.store_native_ref(_source_native_ref("src-msg-1"))
+
+    adapter = _RecordingEditAdapter(DEST_ADAPTER)
+    runner = _make_runner(temp_storage, adapter)
+    await runner.start()
+    try:
+        older = _edit_event(
+            "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
+        )
+        # Raw ingress shape: the sibling was appended before the target
+        # resolved, so its stored relation carries the origin-side
+        # reference and no canonical target event id.
+        newer = _edit_event(
+            "edit-evt-newer",
+            "newer body",
+            target_event_id=None,
+            target_native_ref=NativeRef(ORIGIN_ADAPTER, DEST_CHANNEL, "src-msg-1"),
+        )
+        adapter.fail_once.add(older.event_id)
+        await runner.handle_ingress(older)
+        await temp_storage.append(newer)
+
+        sibling_row = make_outbox_item(
+            delivery_plan_id="plan:mutation-order",
+            target_adapter=DEST_ADAPTER,
+            target_channel=DEST_CHANNEL,
+            event_id=newer.event_id,
+        )
+        await temp_storage.create_outbox_item(sibling_row)
+        await _land_sibling(
+            temp_storage,
+            receipt_id="rcpt-source-ref-sibling-landing",
+            sibling_row=sibling_row,
+        )
+
+        await _run_retry_cycles(temp_storage, runner, cycles=3)
+
+        # The stale retry never reached the adapter — the sibling is
+        # durable landing evidence only and itself never dispatches — and
+        # the older obligation is terminally abandoned.
+        assert _delivered_event_ids(adapter) == []
+        receipts = await temp_storage.list_receipts_for_event(older.event_id)
+        suppressed = [r for r in receipts if r.status == "suppressed"]
+        assert suppressed
+        assert suppressed[0].error is not None
+        assert newer.event_id in suppressed[0].error
+        items = await temp_storage.list_outbox_items_for_event(older.event_id)
+        assert [item.status for item in items] == ["abandoned"]
+    finally:
+        await runner.stop()
+
+
+async def test_default_channel_landing_orders_retry_via_native_message_id(
+    temp_storage: SQLiteStorage,
+) -> None:
+    """A sibling landing whose route used the adapter default channel
+    orders a retry bound through an explicit-channel route.
+
+    Stored ``target_channel`` is route-level and may legitimately differ
+    for the same native message: the landing's adapter-confirmed native
+    message id is the destination evidence, so a default-channel landing
+    of the same native target still supersedes an explicit-channel
+    retry."""
+    await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
+
+    adapter = _RecordingEditAdapter(DEST_ADAPTER)
+    runner = _make_runner(temp_storage, adapter)
+    await runner.start()
+    try:
+        older = _edit_event(
+            "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
+        )
+        newer = _edit_event(
+            "edit-evt-newer", "newer body", target_event_id=ORIGINAL_A_ID
+        )
+        adapter.fail_once.add(older.event_id)
+        await runner.handle_ingress(older)
+        await temp_storage.append(newer)
+
+        # The sibling's obligation rode a default-channel route: no
+        # route-level channel, and its landing receipt carries the
+        # adapter-confirmed native message id of this target.
+        sibling_row = make_outbox_item(
+            delivery_plan_id="plan:mutation-order",
+            target_adapter=DEST_ADAPTER,
+            target_channel=None,
+            event_id=newer.event_id,
+        )
+        await temp_storage.create_outbox_item(sibling_row)
+        await _land_sibling(
+            temp_storage,
+            receipt_id="rcpt-default-channel-landing",
+            sibling_row=sibling_row,
+            adapter_message_id="out-msg-1",
+        )
+
+        await _run_retry_cycles(temp_storage, runner, cycles=3)
+
+        assert _delivered_event_ids(adapter) == []
+        receipts = await temp_storage.list_receipts_for_event(older.event_id)
+        suppressed = [r for r in receipts if r.status == "suppressed"]
+        assert suppressed
+        assert newer.event_id in (suppressed[0].error or "")
+        items = await temp_storage.list_outbox_items_for_event(older.event_id)
+        assert [item.status for item in items] == ["abandoned"]
+    finally:
+        await runner.stop()
+
+
+async def test_sibling_landing_on_other_native_message_does_not_order_retry(
+    temp_storage: SQLiteStorage,
+) -> None:
+    """A sibling that landed a different native message in another
+    channel never orders this retry: neither the native message id nor
+    the destination channel matches, so the older retry delivers."""
+    await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
+
+    adapter = _RecordingEditAdapter(DEST_ADAPTER)
+    runner = _make_runner(temp_storage, adapter)
+    await runner.start()
+    try:
+        older = _edit_event(
+            "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
+        )
+        newer = _edit_event(
+            "edit-evt-newer", "newer body", target_event_id=ORIGINAL_A_ID
+        )
+        adapter.fail_once.add(older.event_id)
+        await runner.handle_ingress(older)
+        await temp_storage.append(newer)
+
+        sibling_row = make_outbox_item(
+            delivery_plan_id="plan:mutation-order",
+            target_adapter=DEST_ADAPTER,
+            target_channel="other-room",
+            event_id=newer.event_id,
+        )
+        await temp_storage.create_outbox_item(sibling_row)
+        # The landing is production-consistent: the receipt names the
+        # obligation's own destination channel and the native message the
+        # sibling's adapter actually confirmed — a different native
+        # message in a different channel than this target's.
+        await _land_sibling(
+            temp_storage,
+            receipt_id="rcpt-other-message-landing",
+            sibling_row=sibling_row,
+            adapter_message_id="out-other-msg",
+        )
+
+        await _run_retry_cycles(temp_storage, runner, cycles=3)
+
+        # The retry delivers: the sibling's landing names another native
+        # message in another channel, so it is not ordering evidence for
+        # this target.
+        assert _delivered_event_ids(adapter) == [older.event_id]
+        receipts = await temp_storage.list_receipts_for_event(older.event_id)
+        assert not [r for r in receipts if r.status == "suppressed"]
+    finally:
+        await runner.stop()
+
+
+async def test_sibling_landing_same_id_in_other_channel_does_not_order_retry(
+    temp_storage: SQLiteStorage,
+) -> None:
+    """A sibling that landed the shared native message id in another
+    channel never orders this retry: the landing receipt names its own
+    route channel, which differs from this target's native channel, so
+    the complete native identity does not match and the older retry
+    delivers."""
+    await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
+    # The original exists in two destination channels on the adapter
+    # sharing one native message id: native identity is the channel and
+    # the id together, never the id alone.
+    await temp_storage.store_native_ref(
+        NativeMessageRef(
+            id=f"nref-{ORIGINAL_A_ID}-second-channel",
+            event_id=ORIGINAL_A_ID,
+            adapter=DEST_ADAPTER,
+            native_channel_id="dest-room-2",
+            native_message_id="out-msg-1",
+            native_thread_id=None,
+            native_relation_id=None,
+            direction="outbound",
+            metadata={},
+        )
+    )
+
+    adapter = _RecordingEditAdapter(DEST_ADAPTER)
+    runner = _make_runner(temp_storage, adapter)
+    await runner.start()
+    try:
+        older = _edit_event(
+            "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
+        )
+        newer = _edit_event(
+            "edit-evt-newer", "newer body", target_event_id=ORIGINAL_A_ID
+        )
+        adapter.fail_once.add(older.event_id)
+        await runner.handle_ingress(older)
+        await temp_storage.append(newer)
+
+        sibling_row = make_outbox_item(
+            delivery_plan_id="plan:mutation-order",
+            target_adapter=DEST_ADAPTER,
+            target_channel="dest-room-2",
+            event_id=newer.event_id,
+        )
+        await temp_storage.create_outbox_item(sibling_row)
+        # Production-consistent landing: the receipt names the sibling
+        # obligation's own destination channel and the adapter-confirmed
+        # id of the copy in that channel — the same id this target names,
+        # in a different native channel.
+        await _land_sibling(
+            temp_storage,
+            receipt_id="rcpt-same-id-other-channel-landing",
+            sibling_row=sibling_row,
+            adapter_message_id="out-msg-1",
+        )
+
+        await _run_retry_cycles(temp_storage, runner, cycles=3)
+
+        # The retry delivers: a landing of the shared id in another
+        # channel is a different native message than this target, so it
+        # is not ordering evidence here.
+        assert _delivered_event_ids(adapter) == [older.event_id]
+        receipts = await temp_storage.list_receipts_for_event(older.event_id)
+        assert not [r for r in receipts if r.status == "suppressed"]
     finally:
         await runner.stop()
 
