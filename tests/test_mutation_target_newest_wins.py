@@ -971,6 +971,120 @@ async def test_stale_generation_receipt_does_not_suppress_pending_newer_obligati
         await runner.stop()
 
 
+def _delete_event(
+    event_id: str,
+    *,
+    target_event_id: str | None,
+    target_native_ref: NativeRef | None = None,
+) -> CanonicalEvent:
+    """A deletion event carrying the same identity facts as the original."""
+    relation = EventRelation(
+        relation_type="delete",
+        target_event_id=target_event_id,
+        target_native_ref=target_native_ref,
+        key=None,
+        fallback_text=None,
+    )
+    return make_event(
+        event_id=event_id,
+        event_kind="message.deleted",
+        source_adapter=ORIGIN_ADAPTER,
+        source_channel_id=DEST_CHANNEL,
+        payload={"body": "deleted"},
+        relations=(relation,),
+    )
+
+
+async def test_retry_of_older_delete_after_newer_edit_landed_is_dropped(
+    temp_storage: SQLiteStorage,
+) -> None:
+    """Deletions ride the same ordering gate as edits: a retry whose
+    native target already received a newer landed edit is suppressed
+    with evidence naming the edit, and the obligation is abandoned."""
+    await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
+
+    adapter = _RecordingEditAdapter(DEST_ADAPTER)
+    runner = _make_runner(temp_storage, adapter)
+    await runner.start()
+    try:
+        older = _delete_event("delete-evt-older", target_event_id=ORIGINAL_A_ID)
+        newer = _edit_event(
+            "edit-evt-newer", "newer body", target_event_id=ORIGINAL_A_ID
+        )
+
+        # The older deletion's first attempt fails transiently; the
+        # newer edit lands while the deletion sits in retry_wait.
+        adapter.fail_once.add(older.event_id)
+        await runner.handle_ingress(older)
+        await runner.handle_ingress(newer)
+
+        landed = await temp_storage.list_receipts_for_event(newer.event_id)
+        assert [r.status for r in landed] == ["sent"]
+
+        await _run_retry_cycles(temp_storage, runner, cycles=3)
+
+        # Only the newer edit was ever delivered; the stale deletion
+        # retry is suppressed with evidence naming the winning event.
+        assert _delivered_event_ids(adapter) == [newer.event_id]
+        receipts = await temp_storage.list_receipts_for_event(older.event_id)
+        suppressed = [r for r in receipts if r.status == "suppressed"]
+        assert suppressed
+        assert suppressed[0].error is not None
+        assert suppressed[0].error.startswith("mutation_target_superseded:")
+        assert newer.event_id in suppressed[0].error
+        items = await temp_storage.list_outbox_items_for_event(older.event_id)
+        assert [item.status for item in items] == ["abandoned"]
+    finally:
+        await runner.stop()
+
+
+async def test_newer_delete_landing_suppresses_older_edit_retry(
+    temp_storage: SQLiteStorage,
+) -> None:
+    """A landed deletion is ordering evidence against an older edit's
+    retry: the delete relation matches the shared mutation family, so
+    the edit retry is suppressed and the deletion's state stands."""
+    await _seed_original(temp_storage, ORIGINAL_A_ID, "out-msg-1")
+
+    adapter = _RecordingEditAdapter(DEST_ADAPTER)
+    runner = _make_runner(temp_storage, adapter)
+    await runner.start()
+    try:
+        older = _edit_event(
+            "edit-evt-older", "older body", target_event_id=ORIGINAL_A_ID
+        )
+        newer = _delete_event("delete-evt-newer", target_event_id=ORIGINAL_A_ID)
+
+        adapter.fail_once.add(older.event_id)
+        await runner.handle_ingress(older)
+        await temp_storage.append(newer)
+
+        sibling_row = make_outbox_item(
+            delivery_plan_id="plan:mutation-order",
+            target_adapter=DEST_ADAPTER,
+            target_channel=DEST_CHANNEL,
+            event_id=newer.event_id,
+        )
+        await temp_storage.create_outbox_item(sibling_row)
+        await _land_sibling(
+            temp_storage,
+            receipt_id="rcpt-delete-landing",
+            sibling_row=sibling_row,
+        )
+
+        await _run_retry_cycles(temp_storage, runner, cycles=3)
+
+        assert _delivered_event_ids(adapter) == []
+        receipts = await temp_storage.list_receipts_for_event(older.event_id)
+        suppressed = [r for r in receipts if r.status == "suppressed"]
+        assert suppressed
+        assert newer.event_id in (suppressed[0].error or "")
+        items = await temp_storage.list_outbox_items_for_event(older.event_id)
+        assert [item.status for item in items] == ["abandoned"]
+    finally:
+        await runner.stop()
+
+
 async def test_retry_of_newest_edit_delivers(
     temp_storage: SQLiteStorage,
 ) -> None:
