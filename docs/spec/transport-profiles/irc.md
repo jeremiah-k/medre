@@ -96,7 +96,7 @@ Machine-readable capability declaration: [`irc-capabilities.json`](irc-capabilit
 | ------------------- | --------------- |
 | text                | `True`          |
 | title               | `False`         |
-| replies             | `"unsupported"` |
+| replies             | `"fallback"`    |
 | reactions           | `"unsupported"` |
 | edits               | `"unsupported"` |
 | deletes             | `"unsupported"` |

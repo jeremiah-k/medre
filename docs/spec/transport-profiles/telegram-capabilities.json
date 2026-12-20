@@ -3,9 +3,9 @@
   "capabilities": {
     "text": true,
     "title": false,
-    "replies": "unsupported",
-    "reactions": "unsupported",
-    "edits": "unsupported",
+    "replies": "native",
+    "reactions": "native",
+    "edits": "fallback",
     "deletes": "unsupported",
     "attachments": false,
     "metadata_fields": false,
@@ -20,6 +20,6 @@
     "max_text_bytes": null,
     "max_text_chars": 4096,
     "threads": "unsupported",
-    "typing": false
+    "typing": true
   }
 }

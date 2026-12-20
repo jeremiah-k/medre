@@ -20,10 +20,10 @@ The values below bind directly to the [machine-readable capability declaration](
 | ------------------- | --------------- |
 | text                | `True`          |
 | title               | `False`         |
-| replies             | `"unsupported"` |
-| reactions           | `"unsupported"` |
-| edits               | `"unsupported"` |
-| deletes             | `"unsupported"` |
+| replies             | `"native"`      |
+| reactions           | `"native"`      |
+| edits               | `"native"`      |
+| deletes             | `"native"`      |
 | attachments         | `False`         |
 | metadata_fields     | `False`         |
 | store_and_forward   | `False`         |
@@ -37,12 +37,13 @@ The values below bind directly to the [machine-readable capability declaration](
 | max_text_bytes      | `None`          |
 | max_text_chars      | `2000`          |
 | threads             | `"unsupported"` |
-| typing              | `False`         |
+| typing              | `True`          |
 
 The [machine-readable declaration](discord-capabilities.json) is checked
 against the real adapter and SDK-free fake. Plain text in allowed guild
-channels is supported. Replies, reactions, edits, deletes, direct messages,
-attachments, typing, presence, and store-and-forward are unsupported.
+channels is supported. Replies, reactions, edits, and deletes relay natively
+and the typing sink relays transient activity; direct messages, attachments,
+presence, and store-and-forward are unsupported.
 Discord's documented 2,000-character message budget is enforced before native
 submission.
 
@@ -118,9 +119,10 @@ adapter implements it.
   ID, and `source_native_ref` carries that channel and the native
   message ID with no thread identity; the adapter never reconstructs a
   destination from visible text, mention metadata, or member names.
-- Replies, reactions, edits, deletes, attachments, and typing are
-  capability-gated off (`"unsupported"` or `false`), and admitted text
-  events carry zero relations.
+- Replies, reactions, edits, and deletes are admitted as canonical
+  relations with their native targets; attachments stay capability-gated
+  off (`false`).
+- The typing sink relays transient chat actions (`typing` is `true`).
 
 ### Cancellation, retry, and uncertain outcomes
 

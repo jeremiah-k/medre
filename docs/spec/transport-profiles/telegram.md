@@ -21,9 +21,9 @@ The values below bind directly to the [machine-readable capability declaration](
 | ------------------- | --------------- |
 | text                | `True`          |
 | title               | `False`         |
-| replies             | `"unsupported"` |
-| reactions           | `"unsupported"` |
-| edits               | `"unsupported"` |
+| replies             | `"native"`      |
+| reactions           | `"native"`      |
+| edits               | `"fallback"`    |
 | deletes             | `"unsupported"` |
 | attachments         | `False`         |
 | metadata_fields     | `False`         |
@@ -38,12 +38,13 @@ The values below bind directly to the [machine-readable capability declaration](
 | max_text_bytes      | `None`          |
 | max_text_chars      | `4096`          |
 | threads             | `"unsupported"` |
-| typing              | `False`         |
+| typing              | `True`          |
 
 The [machine-readable declaration](telegram-capabilities.json) is checked
 against the real adapter and SDK-free fake. Plain text in allowed chats and
-forum topics is supported. Replies, reactions, edits, deletes, attachments,
-typing, presence, and store-and-forward are unsupported. Telegram's documented
+forum topics is supported. Replies and reactions relay natively, edits relay
+as inline fallback text, and the typing sink relays transient activity;
+deletes, attachments, presence, and store-and-forward are unsupported. Telegram's documented
 4,096-character message budget is enforced before native submission.
 
 The renderer uses [composed source attribution](../routing-delivery.md#1754-renderer-lookup)
@@ -119,9 +120,12 @@ adapter implements it.
   the native message ID as `native_message_id`, and, for a forum topic,
   the topic as `native_thread_id`; the adapter never reconstructs a
   destination from visible text or sender metadata.
-- Replies, reactions, edits, deletes, attachments, and typing are
-  capability-gated off (`"unsupported"` or `false`), and admitted text
-  events carry zero relations.
+- Replies, reactions, and edits are admitted as canonical relations: an
+  inbound reply carries its native reply target, an edited message
+  publishes a `message.edited` event with an `edit` relation, and a
+  reaction publishes its reaction event. Deletes and attachments stay
+  capability-gated off (`"unsupported"` or `false`).
+- The typing sink relays transient chat actions (`typing` is `true`).
 
 ### Cancellation, retry, and uncertain outcomes
 
