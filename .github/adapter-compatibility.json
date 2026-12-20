@@ -44,7 +44,7 @@
   {
     "transport": "chatmail",
     "repository": "jeremiah-k/medre-adapter-chatmail",
-    "ref": "54e74fa94a5eb2628308fe47d400746aa264006a",
+    "ref": "1038ad1f5f5b101c4b30cb728baed3c2e2d65033",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-chatmail"

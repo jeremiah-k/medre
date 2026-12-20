@@ -37,7 +37,7 @@ dev = [
   "setuptools==84.2.1",
   "jsonschema==4.26.0",
   "mypy==2.5.0",
-  "types-PyYAML==6.0.12.20261217",
+  "types-PyYAML==6.0.12.20261220",
 ]
 
 [project.scripts]
