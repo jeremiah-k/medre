@@ -242,7 +242,7 @@ through the environment. These additions leave the
 canonical event and SQLite versions unchanged. Use
 the schema that matches the installation you are configuring. All three
 configuration schemas ship in current and frozen forms. Support bundles
-report the current runtime and adapter schemas when available. Future
+report the current runtime, adapter, and routing schemas when available. Future
 configuration changes require the same compatibility review.
 
 [`current/routing-config.schema.json`](current/routing-config.schema.json)

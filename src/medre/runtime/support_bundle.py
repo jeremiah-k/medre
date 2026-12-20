@@ -302,9 +302,7 @@ def _build_schemas_member() -> SchemasMember:
     return SchemasMember(
         runtime_config_schema=config_schema("runtime-config.schema.json"),
         adapter_config_schema=config_schema("adapter-config.schema.json"),
-        routing_config_schema=_read_schema_meta(
-            "routing-config.schema.json", directory
-        ),
+        routing_config_schema=config_schema("routing-config.schema.json"),
         evidence_bundle_schema=_read_schema_meta(
             "evidence-bundle.schema.json", directory
         ),

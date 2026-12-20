@@ -1272,6 +1272,44 @@ def test_schema_source_reports_not_packaged_when_schema_tree_unreachable(
         assert entry["$schema"] is None, key
 
 
+def test_schemas_json_prefers_the_current_routing_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The routing entry reports the current copy when it ships.
+
+    Runtime and adapter config entries prefer ``current/``; the routing
+    entry now does the same, so a bundle from a deployment configuring
+    ``typing_only`` routes names a schema that actually describes them.
+    Distinct ``$id`` values on a frozen top-level file and a current copy
+    make the preference observable, and the evidence entry — which has no
+    current form — still reads the top-level file.
+    """
+    schemas = tmp_path / "schemas"
+    schemas.mkdir()
+    (schemas / "current").mkdir()
+    frozen = {"$id": "https://example.invalid/schemas/routing-frozen.json"}
+    current = {"$id": "https://example.invalid/schemas/routing-current.json"}
+    evidence = {"$id": "https://example.invalid/schemas/evidence.json"}
+    (schemas / "routing-config.schema.json").write_text(json.dumps(frozen))
+    (schemas / "current" / "routing-config.schema.json").write_text(json.dumps(current))
+    (schemas / "evidence-bundle.schema.json").write_text(json.dumps(evidence))
+    monkeypatch.setattr("medre.runtime.support_bundle._SCHEMAS_DIR", schemas)
+
+    cfg = _write_config(tmp_path, CONFIG_VALID)
+    members = _read_bundle(create_support_bundle(cfg, tmp_path / "bundle.zip"))
+    reported = _read_json_member(members, "schemas.json")
+
+    routing = reported["routing_config_schema"]
+    assert routing["present"] is True
+    assert routing["path"] == "current/routing-config.schema.json"
+    assert routing["$id"] == "https://example.invalid/schemas/routing-current.json"
+
+    evidence_entry = reported["evidence_bundle_schema"]
+    assert evidence_entry["present"] is True
+    assert evidence_entry["path"] == "evidence-bundle.schema.json"
+    assert evidence_entry["$id"] == "https://example.invalid/schemas/evidence.json"
+
+
 @pytest.mark.skipif(
     not (Path(__file__).resolve().parent.parent / "docs" / "schemas").is_dir(),
     reason="Requires a real source checkout with docs/schemas/ available",
