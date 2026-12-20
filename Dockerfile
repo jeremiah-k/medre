@@ -12,7 +12,7 @@ FROM scratch AS discord
 FROM scratch AS bitchat
 FROM scratch AS irc
 
-FROM python:3.15-slim-bookworm@sha256:3f1c57229e6d4d05e1ddeedf43f48c5b8f9ed327b1a6983702b933012d737f3e AS runtime-base
+FROM python:3.15-slim-bookworm@sha256:d774b04182cb28e408cc2857045ca7de23fcd4e813e901ea7c7038c0f43c8017 AS runtime-base
 # Native runtime dependencies for the supported providers. Keep compilers
 # and Git in the builder. Debian security updates are resolved during rebuilds.
 # hadolint ignore=DL3008
