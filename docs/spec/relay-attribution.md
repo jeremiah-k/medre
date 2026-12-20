@@ -31,8 +31,14 @@ prefixes. Raw native metadata and custom payloads MUST NOT be copied into it.
 Context strings MUST be at most 1,024 Unicode code points; identifiers MUST NOT
 be truncated. Context MUST contain at most 32 relation hints. Unknown fields
 MUST be removed on receipt; invalid context MUST be ignored without discarding
-the message. The builder retains at most the first 32 relations. Destinations
-using text-only relation fallback MUST omit structured relation hints via
+the message. The builder retains at most the first 32 relations. When
+per-target enrichment has destination-scoped a relation's `target_native_ref`,
+the hint exports the preserved source-attested reference
+(`RELATION_SOURCE_TARGET_REF_KEY` in the relation metadata), so a hint names
+its target in the platform where the relation was minted; no reference is ever
+synthesized, and an invalid preserved value falls back to the relation's own
+reference instead of discarding the context. Destinations using text-only
+relation fallback MUST omit structured relation hints via
 `include_relations=False`. These operations MUST NOT mutate the source event.
 
 Received context MUST remain a remote relay claim. It MUST NOT replace the

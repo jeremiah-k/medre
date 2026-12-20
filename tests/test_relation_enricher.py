@@ -19,11 +19,17 @@ from medre.core.events.canonical import (
     CanonicalEvent,
     EventRelation,
     NativeMessageRef,
-    NativeRef,
 )
-from medre.core.events.metadata import EventMetadata, NativeMetadata
+from medre.core.events.metadata import EventMetadata
 from medre.core.planning.relation_enricher import RelationEnricher
 from tests.helpers.content_reads import CannedContentReads, inspection_rows
+from tests.helpers.relation_events import (
+    make_native_message_ref as _make_native_message_ref,
+)
+from tests.helpers.relation_events import make_native_ref as _make_nref
+from tests.helpers.relation_events import make_relation as _rel
+from tests.helpers.relation_events import make_source_event as _make_event
+from tests.helpers.relation_events import make_target_event as _make_target_event
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -77,110 +83,6 @@ class _MissingMethodsStorage:
 
 def _ts() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _make_event(
-    event_id: str = "src-001",
-    event_kind: str = "message.created",
-    relations: tuple[EventRelation, ...] = (),
-    source_channel_id: str | None = None,
-    payload: dict[str, Any] | None = None,
-    metadata: EventMetadata | None = None,
-    source_adapter: str = "src",
-    source_transport_id: str = "node-1",
-) -> CanonicalEvent:
-    return CanonicalEvent(
-        event_id=event_id,
-        event_kind=event_kind,
-        schema_version=1,
-        timestamp=_ts(),
-        source_adapter=source_adapter,
-        source_transport_id=source_transport_id,
-        source_channel_id=source_channel_id,
-        parent_event_id=None,
-        lineage=(),
-        relations=relations,
-        payload=payload or {"text": "hello"},
-        metadata=metadata or EventMetadata(),
-    )
-
-
-def _make_target_event(
-    event_id: str = "target-001",
-    text: str = "target body",
-    source_transport_id: str = "node-t",
-    native_data: dict[str, Any] | None = None,
-) -> CanonicalEvent:
-    meta = EventMetadata()
-    if native_data:
-        meta = EventMetadata(native=NativeMetadata(data=native_data))
-    return CanonicalEvent(
-        event_id=event_id,
-        event_kind="message.created",
-        schema_version=1,
-        timestamp=_ts(),
-        source_adapter="src",
-        source_transport_id=source_transport_id,
-        source_channel_id=None,
-        parent_event_id=None,
-        lineage=(),
-        relations=(),
-        payload={"body": text, "text": text},
-        metadata=meta,
-    )
-
-
-def _make_nref(
-    adapter: str = "mesh-1",
-    channel: str | None = "0",
-    msg_id: str = "native-msg-001",
-    thread_id: str | None = None,
-) -> NativeRef:
-    return NativeRef(
-        adapter=adapter,
-        native_channel_id=channel,
-        native_message_id=msg_id,
-        native_thread_id=thread_id,
-    )
-
-
-def _make_native_message_ref(
-    event_id: str = "target-001",
-    adapter: str = "mesh-1",
-    channel: str | None = "0",
-    msg_id: str = "native-msg-001",
-    direction: str = "outbound",
-) -> NativeMessageRef:
-    return NativeMessageRef(
-        id=f"nref-{msg_id}",
-        event_id=event_id,
-        adapter=adapter,
-        native_channel_id=channel,
-        native_message_id=msg_id,
-        native_thread_id=None,
-        native_relation_id=None,
-        direction=direction,  # type: ignore[arg-type]
-        metadata={},
-        created_at=_ts(),
-    )
-
-
-def _rel(
-    target_event_id: str | None = "target-001",
-    relation_type: str = "reply",
-    target_native_ref: NativeRef | None = None,
-    fallback_text: str | None = None,
-    key: str | None = None,
-    metadata: dict[str, Any] | None = None,
-) -> EventRelation:
-    return EventRelation(
-        relation_type=relation_type,  # type: ignore[arg-type]
-        target_event_id=target_event_id,
-        target_native_ref=target_native_ref,
-        key=key,
-        fallback_text=fallback_text,
-        metadata=metadata or {},
-    )
 
 
 def _make_enricher(
