@@ -252,6 +252,47 @@ async def test_staged_reconstruction_reproduces_the_accepted_wire_payload(
     assert reconstructed.retry_policy.max_attempts == 4
 
 
+async def test_staged_reconstruction_accepts_legacy_route_without_typing_only(
+    outbox_temp_storage: SQLiteStorage,
+) -> None:
+    """A staged route snapshot from before typing_only still reconstructs."""
+    store = outbox_temp_storage
+    event = await _admit(store, "evt-legacy-route-shape")
+    target = _destination_target()
+    route, plan = _route_and_plan(event.event_id, target)
+    manager = OutboxManager(store, DeliveryLifecycleService())
+    context = await manager.create_for_delivery(
+        event, route, plan, target, target.adapter, pending=True
+    )
+    assert context.outbox_id is not None
+    item = await store.get_outbox_item(context.outbox_id)
+    assert item is not None
+    snapshot = await _read_snapshot(store, context.outbox_id)
+    assert snapshot is not None
+    legacy_snapshot = OutboxDispatchSnapshot(
+        snapshot.outbox_id,
+        snapshot.attempt_number,
+        snapshot.snapshot_version,
+        snapshot.kind,
+        {
+            **snapshot.context,
+            "route": {
+                key: value
+                for key, value in snapshot.context["route"].items()
+                if key != "typing_only"
+            },
+        },
+    )
+    reconstructed = reconstruct_retry_delivery_plan(
+        item=item,
+        previous_receipt=None,
+        default_max_attempts=3,
+        dispatch_snapshot=legacy_snapshot,
+    )
+    assert reconstructed.route.typing_only is False
+    _assert_equivalent_context(reconstructed, route, plan)
+
+
 async def test_retry_after_restart_ignores_mutated_route_config(
     outbox_temp_storage: SQLiteStorage,
 ) -> None:

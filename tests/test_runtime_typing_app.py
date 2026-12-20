@@ -6,6 +6,7 @@ from dataclasses import replace
 import pytest
 
 from medre.adapters.fakes.transport import FakeTransportAdapter
+from medre.config.errors import ConfigValidationError
 from medre.config.loader import parse_runtime_config
 from medre.config.paths import resolve
 from medre.core.contracts.typing import TypingActivity
@@ -44,9 +45,21 @@ def assemble(
     declared=True,
     supported=True,
     enabled=True,
+    same_adapter=False,
 ):
     """Build a production app from parsed YAML-shaped configuration and fake ports."""
     paths = resolve(environ={"MEDRE_HOME": str(tmp_path)})
+    route = {
+        "source_adapters": ["source"],
+        "dest_adapters": ["target"],
+        "source_channel": "!a:example.invalid",
+        "dest_channel": "!b:example.invalid",
+        "forward_typing": forwarding,
+        "enabled": enabled,
+    }
+    if same_adapter:
+        route["dest_adapters"] = ["source"]
+        route["typing_only"] = True
     config = parse_runtime_config(
         {
             "adapters": {
@@ -61,16 +74,7 @@ def assemble(
                     for name in ("source", "target")
                 }
             },
-            "routes": {
-                "activity": {
-                    "source_adapters": ["source"],
-                    "dest_adapters": ["target"],
-                    "source_channel": "!a:example.invalid",
-                    "dest_channel": "!b:example.invalid",
-                    "forward_typing": forwarding,
-                    "enabled": enabled,
-                }
-            },
+            "routes": {"activity": route},
             "storage": {"backend": "sqlite", "path": str(tmp_path / "events.sqlite")},
         },
         paths,
@@ -103,7 +107,9 @@ async def test_builder_binds_source_identity_without_creating_durable_events(
         sink = ports["source"].ctx.publish_typing
         assert sink is not None
         assert await sink(TypingActivity("!a:example.invalid", "alice", True))
-        assert await wait_until(lambda: bool(ports["target"].typing_updates))
+        assert await wait_until(
+            lambda: any(update.typing for update in ports["target"].typing_updates)
+        )
         assert ports["target"].typing_updates[-1].typing
         assert (
             await app.storage.list_event_ids_page(after_event_id=None, limit=10) == []
@@ -151,3 +157,61 @@ def test_disabled_route_cannot_fail_the_build_through_forward_typing(
     """A disabled route never matches, so its typing opt-in must not block startup."""
     app, _ = assemble(tmp_path, monkeypatch, supported=False, enabled=False)
     assert app is not None
+
+
+async def test_same_adapter_typing_only_route_builds_and_relays(
+    tmp_path, monkeypatch
+):
+    """The exempted self-route wires the relay and never delivers content."""
+    app, ports = assemble(tmp_path, monkeypatch, same_adapter=True)
+    try:
+        await app.start()
+        assert app._typing_relay is not None
+        assert app._typing_relay.adapter_ids == frozenset({"source"})
+        sink = ports["source"].ctx.publish_typing
+        assert sink is not None
+        assert await sink(TypingActivity("!a:example.invalid", "alice", True))
+        assert await wait_until(
+            lambda: any(
+                update.typing and update.target.channel_id == "!b:example.invalid"
+                for update in ports["source"].typing_updates
+            )
+        )
+        assert not ports["source"].delivered_payloads
+    finally:
+        await app.stop()
+    assert not ports["source"].typing_updates[-1].typing
+
+
+def test_same_adapter_content_route_still_rejected(tmp_path):
+    """A content-capable self-route cannot bypass the parse-time rejection."""
+    paths = resolve(environ={"MEDRE_HOME": str(tmp_path)})
+    with pytest.raises(
+        ConfigValidationError, match="must not bridge an adapter to itself"
+    ):
+        parse_runtime_config(
+            {
+                "adapters": {
+                    "matrix": {
+                        "source": {
+                            "adapter_kind": "fake",
+                            "encryption_mode": "plaintext",
+                            "homeserver": "https://matrix.example.invalid",
+                            "user_id": "@bot:example.invalid",
+                            "access_token": "test-token",
+                        }
+                    }
+                },
+                "routes": {
+                    "activity": {
+                        "source_adapters": ["source"],
+                        "dest_adapters": ["source"],
+                    }
+                },
+                "storage": {
+                    "backend": "sqlite",
+                    "path": str(tmp_path / "events.sqlite"),
+                },
+            },
+            paths,
+        )

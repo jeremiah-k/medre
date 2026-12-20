@@ -91,6 +91,29 @@ async def test_preview_refuses_missing_route_without_guessing(configured):
         await build_message_preview(config, route_id="not-there")
 
 
+async def test_preview_refuses_typing_only_route(configured):
+    """A content-inert typing grant is not previewed as message delivery."""
+    from dataclasses import replace
+
+    from medre.config.routes import RouteConfig, RouteConfigSet
+
+    _, config = configured
+    route = RouteConfig.from_dict(
+        "typing",
+        {
+            "source_adapters": ["left"],
+            "dest_adapters": ["left"],
+            "source_channel": "room-a",
+            "dest_channel": "room-b",
+            "forward_typing": True,
+            "typing_only": True,
+        },
+    )
+    amended = replace(config, routes=RouteConfigSet(routes=(route,)))
+    with pytest.raises(ValueError, match="typing_only"):
+        await build_message_preview(amended, route_id="typing")
+
+
 async def test_preview_does_not_write_or_start_runtime(
     configured, monkeypatch, tmp_path
 ):

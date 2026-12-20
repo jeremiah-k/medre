@@ -177,6 +177,24 @@ def test_existing_wildcard_source_cannot_duplicate_new_context_delivery():
         draft_bridge(dump_yaml_config(data), request(), paths=resolve())
 
 
+def test_existing_typing_only_route_cannot_block_text_bridge_authoring():
+    """A content-free typing route does not own the bridge address pair."""
+    data = parse_yaml_config(CONFIG)
+    data["routes"]["activity"] = {
+        "source_adapters": ["left"],
+        "dest_adapters": ["right"],
+        "source_channel": "room α",
+        "dest_channel": "topic=0",
+        "forward_typing": True,
+        "typing_only": True,
+    }
+    draft = draft_bridge(dump_yaml_config(data), request(), paths=resolve())
+    raw = parse_yaml_config(draft.yaml)
+    assert raw["routes"]["activity"] == data["routes"]["activity"]
+    assert "bridge" in raw["routes"]
+    assert draft.plan.conflicts == []
+
+
 def test_existing_nontext_policy_can_share_the_same_addresses():
     original = draft_bridge(CONFIG, request(), paths=resolve())
     data = parse_yaml_config(original.yaml)

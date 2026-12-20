@@ -505,16 +505,17 @@ routes:
         - message.created
 ```
 
-| Field                                                           | Type           | Default            | Description                                                                                                               |
-| --------------------------------------------------------------- | -------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| `source_adapters`                                               | list of string | _(required)_       | Adapter IDs that originate events. No overlap with `dest_adapters`.                                                       |
-| `dest_adapters`                                                 | list of string | _(required)_       | Adapter IDs that receive events. No overlap with `source_adapters`.                                                       |
-| `directionality`                                                | string         | `"source_to_dest"` | `source_to_dest`, `dest_to_source`, or `bidirectional`.                                                                   |
-| `priority`                                                      | integer        | `100`              | Route matching/planning order; lower values run first, then route ID for ties. Not transport QoS.                         |
-| `ownership`                                                     | string         | `"shared"`         | `shared` permits overlap; `exclusive` rejects overlap with other enabled exclusive route source domains.                  |
-| `enabled`                                                       | bool           | `true`             | Active at startup. Disabled routes are validated but not registered.                                                      |
-| `forward_typing`                                                | bool           | `false`            | Forward transient activity on concrete channel mappings when both adapters support typing. Static route allowlists apply. |
-| `source_room` / `dest_room` / `source_channel` / `dest_channel` | string         | `None`             | Room/channel targeting. `source_room` is an alias for `source_channel`, `dest_room` for `dest_channel`.                   |
+| Field                                                           | Type           | Default            | Description                                                                                                                                                              |
+| --------------------------------------------------------------- | -------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `source_adapters`                                               | list of string | _(required)_       | Adapter IDs that originate events. No overlap with `dest_adapters`, except a `typing_only` route with distinct channels.                                                 |
+| `dest_adapters`                                                 | list of string | _(required)_       | Adapter IDs that receive events. No overlap with `source_adapters`, except a `typing_only` route with distinct channels.                                                 |
+| `directionality`                                                | string         | `"source_to_dest"` | `source_to_dest`, `dest_to_source`, or `bidirectional`.                                                                                                                  |
+| `priority`                                                      | integer        | `100`              | Route matching/planning order; lower values run first, then route ID for ties. Not transport QoS.                                                                        |
+| `ownership`                                                     | string         | `"shared"`         | `shared` permits overlap; `exclusive` rejects overlap with other enabled exclusive route source domains.                                                                 |
+| `enabled`                                                       | bool           | `true`             | Active at startup. Disabled routes are validated but not registered.                                                                                                     |
+| `forward_typing`                                                | bool           | `false`            | Forward transient activity on concrete channel mappings when both adapters support typing. Static route allowlists apply.                                                |
+| `typing_only`                                                   | bool           | `false`            | Content-free typing grant: requires `forward_typing: true`, concrete channels (distinct for same-adapter overlap), no `context_map`, and never matches canonical events. |
+| `source_room` / `dest_room` / `source_channel` / `dest_channel` | string         | `None`             | Room/channel targeting. `source_room` is an alias for `source_channel`, `dest_room` for `dest_channel`.                                                                  |
 
 #### Route Policy (`routes.<route_id>.policy`)
 
@@ -778,6 +779,13 @@ route with concrete source and destination channels, or to a context map whose
 entries each specify `dest_context`. Both adapters need native typing support;
 the runtime rejects unsupported endpoints. Message event-kind filters do not
 grant or deny activity; the explicit flag and static route allowlists do.
+
+Set `typing_only: true` with `forward_typing: true` when the route carries only
+transient activity and no content authority. A typing-only route never matches
+canonical events and is the only form allowed to name the same adapter on both
+sides for a room-to-room typing relay on one transport. When the source and
+destination adapter sets overlap, its concrete source and destination channels
+must differ; `context_map` is rejected.
 
 ```yaml
 routes:

@@ -79,6 +79,24 @@ def test_valid_snapshot_preserves_opaque_destination_metadata(kind):
     )
 
 
+def test_legacy_staged_snapshot_defaults_missing_typing_only_field():
+    """Pre-typing_only staged route documents reconstruct with the default."""
+    item, snapshot = _context("staged")
+    del snapshot.context["route"]["typing_only"]
+    assert "typing_only" not in snapshot.context["route"]
+    result = _reconstruct(item, snapshot)
+    assert result.route.typing_only is False
+    assert "typing_only" not in snapshot.context["route"]
+
+
+def test_staged_snapshot_still_rejects_other_omitted_route_fields():
+    """Legacy compatibility is limited to the defaulted typing_only key."""
+    item, snapshot = _context("staged")
+    del snapshot.context["route"]["forward_typing"]
+    with pytest.raises(ValueError, match="changed document fields"):
+        _reconstruct(item, snapshot)
+
+
 @pytest.mark.parametrize("address", ["different-peer", None])
 def test_direct_snapshot_cannot_redirect_the_durable_destination(address):
     item, snapshot = _context("direct")

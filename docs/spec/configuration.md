@@ -424,9 +424,20 @@ Routes are defined under `routes.<route_id>`. `RouteConfig` carries:
 - An `enabled` flag (validated even when `false`; disabled routes are not
   registered).
 - Optional targeting fields `source_channel` / `dest_channel` and their
-  `*_room` aliases. `source_room` is an alias for `source_channel`,
+  `*_room` aliases. Each value MUST be a string or `null`, and non-string
+  values are rejected. `source_room` is an alias for `source_channel`,
   `dest_room` for `dest_channel`; setting both to different values is
   rejected.
+- `forward_typing` (default `false`) is an explicit boolean opt-in for
+  transient activity on concrete channel mappings or `context_map` entries
+  with `dest_context`; it is independent of event-kind filters and still
+  obeys static route allowlists.
+- `typing_only` (default `false`) strips content authority: it requires
+  `forward_typing: true`, concrete source and destination channels (which
+  MUST differ when the source and destination adapter sets overlap), and
+  rejects `context_map`. It is the only form that MAY name the same adapter
+  on both sides; it never matches canonical events, never joins
+  exclusive-overlap validation, and contributes no content-loop edge.
 - An optional static `policy` block (see
   [routing-delivery.md §2.8 Bridge Policy](routing-delivery.md#28-bridge-policy))
   and an optional per-route `retry` block.
@@ -444,11 +455,13 @@ and no competing channel selector, and `context_map` MUST NOT be combined
 with competing source/destination selectors. `enabled` **MUST** be a boolean
 (not the strings `"true"` or `"false"`); both adapter lists **MUST** contain
 non-empty, already-normalized strings without implicit type conversion.
-When present, `policy`, `retry`, and `context_map` **MUST** be mappings, not
-`null`. Policy allowlist members **MUST** be arrays of strings; explicit
-`null` MUST NOT mean an unrestricted allowlist. Route retry durations
-(`backoff_base` and `max_delay_seconds`) **MUST** be finite non-negative
-numbers in both parsed and programmatically constructed configurations.
+Channel and room selector values **MUST** be strings or `null` in both parsed
+and programmatically constructed configurations. When present, `policy`,
+`retry`, and `context_map` **MUST** be mappings, not `null`. Policy allowlist
+members **MUST** be arrays of strings; explicit `null` MUST NOT mean an
+unrestricted allowlist. Route retry durations (`backoff_base` and
+`max_delay_seconds`) **MUST** be finite non-negative numbers in both parsed and
+programmatically constructed configurations.
 
 Direct `BridgePolicy` construction **MUST** enforce the same allowlist element
 types as parsed configuration. Caller-owned list inputs **MUST** be copied into

@@ -224,6 +224,23 @@ def _require_frozen_fields(saved: Any, decoded: Any) -> None:
             _require_frozen_fields(saved_value, decoded_value)
 
 
+def _normalize_legacy_staged_route(saved: Any) -> Any:
+    """Supply the defaulted typing_only key omitted by older staged snapshots.
+
+    ``OutboxDispatchContext`` freezes the serialized ``Route`` dataclass.
+    Route documents written before ``typing_only`` joined the model omit that
+    key; adding its declared default in a copy keeps those pending retries
+    reconstructable without relaxing the exact-field check for every other
+    frozen member or accepting unknown fields.
+    """
+    if not isinstance(saved, dict):
+        return saved
+    route = saved.get("route")
+    if not isinstance(route, dict) or "typing_only" in route:
+        return saved
+    return {**saved, "route": {**route, "typing_only": False}}
+
+
 def _reconstruct_from_staged_snapshot(
     item: DeliveryOutboxItem,
     snapshot: OutboxDispatchSnapshot,
@@ -236,8 +253,9 @@ def _reconstruct_from_staged_snapshot(
     destination is the plan's own target; the snapshot's identity binding to
     the row is enforced by the storage read.
     """
-    context = msgspec.convert(snapshot.context, type=OutboxDispatchContext)
-    _require_frozen_fields(snapshot.context, context)
+    saved_context = _normalize_legacy_staged_route(snapshot.context)
+    context = msgspec.convert(saved_context, type=OutboxDispatchContext)
+    _require_frozen_fields(saved_context, context)
     plan = context.plan
     if plan.deadline is not None and plan.deadline.utcoffset() is None:
         raise ValueError("stored dispatch context has a timezone-naive deadline")

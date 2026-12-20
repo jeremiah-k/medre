@@ -372,6 +372,9 @@ class BridgeAuthoring:
             if not entry.enabled or not entry.legs:
                 raise ConfigValidationError("The new bridge has no active route legs")
         policies = {route.route_id: route.policy for route in effective.routes.routes}
+        typing_only_routes = {
+            route.route_id for route in effective.routes.routes if route.typing_only
+        }
         new_addresses = {
             _leg_address(leg, wildcard_source=wildcard, wildcard_dest=wildcard_dest)
             for route_id in written_ids
@@ -381,6 +384,8 @@ class BridgeAuthoring:
         }
         for existing in plan.routes:
             if not existing.enabled or existing.route_id in written_ids:
+                continue
+            if existing.route_id in typing_only_routes:
                 continue
             policy = policies[existing.route_id]
             if (

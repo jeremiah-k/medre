@@ -353,12 +353,16 @@ def build_runtime_routes(route_config_set: RouteConfigSet) -> list[Route]:
 
     Loop-prevention note
     --------------------
-    A bidirectional route with overlapping source/dest adapters would
-    create a direct loop.  This is already prevented at the config level
-    by :class:`RouteConfig` validation (no source/dest overlap within a
-    single route).  Cross-route loops (route A: X→Y and route B: Y→X)
-    are detected by :func:`check_route_loops` and logged as informational
-    messages.  Bidirectional bridges are an intentional topology.
+    A bidirectional content route with overlapping source/dest adapters
+    would create a direct loop.  This is already prevented at the config
+    level by :class:`RouteConfig` validation (no source/dest overlap
+    within a single route).  The sole exception is a ``typing_only``
+    route, which carries no content authority (``Router.match`` excludes
+    it) and therefore cannot close a content loop; its typing-side loop
+    safety is the adapters' own relay-user echo suppression.  Cross-route
+    loops (route A: X→Y and route B: Y→X) are detected by
+    :func:`check_route_loops` and logged as informational messages.
+    Bidirectional bridges are an intentional topology.
 
     Parameters
     ----------
@@ -406,10 +410,12 @@ def check_route_loops(routes: list[Route]) -> list[str]:
         Human-readable descriptions of detected loops.  Empty if no
         loops found.
     """
-    # Build a set of (source_adapter, dest_adapter) pairs from all enabled routes.
+    # Build a set of (source_adapter, dest_adapter) pairs from all enabled
+    # routes.  ``typing_only`` routes carry no content, so they contribute no
+    # content-loop edge; a same-adapter typing relay is exempted upstream.
     edges: dict[tuple[str, str], list[str]] = {}
     for route in routes:
-        if not route.enabled:
+        if not route.enabled or route.typing_only:
             continue
         src = route.source.adapter
         if src is None:
