@@ -159,9 +159,7 @@ def test_disabled_route_cannot_fail_the_build_through_forward_typing(
     assert app is not None
 
 
-async def test_same_adapter_typing_only_route_builds_and_relays(
-    tmp_path, monkeypatch
-):
+async def test_same_adapter_typing_only_route_builds_and_relays(tmp_path, monkeypatch):
     """The exempted self-route wires the relay and never delivers content."""
     app, ports = assemble(tmp_path, monkeypatch, same_adapter=True)
     try:

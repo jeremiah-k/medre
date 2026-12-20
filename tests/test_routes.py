@@ -1293,6 +1293,7 @@ class TestRouteDirectionality:
         )
         assert RouteDirectionality("bidirectional") is RouteDirectionality.BIDIRECTIONAL
 
+
 # ---------------------------------------------------------------------------
 # typing_only self-route exemption
 # ---------------------------------------------------------------------------

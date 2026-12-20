@@ -448,9 +448,7 @@ async def test_bidirectional_same_adapter_pair_targets_only_the_other_room():
         assert await relay.publisher("medre")(TypingActivity("room-a", "alice", True))
         assert await wait_until(lambda: bool(port.updates))
         assert port.updates[-1].target.channel_id == "room-b"
-        assert await relay.publisher("medre")(
-            TypingActivity("room-b", "bob", True)
-        )
+        assert await relay.publisher("medre")(TypingActivity("room-b", "bob", True))
         assert await wait_until(
             lambda: any(u.target.channel_id == "room-a" for u in port.updates)
         )
