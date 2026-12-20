@@ -226,9 +226,7 @@ def test_canonical_reaction_context_is_transport_neutral(transport: str) -> None
     assert normalize_bridge_context(context) == context
 
 
-def _enriched_with_preserved_ref(
-    relation_type: str, key: str | None
-) -> CanonicalEvent:
+def _enriched_with_preserved_ref(relation_type: str, key: str | None) -> CanonicalEvent:
     """A radio-sourced event whose relation was destination-scoped by
     per-target enrichment: the relation now carries the destination ref,
     and the enrichment metadata preserves the source-attested radio ref."""

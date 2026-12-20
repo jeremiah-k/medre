@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 from typing import TYPE_CHECKING, Any
-
-import logging
 
 import msgspec
 

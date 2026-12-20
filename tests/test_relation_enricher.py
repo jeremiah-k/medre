@@ -462,7 +462,10 @@ class TestReplacementPreservesSourceTargetRef:
         )
         rel = result.relations[0]
         # Destination rendering keeps the destination-scoped ref.
-        assert (rel.target_native_ref.adapter, rel.target_native_ref.native_message_id) == (
+        assert (
+            rel.target_native_ref.adapter,
+            rel.target_native_ref.native_message_id,
+        ) == (
             "mesh-1",
             "dst-1",
         )
@@ -544,7 +547,10 @@ class TestReplacementPreservesSourceTargetRef:
             _rel(target_event_id="target-001", target_native_ref=None),
         )
         rel = result.relations[0]
-        assert (rel.target_native_ref.adapter, rel.target_native_ref.native_message_id) == (
+        assert (
+            rel.target_native_ref.adapter,
+            rel.target_native_ref.native_message_id,
+        ) == (
             "mesh-1",
             "dst-1",
         )
