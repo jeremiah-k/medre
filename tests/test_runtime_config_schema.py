@@ -130,11 +130,30 @@ def test_current_runtime_schema_adds_the_optional_ceiling_sweep() -> None:
         "description": (
             "Content-free typing grant: the route never matches canonical"
             " events, never joins exclusive-overlap validation, and is the only"
-            " form allowed to name the same adapter on both sides (distinct"
-            " source and destination channels required)."
+            " form allowed to name the same adapter on both sides (source and"
+            " destination channels must differ when the adapter sets overlap)."
         ),
     }
     expected["$defs"]["RouteEntry"]["properties"]["typing_only"] = typing_only
+
+    # The grant's parser requirements ride the same leaf: a content-free
+    # route requires the typing grant it scopes and refuses mapped legs,
+    # exactly like the component schema's RouteConfig arm.
+    typing_only_requirements = current["$defs"]["RouteEntry"]["allOf"][1]
+    assert typing_only_requirements == {
+        "if": {
+            "properties": {"typing_only": {"const": True}},
+            "required": ["typing_only"],
+        },
+        "then": {
+            "required": ["forward_typing"],
+            "properties": {
+                "forward_typing": {"const": True},
+                "context_map": False,
+            },
+        },
+    }
+    expected["$defs"]["RouteEntry"]["allOf"].append(typing_only_requirements)
 
     context_map = expected["$defs"]["RouteEntry"]["allOf"][0]["then"]["anyOf"][1][
         "properties"
@@ -567,3 +586,109 @@ def test_loader_and_schema_agree_on_ceiling_declarations(
         assert config is not None
         assert config.content_ceiling.enabled is enabled
         assert config.content_ceiling.max_age_seconds == max_age
+
+
+def test_current_route_entry_enforces_the_typing_only_grant_requirements() -> None:
+    """The RouteEntry arm carries the grant's parser requirements.
+
+    A ``typing_only`` entry must name ``forward_typing`` and must not carry
+    ``context_map`` — the same rule the component routing schema applies to
+    ``RouteConfig`` — while a concrete-channel entry with both flags set
+    stays valid.
+    """
+    if not _HAS_JSONSCHEMA:
+        pytest.skip("jsonschema is optional")
+    from jsonschema import Draft202012Validator
+
+    current = json.loads(
+        (_SCHEMAS_DIR / "current" / _SCHEMA_PATH.name).read_text(encoding="utf-8")
+    )
+    validator = Draft202012Validator(
+        {"$ref": "#/$defs/RouteEntry", "$defs": current["$defs"]}
+    )
+    channels = dict(
+        source_adapters=["medre"],
+        dest_adapters=["medre"],
+        source_channel="room-a",
+        dest_channel="room-b",
+    )
+    assert list(validator.iter_errors({**channels, "typing_only": True}))
+    assert list(
+        validator.iter_errors(
+            {**channels, "typing_only": True, "forward_typing": False}
+        )
+    )
+    assert list(
+        validator.iter_errors(
+            {
+                "source_adapters": ["a"],
+                "dest_adapters": ["b"],
+                "typing_only": True,
+                "forward_typing": True,
+                "context_map": {"room-a": {"dest_context": "room-b"}},
+            }
+        )
+    )
+    assert not list(
+        validator.iter_errors({**channels, "typing_only": True, "forward_typing": True})
+    )
+
+
+def test_current_routing_schema_enforces_the_typing_only_grant_requirements() -> None:
+    """Both current routing schema arms require forward_typing and reject context_map."""
+    if not _HAS_JSONSCHEMA:
+        pytest.skip("jsonschema is optional")
+    from jsonschema import Draft202012Validator
+
+    schema_path = _SCHEMAS_DIR / "current" / "routing-config.schema.json"
+    current = json.loads(schema_path.read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(current)
+    inline = next(arm for arm in current["oneOf"] if arm.get("title") == "RouteConfig")
+    validators = (
+        Draft202012Validator({**inline, "$defs": current["$defs"]}),
+        Draft202012Validator(
+            {"$ref": "#/$defs/RouteConfigRef", "$defs": current["$defs"]}
+        ),
+    )
+    base = dict(
+        route_id="activity",
+        source_adapters=["medre"],
+        dest_adapters=["medre"],
+        source_channel="room-a",
+        dest_channel="room-b",
+    )
+    for validator in validators:
+        assert list(validator.iter_errors({**base, "typing_only": True}))
+        assert list(
+            validator.iter_errors(
+                {**base, "typing_only": True, "forward_typing": False}
+            )
+        )
+        assert list(
+            validator.iter_errors(
+                {
+                    "route_id": "activity",
+                    "source_adapters": ["a"],
+                    "dest_adapters": ["b"],
+                    "typing_only": True,
+                    "forward_typing": True,
+                    "context_map": {"room-a": {"dest_context": "room-b"}},
+                }
+            )
+        )
+        assert not list(
+            validator.iter_errors({**base, "typing_only": True, "forward_typing": True})
+        )
+        assert not list(
+            validator.iter_errors(
+                {
+                    **base,
+                    "source_adapters": ["a"],
+                    "dest_adapters": ["b"],
+                    "source_channel": "general",
+                    "dest_channel": "general",
+                    "typing_only": True,
+                    "forward_typing": True,
+                }
+            )
+        )
