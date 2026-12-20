@@ -30,6 +30,8 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: uv run --no-sync python scripts/ci/validate_release_version.py --tag "$RELEASE_TAG"
+      - name: Check the release notes against the compatibility manifest
+        run: uv run --no-sync python scripts/ci/check_release_notes_manifest.py
       - name: Build the distributions
         run: uv run --no-sync python -m build --no-isolation
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

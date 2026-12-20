@@ -40,6 +40,9 @@ jobs:
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: python3 scripts/ci/validate_release_version.py --tag "$RELEASE_TAG"
+      - name: Check the release notes against the compatibility manifest
+        if: github.event_name == 'release'
+        run: python3 scripts/ci/check_release_notes_manifest.py
       - name: Build all providers at committed compatibility revisions
         run: python3 scripts/docker/build.py --tag medre:ci --platform linux/amd64
       - name: Verify default image runtime identity
