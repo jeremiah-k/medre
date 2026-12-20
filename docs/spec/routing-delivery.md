@@ -1083,14 +1083,15 @@ Delivery suppression falls into three distinct categories:
 
 The following table shows concrete scenarios and which suppression category applies:
 
-| Scenario                                                                                                   | Guard / Trigger                                         | Outcome                                                                                                                             | Receipt?               | Renderer? | Adapter? |
-| ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | --------- | -------- |
-| Meshtastic reaction → Meshtastic target where target has `reactions="unsupported"`                         | Capability `"unsupported"` for reaction relation type   | `DeliveryOutcome(status="skipped")`, `failure_kind="capability_suppressed"`                                                         | Yes                    | No        | No       |
-| Matrix message routed back to same Matrix adapter (`target == source`)                                     | Self-loop guard (`target_adapter == source_adapter`)    | `DeliveryOutcome(status="skipped")`, `failure_kind="loop_suppressed"`                                                               | Yes                    | No        | No       |
-| Route-policy `sender_allowlist` denies sender                                                              | Route-policy evaluator denial                           | `DeliveryOutcome(status="skipped")`, `failure_kind="policy_suppressed"`                                                             | Yes                    | No        | No       |
-| Delivery plan constructed with `method="skip"` after Phase 2.75 planning                                   | Post-planning skip gate                                 | `DeliveryReceipt(status="suppressed")`, `failure_kind="capability_suppressed"`                                                      | Yes (defense-in-depth) | No        | No       |
-| `message.edited`/`message.deleted` whose destination relation fact is not `bound_owned` (e.g. `ambiguous`) | Dynamic mutation binding gate (pre-render, pre-adapter) | `DeliveryOutcome(status="skipped")`, `failure_kind="capability_suppressed"`, error `relation_target_not_bindable:<status>:<reason>` | Yes                    | No        | No       |
-| Event matches zero routes                                                                                  | No matching route in routing engine                     | No `DeliveryOutcome` produced                                                                                                       | None                   | No        | No       |
+| Scenario                                                                                                                      | Guard / Trigger                                         | Outcome                                                                                                                               | Receipt?               | Renderer? | Adapter? |
+| ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | --------- | -------- |
+| Meshtastic reaction → Meshtastic target where target has `reactions="unsupported"`                                            | Capability `"unsupported"` for reaction relation type   | `DeliveryOutcome(status="skipped")`, `failure_kind="capability_suppressed"`                                                           | Yes                    | No        | No       |
+| Matrix message routed back to same Matrix adapter (`target == source`)                                                        | Self-loop guard (`target_adapter == source_adapter`)    | `DeliveryOutcome(status="skipped")`, `failure_kind="loop_suppressed"`                                                                 | Yes                    | No        | No       |
+| Route-policy `sender_allowlist` denies sender                                                                                 | Route-policy evaluator denial                           | `DeliveryOutcome(status="skipped")`, `failure_kind="policy_suppressed"`                                                               | Yes                    | No        | No       |
+| Delivery plan constructed with `method="skip"` after Phase 2.75 planning                                                      | Post-planning skip gate                                 | `DeliveryReceipt(status="suppressed")`, `failure_kind="capability_suppressed"`                                                        | Yes (defense-in-depth) | No        | No       |
+| `message.edited`/`message.deleted` whose destination relation fact is not `bound_owned` (e.g. `ambiguous`)                    | Dynamic mutation binding gate (pre-render, pre-adapter) | `DeliveryOutcome(status="skipped")`, `failure_kind="capability_suppressed"`, error `relation_target_not_bindable:<status>:<reason>`   | Yes                    | No        | No       |
+| Retry or deferred dispatch of `message.edited`/`message.deleted` whose native target already received a newer landed mutation | Mutation target ordering gate (pre-render, pre-adapter) | `DeliveryReceipt(status="suppressed")`, `failure_kind="capability_suppressed"`, error `mutation_target_superseded:<sibling event id>` | Yes                    | No        | No       |
+| Event matches zero routes                                                                                                     | No matching route in routing engine                     | No `DeliveryOutcome` produced                                                                                                         | None                   | No        | No       |
 
 #### 11.2.3 Dynamic Mutation Binding Suppression
 
@@ -1128,6 +1129,47 @@ that has since become `ambiguous` (or whose storage reads fail) suppresses
 the retry/replay attempt instead of delivering. Storage read failures during
 binding surface as suppression/failure evidence (`binding_unavailable`
 family), never as success.
+
+#### 11.2.4 Mutation Target Ordering
+
+The durable outbox schedules retries by due time across events, so a retry
+of an older `message.edited` / `message.deleted` event can be claimed after
+a newer mutation of the same native target message already landed. Applying
+that stale retry would overwrite the newer delivered state.
+
+`TargetDeliveryService` therefore enforces a newest-delivered-wins ordering
+gate for every proven (`bound_owned`) mutation relation, immediately after
+the binding gate above: when another event's `edit` / `delete` relation on
+the same native target message has landed in this destination (its delivery
+produced a `sent` receipt) and that sibling's durable obligation was
+scheduled after this row's creation, this delivery is SUPPRESSED. The
+suppressed lifecycle receipt finalizes the durable obligation as a terminal
+abandon, so the stale retry never redispatches and the newest delivered
+state stands.
+
+Suppressed deliveries carry the stable reason
+`mutation_target_superseded:<sibling event id>` naming the event that won.
+The ordering fact is the sibling's admission position, never its receipt
+clock: a sibling admitted earlier never suppresses a newer event's own
+retry, whatever its landing time. Siblings are matched from stored relation
+evidence — the relation's own native ref triple, its resolved target event,
+or, for a relation stored before its target resolved (raw origin-side
+reference, NULL target event id), that raw reference naming one of the
+target event's stored native references. A sibling landing is scoped to
+this destination by the sibling's own obligation plus a sent receipt
+whose stored evidence matches this target: a receipt naming a route-level
+channel orders this target only when that channel names this target's
+native channel — the complete native identity, since native message ids
+are not unique per adapter — together with this target's
+adapter-confirmed native message id, a receipt stored without a
+route-level channel names a default-channel route and orders by the
+confirmed id, and a receipt landing in the obligation's own destination
+channel orders by that channel whatever id the adapter confirmed
+(route-level channel strings differ legitimately across default-channel
+and explicit-channel routes to the same native message), so mutations of
+unrelated native messages never order each other. Dispatches without a
+durable obligation row are not ordered here; the gate reads storage and
+never authorizes, schedules, or transitions anything by itself.
 
 ## 12. Policy Pipeline
 

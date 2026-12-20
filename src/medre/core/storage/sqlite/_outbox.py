@@ -38,6 +38,7 @@ Key invariants:
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import TYPE_CHECKING, Any
 
@@ -48,6 +49,7 @@ from medre.core.engine.pipeline.delivery_state import (
     TERMINAL_OUTBOX_STATUSES,
 )
 from medre.core.events import normalize_replay_run_id
+from medre.core.planning.relation_binding import MUTATION_RELATION_TYPES
 from medre.core.storage.backend import (
     OUTBOX_DISPATCH_SNAPSHOT_KINDS,
     OUTBOX_DISPATCH_SNAPSHOT_VERSION,
@@ -91,6 +93,10 @@ if TYPE_CHECKING:
 
     _P = ParamSpec("_P")
     _T = TypeVar("_T")
+
+# The mutation relation types that order a superseded retry, serialized once
+# as a JSON array for the sibling-lookup query's json_each bind parameter.
+_MUTATION_RELATION_JSON = json.dumps(sorted(MUTATION_RELATION_TYPES))
 
 
 def _append_evidence_guard_clauses(
@@ -923,6 +929,136 @@ class _OutboxMixin(_EvidenceDiagnosticsReadMixin):
                 "outbox", rows, identity_column="outbox_id"
             )
         return [_row_to_outbox_item(r) for r in rows]
+
+    async def get_newer_landed_mutation_sibling(
+        self,
+        *,
+        outbox_id: str,
+        event_id: str,
+        target_adapter: str,
+        native_channel_id: str | None,
+        native_message_id: str,
+        target_event_id: str | None,
+    ) -> str | None:
+        """Return the event that landed a newer mutation of the same target.
+
+        Authority: **list/get** (read-only).  A sibling is another event
+        carrying a mutation relation on the same native target message —
+        matched by the relation's own native ref triple, by a resolved
+        target event, or, for a relation stored before its target
+        resolved (raw origin-side reference, NULL target event id), by
+        that raw reference naming one of the target event's stored
+        native references — whose delivery to THIS destination produced
+        a ``sent`` receipt belonging to that same qualifying obligation
+        and whose durable obligation was scheduled after *outbox_id* was
+        created.  A landing is attributed to this destination by the
+        sibling receipt's stored evidence: a receipt naming a route
+        channel orders this target only when that channel names this
+        target's native channel — the complete native identity, since
+        native message ids are not unique per adapter — together with
+        the adapter-confirmed native message id of the target, a
+        receipt stored without a route channel (default-channel
+        obligation) orders by the confirmed id alone, and a receipt
+        landing in the obligation's own destination channel orders by
+        that channel whatever id the adapter confirmed for the newer
+        mutation.  The ordering fact is the
+        sibling's durable admission order — ``(created_at, outbox_id)``,
+        a total order that never
+        reads the receipt clock — so sibling events admitted earlier never
+        match, whatever their landing time, and a sent receipt from an
+        earlier generation of the sibling event cannot suppress through a
+        later unlanded obligation.
+
+        Returns the sibling event id, or ``None`` when no newer sibling
+        landed.  Callers use the result as delivery-ordering evidence: a
+        retry of an older mutation must not apply over a newer delivered
+        state.  The read never authorizes, schedules, or transitions
+        anything.
+        """
+        # The relation-type set derives from the shared planning constant so
+        # this SQL and the delivery-side gate cannot disagree about which
+        # relations order a mutation target. The set travels as one JSON
+        # array bind parameter, unpacked by json_each inside the query.
+        row = await self._read_one(
+            """SELECT r.event_id AS sibling_event_id
+                 FROM event_relations r
+                 JOIN delivery_outbox cur ON cur.outbox_id = ?
+                WHERE r.relation_type IN (SELECT value FROM json_each(?))
+                  AND r.event_id <> ?
+                  AND (
+                        (
+                            r.target_native_adapter = ?
+                            AND COALESCE(r.target_native_channel_id, '') =
+                                COALESCE(?, '')
+                            AND r.target_native_message_id = ?
+                        )
+                        OR (
+                            r.target_event_id IS NOT NULL
+                            AND r.target_event_id = ?
+                        )
+                        OR (
+                            r.target_event_id IS NULL
+                            AND EXISTS (
+                                  SELECT 1
+                                    FROM native_message_refs nr
+                                   WHERE nr.event_id = ?
+                                     AND nr.adapter = r.target_native_adapter
+                                     AND COALESCE(nr.native_channel_id, '') =
+                                         COALESCE(r.target_native_channel_id, '')
+                                     AND nr.native_message_id =
+                                         r.target_native_message_id
+                            )
+                        )
+                      )
+                  AND EXISTS (
+                        SELECT 1
+                          FROM delivery_outbox sib
+                         WHERE sib.event_id = r.event_id
+                           AND sib.target_adapter = cur.target_adapter
+                           AND (
+                                 sib.created_at > cur.created_at
+                                 OR (
+                                      sib.created_at = cur.created_at
+                                      AND sib.outbox_id > cur.outbox_id
+                                    )
+                               )
+                           AND EXISTS (
+                                 SELECT 1
+                                   FROM delivery_receipts rc
+                                  WHERE rc.outbox_id = sib.outbox_id
+                                    AND rc.status = 'sent'
+                                    AND rc.target_adapter = cur.target_adapter
+                                    AND (
+                                          (
+                                            rc.adapter_message_id = ?
+                                            AND (
+                                                  COALESCE(rc.target_channel, '') =
+                                                      ''
+                                                  OR rc.target_channel IS ?
+                                                )
+                                          )
+                                          OR COALESCE(rc.target_channel, '') =
+                                              COALESCE(cur.target_channel, '')
+                                        )
+                               )
+                  )
+                LIMIT 1""",
+            (
+                outbox_id,
+                _MUTATION_RELATION_JSON,
+                event_id,
+                target_adapter,
+                native_channel_id,
+                native_message_id,
+                target_event_id,
+                target_event_id,
+                native_message_id,
+                native_channel_id,
+            ),
+        )
+        if row is None:
+            return None
+        return str(row["sibling_event_id"])
 
     async def claim_due_outbox_items(
         self,
