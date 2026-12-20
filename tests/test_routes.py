@@ -1299,106 +1299,108 @@ class TestRouteDirectionality:
 # ---------------------------------------------------------------------------
 
 
-class TestTypingOnlySelfRouteExemption:
-    """A content-free typing grant is the only same-adapter route form."""
+#: The operator-authorized room-to-room grant: the only same-adapter route
+#: form. Shared input for the typing-only exemption pins below.
+_TYPING_ONLY_SELF_ROUTE = {
+    "source_adapters": ["medre"],
+    "dest_adapters": ["medre"],
+    "source_room": "!bridge:example.invalid",
+    "dest_channel": "!bridge-ch2:example.invalid",
+    "forward_typing": True,
+    "typing_only": True,
+}
 
-    SAME_ADAPTER = {
-        "source_adapters": ["medre"],
-        "dest_adapters": ["medre"],
-        "source_room": "!bridge:example.invalid",
-        "dest_channel": "!bridge-ch2:example.invalid",
-        "forward_typing": True,
-        "typing_only": True,
-    }
 
-    def test_same_adapter_typing_only_route_parses(self) -> None:
-        """Room-to-room typing on one transport parses with rooms aliased."""
-        parsed = RouteConfig.from_dict("typing_bridge", dict(self.SAME_ADAPTER))
-        assert parsed.typing_only is True
-        assert parsed.source_channel == "!bridge:example.invalid"
-        assert parsed.dest_channel == "!bridge-ch2:example.invalid"
+def test_same_adapter_typing_only_route_parses() -> None:
+    """Room-to-room typing on one transport parses with rooms aliased."""
+    parsed = RouteConfig.from_dict("typing_bridge", dict(_TYPING_ONLY_SELF_ROUTE))
+    assert parsed.typing_only is True
+    assert parsed.source_channel == "!bridge:example.invalid"
+    assert parsed.dest_channel == "!bridge-ch2:example.invalid"
 
-    def test_content_self_route_still_rejected_with_unchanged_message(self) -> None:
-        """Without typing_only the overlap rejection message is unchanged."""
-        with pytest.raises(
-            ConfigValidationError,
-            match=(
-                r"source and destination adapters overlap: \['medre'\]\. "
-                r"A route must not bridge an adapter to itself\."
-            ),
-        ):
-            RouteConfig.from_dict(
-                "self_route",
-                {"source_adapters": ["medre"], "dest_adapters": ["medre"]},
-            )
 
-    def test_content_self_route_not_bypassed_by_enabled_false(self) -> None:
-        """A disabled content self-route still fails at parse time."""
-        with pytest.raises(
-            ConfigValidationError, match="must not bridge an adapter to itself"
-        ):
-            RouteConfig.from_dict(
-                "self_route",
-                {
-                    "source_adapters": ["medre"],
-                    "dest_adapters": ["medre"],
-                    "enabled": False,
-                },
-            )
+def test_content_self_route_still_rejected_with_unchanged_message() -> None:
+    """Without typing_only the overlap rejection message is unchanged."""
+    with pytest.raises(
+        ConfigValidationError,
+        match=(
+            r"source and destination adapters overlap: \['medre'\]\. "
+            r"A route must not bridge an adapter to itself\."
+        ),
+    ):
+        RouteConfig.from_dict(
+            "self_route",
+            {"source_adapters": ["medre"], "dest_adapters": ["medre"]},
+        )
 
-    def test_same_adapter_typing_only_requires_distinct_channels(self) -> None:
-        """Identical source/destination channels stay rejected even when typing-only."""
-        with pytest.raises(
-            ConfigValidationError,
-            match="must name distinct source and destination channels",
-        ):
-            RouteConfig.from_dict(
-                "typing_bridge",
-                {
-                    **self.SAME_ADAPTER,
-                    "source_room": "!same:example.invalid",
-                    "dest_channel": "!same:example.invalid",
-                },
-            )
 
-    def test_typing_only_requires_forward_typing(self) -> None:
-        """A content-free route without a typing grant is meaningless."""
-        with pytest.raises(
-            ConfigValidationError, match="typing_only requires forward_typing"
-        ):
-            RouteConfig.from_dict(
-                "typing_bridge",
-                {
-                    "source_adapters": ["a"],
-                    "dest_adapters": ["b"],
-                    "source_channel": "one",
-                    "dest_channel": "two",
-                    "typing_only": True,
-                },
-            )
+def test_content_self_route_not_bypassed_by_enabled_false() -> None:
+    """A disabled content self-route still fails at parse time."""
+    with pytest.raises(
+        ConfigValidationError, match="must not bridge an adapter to itself"
+    ):
+        RouteConfig.from_dict(
+            "self_route",
+            {
+                "source_adapters": ["medre"],
+                "dest_adapters": ["medre"],
+                "enabled": False,
+            },
+        )
 
-    def test_typing_only_rejects_context_map(self) -> None:
-        """Mapped legs have no route-level channel pair to prove distinct."""
-        with pytest.raises(
-            ConfigValidationError, match="typing_only rejects context_map"
-        ):
-            RouteConfig.from_dict(
-                "typing_bridge",
-                {
-                    "source_adapters": ["medre"],
-                    "dest_adapters": ["medre"],
-                    "forward_typing": True,
-                    "typing_only": True,
-                    "context_map": {"room-a": {"dest_context": "room-b"}},
-                },
-            )
 
-    def test_typing_only_requires_explicit_boolean(self) -> None:
-        """YAML strings cannot silently coerce into the content-free form."""
-        with pytest.raises(
-            ConfigValidationError, match="typing_only must be a boolean"
-        ):
-            RouteConfig.from_dict(
-                "typing_bridge",
-                {**self.SAME_ADAPTER, "typing_only": "yes"},
-            )
+def test_same_adapter_typing_only_requires_distinct_channels() -> None:
+    """Identical source/destination channels stay rejected even when typing-only."""
+    with pytest.raises(
+        ConfigValidationError,
+        match="must name distinct source and destination channels",
+    ):
+        RouteConfig.from_dict(
+            "typing_bridge",
+            {
+                **_TYPING_ONLY_SELF_ROUTE,
+                "source_room": "!same:example.invalid",
+                "dest_channel": "!same:example.invalid",
+            },
+        )
+
+
+def test_typing_only_requires_forward_typing() -> None:
+    """A content-free route without a typing grant is meaningless."""
+    with pytest.raises(
+        ConfigValidationError, match="typing_only requires forward_typing"
+    ):
+        RouteConfig.from_dict(
+            "typing_bridge",
+            {
+                "source_adapters": ["a"],
+                "dest_adapters": ["b"],
+                "source_channel": "one",
+                "dest_channel": "two",
+                "typing_only": True,
+            },
+        )
+
+
+def test_typing_only_rejects_context_map() -> None:
+    """Mapped legs have no route-level channel pair to prove distinct."""
+    with pytest.raises(ConfigValidationError, match="typing_only rejects context_map"):
+        RouteConfig.from_dict(
+            "typing_bridge",
+            {
+                "source_adapters": ["medre"],
+                "dest_adapters": ["medre"],
+                "forward_typing": True,
+                "typing_only": True,
+                "context_map": {"room-a": {"dest_context": "room-b"}},
+            },
+        )
+
+
+def test_typing_only_requires_explicit_boolean() -> None:
+    """YAML strings cannot silently coerce into the content-free form."""
+    with pytest.raises(ConfigValidationError, match="typing_only must be a boolean"):
+        RouteConfig.from_dict(
+            "typing_bridge",
+            {**_TYPING_ONLY_SELF_ROUTE, "typing_only": "yes"},
+        )
