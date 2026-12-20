@@ -28,13 +28,13 @@ from medre.core.events.canonical import (
 from medre.core.events.metadata import EventMetadata
 from medre.core.planning.relation_enricher import RelationEnricher
 from tests.helpers.content_reads import CannedContentReads, inspection_rows
-from tests.test_relation_enricher import (
-    _make_event,
-    _make_nref,
-    _make_native_message_ref,
-    _make_target_event,
-    _rel,
+from tests.helpers.relation_events import (
+    make_native_message_ref as _make_native_message_ref,
 )
+from tests.helpers.relation_events import make_native_ref as _make_nref
+from tests.helpers.relation_events import make_relation as _rel
+from tests.helpers.relation_events import make_source_event as _make_event
+from tests.helpers.relation_events import make_target_event as _make_target_event
 
 # ---------------------------------------------------------------------------
 # Helpers
