@@ -232,6 +232,36 @@ def _capture_git_probe(checkout: Path, arguments: list[str], timeout: float) -> 
     return result.stdout
 
 
+def _git_tracks(checkout: Path, candidate: Path) -> bool | None:
+    """Return whether Git tracks ``candidate``; ``None`` when unclassifiable.
+
+    ``ls-files --error-unmatch`` exits 0 for a tracked path, 1 when nothing
+    under it is tracked, and anything else (no repository, a timeout, a lost
+    path) leaves no classification the caller could act on.
+    """
+    try:
+        result = subprocess.run(
+            [
+                "git",
+                "--no-optional-locks",
+                "-C",
+                str(checkout),
+                "ls-files",
+                "--error-unmatch",
+                "--",
+                candidate.relative_to(checkout).as_posix(),
+            ],
+            capture_output=True,
+            check=False,
+            timeout=GIT_PROBE_TIMEOUT,
+        )
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode not in (0, 1):
+        return None
+    return result.returncode == 0
+
+
 def _capture_git_diff(checkout: Path, timeout: float) -> tuple[bytes, int]:
     """Capture at most one byte past the evidence cap, without buffering it all."""
     with tempfile.TemporaryFile() as capture:
@@ -551,6 +581,42 @@ class DevEnvironment:
                 install.append(requirement)
         commands.append(install)
         return commands
+
+    def clean_build_residue(self) -> list[Path]:
+        """Remove build residue this sync's editable installs left behind.
+
+        uv builds every editable install with setuptools inside the checkout,
+        and setuptools writes ``<name>.egg-info`` beside the wrapped packages.
+        The install's live metadata is the environment's ``.dist-info``; the
+        in-tree copy is build residue that package discovery over a
+        bind-mounted ``src`` can still mistake for a distribution. Importing
+        an editable checkout also scatters ``__pycache__`` bytecode through
+        its ``src`` tree. Pinned qualification checkouts refuse both as
+        non-inputs. Sweep the checkouts this selection installed from, and
+        remove only what Git reports untracked: an unclassifiable path is
+        left alone.
+        """
+        removed: list[Path] = []
+        for checkout in [self.root, *self.editable.values()]:
+            candidates: list[Path] = []
+            for base in (checkout, checkout / "src"):
+                if base.is_dir():
+                    candidates.extend(base.glob("*.egg-info"))
+            source_tree = checkout / "src"
+            if source_tree.is_dir():
+                candidates.extend(source_tree.rglob("__pycache__"))
+            for candidate in sorted(set(candidates)):
+                if not candidate.is_dir():
+                    continue
+                tracked = _git_tracks(checkout, candidate)
+                # Remove only what Git classifies as untracked; a tracked
+                # path belongs to the checkout and an unclassifiable probe
+                # (no repository, timeout) must not delete anything.
+                if tracked is not False:
+                    continue
+                shutil.rmtree(candidate)
+                removed.append(candidate)
+        return removed
 
     def check_commands(self) -> list[list[str]]:
         """Check the selection from its interpreter without caller overlays."""
