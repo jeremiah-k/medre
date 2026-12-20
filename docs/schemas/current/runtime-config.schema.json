@@ -320,6 +320,11 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "typing_only": {
+          "type": "boolean",
+          "default": false,
+          "description": "Content-free typing grant: the route never matches canonical events, never joins exclusive-overlap validation, and is the only form allowed to name the same adapter on both sides (source and destination channels must differ when the adapter sets overlap)."
+        },
         "forward_typing": {
           "type": "boolean",
           "default": false,
@@ -499,6 +504,25 @@
                 }
               }
             ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "typing_only": {
+                "const": true
+              }
+            },
+            "required": ["typing_only"]
+          },
+          "then": {
+            "required": ["forward_typing"],
+            "properties": {
+              "forward_typing": {
+                "const": true
+              },
+              "context_map": false
+            }
           }
         }
       ],

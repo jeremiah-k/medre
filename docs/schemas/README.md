@@ -6,8 +6,8 @@ contract schemas mirror their projection helpers and normative specifications.
 
 Source distributions include this directory, including test examples. Wheels
 include the manifest and frozen normative schema definitions under
-`medre/_schemas`, byte-for-byte, plus the current adapter and runtime
-configuration schemas under `medre/_schemas/current/`; examples are
+`medre/_schemas`, byte-for-byte, plus the current adapter, routing, and
+runtime configuration schemas under `medre/_schemas/current/`; examples are
 deliberately excluded. The byte-for-byte guarantee is scoped to the frozen
 definitions listed in the manifest. Installed consumers can read every
 packaged schema with
@@ -240,7 +240,20 @@ defaults to the bundled deterministic fake. IRC requires a server and a
 nonempty `channels` list, always connects with TLS, and accepts SASL secrets
 through the environment. These additions leave the
 canonical event and SQLite versions unchanged. Use
-the schema that matches the installation you are configuring. Both
+the schema that matches the installation you are configuring. All three
 configuration schemas ship in current and frozen forms. Support bundles
-report the current runtime and adapter schemas when available. Future
+report the current runtime, adapter, and routing schemas when available. Future
 configuration changes require the same compatibility review.
+
+[`current/routing-config.schema.json`](current/routing-config.schema.json)
+describes the current `RouteConfig` and `BridgePolicy` shapes, including the
+optional `typing_only` route field (default false): a content-free typing
+grant that never matches canonical events, never joins exclusive-overlap
+validation, and is the only route form allowed to name the same adapter on
+both sides — it requires `forward_typing` and concrete source and destination
+channels, which must differ when the source and destination adapter sets
+overlap. Use it for configs that use `typing_only` or that are validated
+against the current route models. The top-level routing schema describes the
+released 0.1.0 routing configuration; the RouteConfig source-drift check
+applies to the current schema, and baseline hash checks continue to protect
+every released artifact.

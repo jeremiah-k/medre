@@ -116,6 +116,16 @@ independent of canonical event-kind filters; every static source, destination,
 sender, room, and channel allowlist remains authoritative through the existing
 route-policy evaluator. Multiple granting routes coalesce their destinations.
 
+A route MAY declare `typing_only: true` to carry the grant without content
+authority: such a route never matches canonical events and is the only form
+allowed to name the same adapter on both sides, enabling a room-to-room typing
+relay on one transport. It requires `forward_typing: true`, concrete source
+and destination channels (distinct when the source and destination adapter sets
+overlap), and rejects `context_map`. Bidirectional
+same-adapter pairs are safe for the same reason bidirectional cross-adapter
+pairs are: adapters MUST ignore their own relay user's typing on ingress
+(§4), and the pool ignores exact source adapter/channel echoes (§3).
+
 The runtime MUST bind `AdapterContext.publish_typing` to the configured source
 adapter. Publication returns local admission only, never durable acceptance or
 native delivery. A positive update with no authorized destination is refused;

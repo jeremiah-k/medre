@@ -163,6 +163,14 @@ class Route:
     policy:
         Optional route-policy allowlist enforced during per-target
         delivery evaluation.
+    forward_typing:
+        Explicit typing grant resolved through :meth:`Router.typing_routes`.
+    typing_only:
+        Content-free typing grant: excluded from :meth:`Router.match`,
+        exclusive-overlap conflict detection, and content loop
+        diagnostics.  Expanded from a ``typing_only`` route config, which
+        is the only form allowed to overlap source and destination
+        adapters.
     """
 
     id: str
@@ -174,3 +182,4 @@ class Route:
     enabled: bool = True
     policy: RoutePolicy | None = None
     forward_typing: bool = False
+    typing_only: bool = False

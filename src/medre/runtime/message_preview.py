@@ -119,6 +119,10 @@ async def build_message_preview(
     if len(matches[0].legs) > 128:
         raise ValueError("Route preview exceeds the 128-leg display limit")
     route_config = next(rc for rc in config.routes.routes if rc.route_id == route_id)
+    if route_config.typing_only:
+        raise ValueError(
+            "Route is typing_only and carries no message content authority"
+        )
     allowed_kinds = (
         route_config.policy.allowed_event_types
         if route_config.policy is not None
