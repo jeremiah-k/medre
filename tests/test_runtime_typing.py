@@ -396,22 +396,25 @@ async def test_obsolete_clear_cannot_promote_an_untracked_positive():
     assert not target.updates[-1].typing
 
 
+def _same_adapter_config():
+    """The operator-authorized room-to-room grant on one adapter."""
+    return RouteConfig.from_dict(
+        "typing_bridge",
+        dict(
+            source_adapters=["medre"],
+            dest_adapters=["medre"],
+            source_room="room-a",
+            dest_channel="room-b",
+            directionality="bidirectional",
+            forward_typing=True,
+            typing_only=True,
+        ),
+    )
+
+
 def _same_adapter_legs():
     """Expand the operator-authorized room-to-room grant on one adapter."""
-    return expand_route_config(
-        RouteConfig.from_dict(
-            "typing_bridge",
-            dict(
-                source_adapters=["medre"],
-                dest_adapters=["medre"],
-                source_room="room-a",
-                dest_channel="room-b",
-                directionality="bidirectional",
-                forward_typing=True,
-                typing_only=True,
-            ),
-        )
-    )
+    return expand_route_config(_same_adapter_config())
 
 
 class _ContentEvent:
@@ -464,3 +467,27 @@ def test_content_loop_diagnostics_skip_typing_only_routes():
 
     legs = _same_adapter_legs()
     assert check_route_loops([leg.route for leg in legs]) == []
+
+
+def test_runtime_route_builder_registers_the_same_adapter_typing_grant():
+    """The expansion boundary carries the admitted self-route to registration.
+
+    ``expand_route_configs`` performs no overlap rejection: both legs keep
+    ``typing_only`` through ``build_runtime_routes``, and the exclusive-overlap
+    and content-loop diagnostics stay silent for the content-free form —
+    the route the parser admits at its only exemption reaches runtime
+    registration intact.
+    """
+    from medre.config.route_expansion import expand_route_configs
+    from medre.config.routes import RouteConfigSet
+    from medre.core.routing.router import find_route_conflicts
+    from medre.runtime.route_engine import build_runtime_routes, check_route_loops
+
+    runtime = build_runtime_routes(RouteConfigSet(routes=(_same_adapter_config(),)))
+    assert [route.id for route in runtime] == [
+        "typing_bridge",
+        "typing_bridge__rev_0",
+    ]
+    assert all(route.typing_only for route in runtime)
+    assert find_route_conflicts(runtime) == []
+    assert check_route_loops(runtime) == []
