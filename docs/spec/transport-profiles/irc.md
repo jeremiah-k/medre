@@ -209,11 +209,11 @@ adapter implements it.
   identity — the server `msgid` when present — with no thread identity; the
   adapter never reconstructs a destination from visible text or prefix
   parsing.
-- Replies, reactions, edits, deletes, attachments, and typing are
-  capability-gated off (`"unsupported"` or `false`), and admitted text
-  events carry zero relations. Delivery is gated per destination: an
-  unjoined configured channel is refused transiently while joined channels
-  keep relaying.
+- Inbound IRC text carries no relations. Outbound replies render as
+  inline text (`"fallback"`), not native IRC replies. Reactions, edits,
+  deletes, attachments, and typing remain unsupported.
+- Delivery is gated per destination: an unjoined configured channel is
+  refused transiently while joined channels keep relaying.
 
 ### Cancellation, retry, and uncertain outcomes
 
