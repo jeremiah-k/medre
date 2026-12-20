@@ -38,6 +38,7 @@ Key invariants:
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from typing import TYPE_CHECKING, Any
 
@@ -48,6 +49,7 @@ from medre.core.engine.pipeline.delivery_state import (
     TERMINAL_OUTBOX_STATUSES,
 )
 from medre.core.events import normalize_replay_run_id
+from medre.core.planning.relation_binding import MUTATION_RELATION_TYPES
 from medre.core.storage.backend import (
     OUTBOX_DISPATCH_SNAPSHOT_KINDS,
     OUTBOX_DISPATCH_SNAPSHOT_VERSION,
@@ -91,6 +93,10 @@ if TYPE_CHECKING:
 
     _P = ParamSpec("_P")
     _T = TypeVar("_T")
+
+# The mutation relation types that order a superseded retry, serialized once
+# as a JSON array for the sibling-lookup query's json_each bind parameter.
+_MUTATION_RELATION_JSON = json.dumps(sorted(MUTATION_RELATION_TYPES))
 
 
 def _append_evidence_guard_clauses(
@@ -956,11 +962,15 @@ class _OutboxMixin(_EvidenceDiagnosticsReadMixin):
         state.  The read never authorizes, schedules, or transitions
         anything.
         """
+        # The relation-type set derives from the shared planning constant so
+        # this SQL and the delivery-side gate cannot disagree about which
+        # relations order a mutation target. The set travels as one JSON
+        # array bind parameter, unpacked by json_each inside the query.
         row = await self._read_one(
             """SELECT r.event_id AS sibling_event_id
                  FROM event_relations r
                  JOIN delivery_outbox cur ON cur.outbox_id = ?
-                WHERE r.relation_type IN ('edit', 'delete')
+                WHERE r.relation_type IN (SELECT value FROM json_each(?))
                   AND r.event_id <> ?
                   AND (
                         (
@@ -1001,6 +1011,7 @@ class _OutboxMixin(_EvidenceDiagnosticsReadMixin):
                 LIMIT 1""",
             (
                 outbox_id,
+                _MUTATION_RELATION_JSON,
                 event_id,
                 target_adapter,
                 native_channel_id,
