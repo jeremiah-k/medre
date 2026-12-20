@@ -234,7 +234,13 @@ def test_notes_path_derives_from_pyproject_version(
         ],
     )
     assert guard.main() == 0
-    assert "docs/changes/0.3.11.md" in capsys.readouterr().out
+    # Compare the exact rendered message with a Path-built spelling: on
+    # Windows the printed notes path carries the platform separators.
+    expected_notes_path = tmp_path / "docs" / "changes" / "0.3.11.md"
+    assert capsys.readouterr().out == (
+        f"Release notes {expected_notes_path} match the compatibility manifest "
+        "for version '0.3.11'.\n"
+    )
 
 
 def test_main_reports_the_refusal_and_exits_nonzero(
