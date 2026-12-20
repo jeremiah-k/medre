@@ -6,7 +6,11 @@ import math
 import re
 from typing import TYPE_CHECKING, Any
 
+import logging
+
 import msgspec
+
+from medre.core.events.canonical import RELATION_SOURCE_TARGET_REF_KEY
 
 if TYPE_CHECKING:
     from medre.core.events import CanonicalEvent
@@ -215,7 +219,7 @@ def build_bridge_context(
         {
             "relation_type": relation.relation_type,
             "target_event_id": relation.target_event_id,
-            "target_native_ref": msgspec.to_builtins(relation.target_native_ref),
+            "target_native_ref": _hint_target_native_ref(relation),
             "key": relation.key,
         }
         for relation in (event.relations[:_MAX_RELATIONS] if include_relations else ())
@@ -223,3 +227,28 @@ def build_bridge_context(
     return normalize_bridge_context(
         {"schema_version": 1, "source": source, "relations": relations}
     )
+
+
+def _hint_target_native_ref(relation: object) -> object:
+    """Return the relation's cross-platform target ref for hint export.
+
+    When per-target enrichment replaced a source-attested
+    ``target_native_ref`` with a destination-scoped one, the preserved
+    original (``RELATION_SOURCE_TARGET_REF_KEY`` in the relation metadata)
+    is exported so the hint keeps naming the target in the platform where
+    the relation was minted.  A structurally invalid preserved value falls
+    back to the relation's own ref rather than dropping the whole context,
+    and no ref is ever synthesized.
+    """
+    metadata = getattr(relation, "metadata", None)
+    if isinstance(metadata, dict):
+        raw = metadata.get(RELATION_SOURCE_TARGET_REF_KEY)
+        if isinstance(raw, dict):
+            try:
+                return _native_ref(raw)
+            except ValueError:
+                self_log = logging.getLogger(__name__)
+                self_log.debug(
+                    "Ignoring invalid preserved relation target ref in hint export"
+                )
+    return msgspec.to_builtins(getattr(relation, "target_native_ref", None))

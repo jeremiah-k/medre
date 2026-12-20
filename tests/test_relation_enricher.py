@@ -16,6 +16,7 @@ import msgspec
 import pytest
 
 from medre.core.events.canonical import (
+    RELATION_SOURCE_TARGET_REF_KEY,
     CanonicalEvent,
     EventRelation,
     NativeMessageRef,
@@ -406,6 +407,174 @@ class TestDifferentAdapterRefPreserved:
         # The existing ref from other-adapter is kept because it's not
         # for the target adapter — no stripping occurs.
         assert result.relations[0].target_native_ref is other_ref
+
+
+# ===================================================================
+# Destination-scoped replacement preserves the source-attested ref
+# ===================================================================
+
+
+class TestReplacementPreservesSourceTargetRef:
+    """When enrichment replaces a foreign ref with the destination ref, the
+    original source-attested ref is preserved in relation metadata so the
+    bridge-context hint keeps naming the target in its origin platform."""
+
+    @staticmethod
+    async def _replaced(storage: Any, relation: EventRelation) -> Any:
+        enricher = _make_enricher(storage)
+        event = _make_event(
+            event_id="src-hint",
+            relations=(relation,),
+        )
+        return await enricher.enrich_for_target(
+            event, target_adapter="mesh-1", target_channel="0"
+        )
+
+    async def test_replacement_preserves_foreign_ref_in_metadata(self) -> None:
+        """A radio-native ref replaced by the destination ref is preserved."""
+        target = _make_target_event(event_id="target-001")
+        radio_ref = _make_nref(adapter="radio", channel="0", msg_id="pkt-42")
+        storage = FakeStorage(
+            events={"target-001": target},
+            native_refs={
+                "target-001": [
+                    _make_native_message_ref(
+                        event_id="target-001",
+                        adapter="mesh-1",
+                        channel="0",
+                        msg_id="dst-1",
+                    ),
+                    _make_native_message_ref(
+                        event_id="target-001",
+                        adapter="radio",
+                        channel="0",
+                        msg_id="pkt-42",
+                    ),
+                ]
+            },
+        )
+        result = await self._replaced(
+            storage,
+            _rel(
+                target_event_id="target-001",
+                target_native_ref=radio_ref,
+            ),
+        )
+        rel = result.relations[0]
+        # Destination rendering keeps the destination-scoped ref.
+        assert (rel.target_native_ref.adapter, rel.target_native_ref.native_message_id) == (
+            "mesh-1",
+            "dst-1",
+        )
+        preserved = rel.metadata[RELATION_SOURCE_TARGET_REF_KEY]
+        assert preserved == {
+            "adapter": "radio",
+            "native_channel_id": "0",
+            "native_message_id": "pkt-42",
+            "native_thread_id": None,
+        }
+
+    async def test_first_preserved_ref_wins_across_re_enrichment(self) -> None:
+        """A second enrichment must not clobber the first preserved ref."""
+        target = _make_target_event(event_id="target-001")
+        radio_ref = _make_nref(adapter="radio", channel="0", msg_id="pkt-42")
+        storage = FakeStorage(
+            events={"target-001": target},
+            native_refs={
+                "target-001": [
+                    _make_native_message_ref(
+                        event_id="target-001",
+                        adapter="mesh-1",
+                        channel="0",
+                        msg_id="dst-1",
+                    ),
+                    _make_native_message_ref(
+                        event_id="target-001",
+                        adapter="radio",
+                        channel="0",
+                        msg_id="pkt-42",
+                    ),
+                ]
+            },
+        )
+        enricher = _make_enricher(storage)
+        event = _make_event(
+            event_id="src-hint-2",
+            relations=(
+                _rel(
+                    target_event_id="target-001",
+                    target_native_ref=radio_ref,
+                ),
+            ),
+        )
+        once = await enricher.enrich_for_target(
+            event, target_adapter="mesh-1", target_channel="0"
+        )
+        # Re-enrich for the same destination: the ref already matches, so no
+        # second preservation pass may rewrite the stored original.
+        twice = await enricher.enrich_for_target(
+            once, target_adapter="mesh-1", target_channel="0"
+        )
+        assert (
+            twice.relations[0].metadata[RELATION_SOURCE_TARGET_REF_KEY][
+                "native_message_id"
+            ]
+            == "pkt-42"
+        )
+
+    async def test_attachment_without_prior_ref_records_no_preserved_ref(self) -> None:
+        """Attaching a destination ref to a ref-less relation synthesizes
+        nothing: no preserved ref is recorded."""
+        target = _make_target_event(event_id="target-001")
+        storage = FakeStorage(
+            events={"target-001": target},
+            native_refs={
+                "target-001": [
+                    _make_native_message_ref(
+                        event_id="target-001",
+                        adapter="mesh-1",
+                        channel="0",
+                        msg_id="dst-1",
+                    ),
+                ]
+            },
+        )
+        result = await self._replaced(
+            storage,
+            _rel(target_event_id="target-001", target_native_ref=None),
+        )
+        rel = result.relations[0]
+        assert (rel.target_native_ref.adapter, rel.target_native_ref.native_message_id) == (
+            "mesh-1",
+            "dst-1",
+        )
+        assert RELATION_SOURCE_TARGET_REF_KEY not in rel.metadata
+
+    async def test_identical_replacement_records_no_preserved_ref(self) -> None:
+        """Replacing a ref with an identical tuple records no preservation."""
+        target = _make_target_event(event_id="target-001")
+        same_ref = _make_nref(adapter="mesh-1", channel="0", msg_id="dst-1")
+        storage = FakeStorage(
+            events={"target-001": target},
+            native_refs={
+                "target-001": [
+                    _make_native_message_ref(
+                        event_id="target-001",
+                        adapter="mesh-1",
+                        channel="0",
+                        msg_id="dst-1",
+                    ),
+                ]
+            },
+        )
+        result = await self._replaced(
+            storage,
+            _rel(
+                target_event_id="target-001",
+                target_native_ref=same_ref,
+            ),
+        )
+        assert RELATION_SOURCE_TARGET_REF_KEY not in result.relations[0].metadata
 
 
 # ===================================================================
