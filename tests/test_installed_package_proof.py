@@ -284,12 +284,20 @@ def test_unreadable_current_wheel_schema_reports_named_failure(
     source.write_text("", encoding="utf-8")
     current = tmp_path / "docs/schemas/current"
     current.mkdir(parents=True)
-    for name in ("adapter-config.schema.json", "runtime-config.schema.json"):
+    for name in (
+        "adapter-config.schema.json",
+        "routing-config.schema.json",
+        "runtime-config.schema.json",
+    ):
         (current / name).write_bytes(b'{"marker":"A"}')
     wheel = tmp_path / "medre-test.whl"
     with ZipFile(wheel, "w") as archive:
         archive.writestr("medre/__init__.py", b"")
-        for name in ("adapter-config.schema.json", "runtime-config.schema.json"):
+        for name in (
+            "adapter-config.schema.json",
+            "routing-config.schema.json",
+            "runtime-config.schema.json",
+        ):
             archive.writestr(f"medre/_schemas/current/{name}", b'{"marker":"A"}')
     wheel.write_bytes(
         wheel.read_bytes().replace(b'{"marker":"A"}', b'{"marker":"B"}', 1)

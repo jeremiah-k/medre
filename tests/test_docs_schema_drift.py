@@ -80,32 +80,38 @@ def test_delivery_result_schema_matches_source() -> None:
 
 
 def test_route_config_schema_matches_source() -> None:
-    """routing-config.schema.json RouteConfig arm must cover all
+    """current/routing-config.schema.json RouteConfig arm must cover all
     RouteConfig dataclass fields (source → schema drift detection).
 
     This would have caught missing source_origin_label / dest_origin_label
     documentation in the schema.
+
+    Like the adapter-config drift check, source fields are compared against
+    the current schema: it carries the fields added after the 0.1.0 release
+    (e.g. typing_only). The released 0.1.0 routing schema stays protected by
+    the freeze-manifest digest tests, not by source drift.
     """
     from medre.config.routes import RouteConfig
 
-    schema = _load_json(_SCHEMAS_DIR / "routing-config.schema.json")
+    schema = _load_json(_SCHEMAS_DIR / "current" / "routing-config.schema.json")
     route_arm = next(
         (arm for arm in schema["oneOf"] if arm.get("title") == "RouteConfig"),
         None,
     )
-    assert route_arm is not None, "routing-config.schema.json missing RouteConfig arm"
+    assert route_arm is not None, "current routing schema missing RouteConfig arm"
     schema_props = set(route_arm.get("properties", {}).keys())
     source_fields = {f.name for f in dc_fields(RouteConfig)}
     missing = source_fields - schema_props
     assert not missing, (
-        f"RouteConfig fields missing from routing-config.schema.json: "
+        f"RouteConfig fields missing from current/routing-config.schema.json: "
         f"{sorted(missing)}"
     )
     # Reverse drift: schema → source. Catches phantom properties whose
     # dataclass field was removed (e.g. MeshCore channel_mapping).
     extra = schema_props - source_fields
     assert not extra, (
-        f"routing-config.schema.json properties not in RouteConfig: " f"{sorted(extra)}"
+        f"current/routing-config.schema.json properties not in RouteConfig: "
+        f"{sorted(extra)}"
     )
 
 

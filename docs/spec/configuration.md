@@ -388,7 +388,8 @@ The contract is deliberately narrow. It applies **only** to configured
 adapter identifiers:
 
 - Route IDs keep their own established contract (alphanumerics,
-  underscores, hyphens; see §3.4 and `routing-config.schema.json`).
+  underscores, hyphens; see §3.4 and `current/routing-config.schema.json`;
+  the top-level file retains the released 0.1.0 baseline).
 - Transport names are supported-kind values, not identifiers.
 - `origin_label` and other display fields remain free prose.
 - Native transport identities — Matrix MXIDs (`@user:server`) and room
@@ -583,23 +584,33 @@ language-server mappings bind the URL to the local file. Operators who
 wired mappings using the earlier `medre.dev` URLs MUST remap them to the
 repository URLs; the old namespace was never controlled by this project.
 
+The current source-tree configuration schemas live under
+`docs/schemas/current/`; the top-level configuration schemas are the released
+0.1.0 frozen baseline (see `docs/schemas/README.md`). Use the current documents
+for current source-tree configs and the frozen ones only when matching the
+released 0.1.0 contract.
+
 There are two kinds of schema, and operators MUST map them to the right
 files to avoid false editor errors:
 
-- **Full-config schema** — `docs/schemas/runtime-config.schema.json`.
-  Validates the structure of a complete runtime config file (the root
-  YAML document operators write and pass to `medre run --config`). Map
-  this to full config files like `examples/configs/*.yaml` and your own
-  `medre.yaml`.
-- **Component schemas** — `adapter-config.schema.json` and
-  `routing-config.schema.json`. These validate INDIVIDUAL adapter or
-  route objects, not full config files. Mapping them to a full config
-  produces false errors on valid configs because the root keys
-  (`runtime`, `logging`, `adapters`, `routes`, ...) are not recognized
-  at the component level. Use these only when editing a single adapter
-  table or route definition in isolation.
+- **Full-config schema** — `docs/schemas/current/runtime-config.schema.json`.
+  This validates the structure of a complete runtime config file for the
+  current source tree (including optional `retry.ceiling_sweep` and
+  `typing_only` route fields). The top-level
+  `docs/schemas/runtime-config.schema.json` is the frozen released 0.1.0
+  baseline. Map the current schema to full config files like
+  `examples/configs/*.yaml` and your own `medre.yaml`.
+- **Component schemas** — `docs/schemas/current/adapter-config.schema.json`
+  and `docs/schemas/current/routing-config.schema.json`. These validate
+  INDIVIDUAL adapter or route objects for the current source tree; the
+  top-level `adapter-config.schema.json` and `routing-config.schema.json`
+  retain the released 0.1.0 baseline. Mapping component schemas to a full
+  config produces false errors on valid configs because the root keys
+  (`runtime`, `logging`, `adapters`, `routes`, ...) are not recognized at
+  the component level. Use these only when editing a single adapter table or
+  route definition in isolation.
 
-The standalone `adapter-config.schema.json` is an untagged `anyOf` of adapter
+The standalone current `adapter-config.schema.json` is an untagged `anyOf` of adapter
 config shapes. Several adapters intentionally share fields such as `adapter_id`
 and `relay_prefix`, so an exclusive `oneOf` would reject legitimate shapes.
 The enclosing `adapters.<transport>.<instance>` runtime configuration selects
@@ -614,11 +625,12 @@ validated by `medre config check`, using adapter-owned models and validators.
 Static schemas describe structure rather than snapshotting installed packages.
 
 For a full config file, point the YAML language server at
-`runtime-config.schema.json`. A `# yaml-language-server: $schema=`
-comment at the top of the file works for ad-hoc edits:
+`docs/schemas/current/runtime-config.schema.json`. A
+`# yaml-language-server: $schema=` comment at the top of the file works for
+ad-hoc edits:
 
 ```yaml
-# yaml-language-server: $schema=../../docs/schemas/runtime-config.schema.json
+# yaml-language-server: $schema=../../docs/schemas/current/runtime-config.schema.json
 runtime:
   name: my-bridge
 # ...
@@ -630,7 +642,7 @@ file under your project is covered:
 ```json
 {
   "yaml.schemas": {
-    "docs/schemas/runtime-config.schema.json": [
+    "docs/schemas/current/runtime-config.schema.json": [
       "examples/configs/*.yaml",
       "medre.yaml",
       "*.yaml"
