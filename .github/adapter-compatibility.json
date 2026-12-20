@@ -52,7 +52,7 @@
   {
     "transport": "simplexchat",
     "repository": "jeremiah-k/medre-adapter-simplexchat",
-    "ref": "3cc45de824ac6386fca17e42ee00fc38d390b9c1",
+    "ref": "fa78e414c1e7205daa55c2cd674c9a43ff5af1f5",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-simplexchat"
@@ -76,7 +76,7 @@
   {
     "transport": "bitchat",
     "repository": "jeremiah-k/medre-adapter-bitchat",
-    "ref": "ac5708323f72b25168d0c1fc8dc79eb845e84ff5",
+    "ref": "ff6c0eeea63e8d181a6ecd66fe441a7d8060812e",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-bitchat"
