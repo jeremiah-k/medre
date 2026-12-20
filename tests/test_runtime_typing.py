@@ -442,23 +442,66 @@ def test_same_adapter_typing_only_grant_is_content_inert():
 
 
 async def test_bidirectional_same_adapter_pair_targets_only_the_other_room():
-    """A signal from either room reaches exactly the opposite room, never itself."""
-    port = Port()
+    """A signal from either room reaches exactly the opposite room, never itself.
+
+    Each direction runs on its own relay and port, so one leg's emissions
+    cannot hide inside the other's: every update each isolated relay emits
+    must target exactly the opposite room, and shutdown must leave that
+    room's final observed state at typing=False.
+    """
     legs = _same_adapter_legs()
-    relay = TypingRelay(Router([leg.route for leg in legs]), {"medre": port})
+    for source_room, target_room, leg in (
+        ("room-a", "room-b", legs[0]),
+        ("room-b", "room-a", legs[1]),
+    ):
+        port = Port()
+        relay = TypingRelay(Router([leg.route]), {"medre": port})
+        relay.start(frozenset({"medre"}))
+        try:
+            assert await relay.publisher("medre")(
+                TypingActivity(source_room, "alice", True)
+            )
+            assert await wait_until(
+                lambda port=port, target_room=target_room: any(
+                    update.typing and update.target.channel_id == target_room
+                    for update in port.updates
+                )
+            )
+            assert all(
+                update.target.channel_id == target_room for update in port.updates
+            )
+        finally:
+            await relay.stop()
+        assert port.updates
+        assert not port.updates[-1].typing
+
+
+async def test_shutdown_sends_the_final_stop_to_every_active_room():
+    """With two rooms active, each room's final update is its stop."""
+    port = Port()
+    relay = TypingRelay(
+        Router([leg.route for leg in _same_adapter_legs()]), {"medre": port}
+    )
     relay.start(frozenset({"medre"}))
     try:
         assert await relay.publisher("medre")(TypingActivity("room-a", "alice", True))
-        assert await wait_until(lambda: bool(port.updates))
-        assert port.updates[-1].target.channel_id == "room-b"
+        assert await wait_until(
+            lambda: any(
+                u.typing and u.target.channel_id == "room-b" for u in port.updates
+            )
+        )
         assert await relay.publisher("medre")(TypingActivity("room-b", "bob", True))
         assert await wait_until(
-            lambda: any(u.target.channel_id == "room-a" for u in port.updates)
+            lambda: any(
+                u.typing and u.target.channel_id == "room-a" for u in port.updates
+            )
         )
-        assert not any(u.target.channel_id == "room-a" for u in port.updates[:1])
     finally:
         await relay.stop()
-    assert not port.updates[-1].typing
+    for room in ("room-a", "room-b"):
+        room_updates = [u for u in port.updates if u.target.channel_id == room]
+        assert room_updates, f"shutdown never cleared {room}"
+        assert not room_updates[-1].typing
 
 
 def test_content_loop_diagnostics_skip_typing_only_routes():
@@ -478,7 +521,6 @@ def test_runtime_route_builder_registers_the_same_adapter_typing_grant():
     the route the parser admits at its only exemption reaches runtime
     registration intact.
     """
-    from medre.config.route_expansion import expand_route_configs
     from medre.config.routes import RouteConfigSet
     from medre.core.routing.router import find_route_conflicts
     from medre.runtime.route_engine import build_runtime_routes, check_route_loops
