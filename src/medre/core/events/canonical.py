@@ -157,6 +157,16 @@ class RelationTargetFact(msgspec.Struct, frozen=True):
     )
 
 
+#: ``EventRelation.metadata`` key under which per-target enrichment preserves
+#: a relation's own (source-attested) ``target_native_ref`` when it must be
+#: destination-scoped for native rendering.  Bridge-context hint export reads
+#: this key so a cross-adapter relation hint keeps naming the target in the
+#: platform where the relation was minted (e.g. the Meshtastic packet a reply
+#: addresses) instead of the destination's replaced ref.  The stored value is
+#: a plain ``NativeRef``-shaped dict; core never synthesizes a ref into it.
+RELATION_SOURCE_TARGET_REF_KEY = "source_target_native_ref"
+
+
 class EventRelation(msgspec.Struct, frozen=True):
     """A typed link from one event to another.
 

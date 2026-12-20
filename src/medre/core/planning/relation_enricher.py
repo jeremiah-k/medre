@@ -35,6 +35,7 @@ from typing import Awaitable, Callable, Mapping, Protocol, cast
 import msgspec
 
 from medre.core.events.canonical import (
+    RELATION_SOURCE_TARGET_REF_KEY,
     CanonicalEvent,
     EventRelation,
     NativeMessageRef,
@@ -350,17 +351,40 @@ class RelationEnricher:
                             native_message_id=matching.native_message_id,
                             native_thread_id=matching.native_thread_id,
                         )
+                        new_meta = (
+                            dict(current_rel.metadata) if current_rel.metadata else {}
+                        )
+                        # Preserve the relation's own source-attested ref before
+                        # it is destination-scoped away.  Native rendering and
+                        # binding must read the destination ref, but the
+                        # bridge-context hint surface must keep naming the
+                        # target in the platform where the relation was minted
+                        # (e.g. the radio packet a reply addresses).  The first
+                        # preserved ref wins across repeated enrichments.
+                        prior_ref = current_rel.target_native_ref
+                        if (
+                            prior_ref is not None
+                            and RELATION_SOURCE_TARGET_REF_KEY not in new_meta
+                            and (
+                                prior_ref.adapter != enriched_native_ref.adapter
+                                or prior_ref.native_channel_id
+                                != enriched_native_ref.native_channel_id
+                                or prior_ref.native_message_id
+                                != enriched_native_ref.native_message_id
+                                or prior_ref.native_thread_id
+                                != enriched_native_ref.native_thread_id
+                            )
+                        ):
+                            new_meta[RELATION_SOURCE_TARGET_REF_KEY] = (
+                                msgspec.to_builtins(prior_ref)
+                            )
                         current_rel = EventRelation(
                             relation_type=current_rel.relation_type,
                             target_event_id=target_event_id,
                             target_native_ref=enriched_native_ref,
                             key=current_rel.key,
                             fallback_text=current_rel.fallback_text,
-                            metadata=(
-                                dict(current_rel.metadata)
-                                if current_rel.metadata
-                                else {}
-                            ),
+                            metadata=new_meta,
                         )
                         native_ref_changed = True
 

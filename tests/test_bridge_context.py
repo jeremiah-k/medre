@@ -8,6 +8,7 @@ import pytest
 from jsonschema import Draft202012Validator
 
 from medre.core.events import CanonicalEvent, EventMetadata, EventRelation, NativeRef
+from medre.core.events.canonical import RELATION_SOURCE_TARGET_REF_KEY
 from medre.core.rendering.attribution import RelayAttribution
 from medre.core.rendering.bridge_context import (
     build_bridge_context,
@@ -223,6 +224,114 @@ def test_canonical_reaction_context_is_transport_neutral(transport: str) -> None
     )
     Draft202012Validator(schema).validate(context)
     assert normalize_bridge_context(context) == context
+
+
+def _enriched_with_preserved_ref(relation_type: str, key: str | None) -> CanonicalEvent:
+    """A radio-sourced event whose relation was destination-scoped by
+    per-target enrichment: the relation now carries the destination ref,
+    and the enrichment metadata preserves the source-attested radio ref."""
+    from msgspec.structs import replace
+
+    destination_scoped = replace(
+        event().relations[0],
+        relation_type=relation_type,  # type: ignore[arg-type]
+        key=key,
+        target_native_ref=NativeRef(
+            adapter="matrix",
+            native_channel_id="!room:example.org",
+            native_message_id="$dstMxEvent",
+        ),
+        metadata={
+            RELATION_SOURCE_TARGET_REF_KEY: {
+                "adapter": "radio-east",
+                "native_channel_id": "0",
+                "native_message_id": "3264778768",
+                "native_thread_id": None,
+            }
+        },
+    )
+    return replace(event(), relations=(destination_scoped,))
+
+
+def test_reply_hint_keeps_radio_native_target_after_destination_scoping():
+    """The hint names the addressed packet, never the event's own source ref
+    and never the destination-scoped replacement."""
+    context = build_bridge_context(_enriched_with_preserved_ref("reply", None))
+    assert context is not None
+    hint = context["relations"][0]
+    assert hint["target_native_ref"]["adapter"] == "radio-east"
+    assert hint["target_native_ref"]["native_message_id"] == "3264778768"
+    # The envelope's source ref (this reply's own packet) is distinct from
+    # the hint target and is not silently emitted as the target.
+    assert context["source"]["native_ref"]["native_message_id"] == "native-original"
+    assert (
+        hint["target_native_ref"]["native_message_id"]
+        != context["source"]["native_ref"]["native_message_id"]
+    )
+    schema = json.loads(
+        (
+            Path(__file__).parents[1] / "docs/schemas/bridge-context.schema.json"
+        ).read_text()
+    )
+    Draft202012Validator(schema).validate(context)
+    assert normalize_bridge_context(context) == context
+
+
+def test_reaction_hint_keeps_radio_native_target_and_key():
+    """A destination-scoped reaction still exports its exact key and the
+    radio-native packet it addresses."""
+    context = build_bridge_context(
+        _enriched_with_preserved_ref("reaction", "\U0001f984")
+    )
+    assert context is not None
+    hint = context["relations"][0]
+    assert hint["key"] == "\U0001f984"
+    assert hint["target_native_ref"]["native_message_id"] == "3264778768"
+
+
+def test_unresolved_relation_hint_exports_attested_ref_without_synthesis():
+    """An unresolved relation keeps its own attested ref as the hint; core
+    never invents a target id."""
+    source = event()
+    relation = EventRelation(
+        relation_type="reply",
+        key=None,
+        fallback_text=None,
+        target_event_id=None,
+        target_native_ref=NativeRef(
+            adapter="radio-east",
+            native_channel_id="0",
+            native_message_id="3264778768",
+        ),
+    )
+    from msgspec.structs import replace
+
+    context = build_bridge_context(replace(source, relations=(relation,)))
+    assert context is not None
+    hint = context["relations"][0]
+    assert hint["target_event_id"] is None
+    assert hint["target_native_ref"]["native_message_id"] == "3264778768"
+
+
+def test_invalid_preserved_ref_falls_back_without_dropping_context():
+    """A structurally invalid preserved value degrades to the relation's own
+    ref; the whole context is never dropped because of it."""
+    from msgspec.structs import replace
+
+    degraded = replace(
+        _enriched_with_preserved_ref("reply", None),
+        relations=(
+            replace(
+                _enriched_with_preserved_ref("reply", None).relations[0],
+                metadata={RELATION_SOURCE_TARGET_REF_KEY: {"adapter": ""}},
+            ),
+        ),
+    )
+    context = build_bridge_context(degraded)
+    assert context is not None
+    hint = context["relations"][0]
+    # Falls back to the relation's own (destination-scoped) ref.
+    assert hint["target_native_ref"]["native_message_id"] == "$dstMxEvent"
 
 
 @pytest.mark.parametrize(
