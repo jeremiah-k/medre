@@ -388,6 +388,7 @@ def _verify_wheel_package_files(wheel: Path) -> None:
             names = set(archive.namelist())
             for filename in (
                 "adapter-config.schema.json",
+                "routing-config.schema.json",
                 "runtime-config.schema.json",
             ):
                 path = f"current/{filename}"

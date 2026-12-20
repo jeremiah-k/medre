@@ -315,6 +315,7 @@ def _expand_standard_route(
             enabled=rc.enabled,
             policy=route_policy,
             forward_typing=rc.forward_typing,
+            typing_only=rc.typing_only,
         )
         routes.append(route)
 
@@ -423,6 +424,7 @@ def _expand_context_map_route(rc: RouteConfig) -> list[ExpandedRouteLeg]:
                         enabled=rc.enabled,
                         policy=route_policy,
                         forward_typing=rc.forward_typing,
+                        typing_only=rc.typing_only,
                     ),
                     config_route_id=rc.route_id,
                     direction=_DIRECTION_FORWARD,
@@ -450,6 +452,7 @@ def _expand_context_map_route(rc: RouteConfig) -> list[ExpandedRouteLeg]:
                         enabled=rc.enabled,
                         policy=route_policy,
                         forward_typing=rc.forward_typing,
+                        typing_only=rc.typing_only,
                     ),
                     config_route_id=rc.route_id,
                     direction=_DIRECTION_REVERSE,

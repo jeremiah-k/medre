@@ -343,3 +343,73 @@ async def test_obsolete_clear_cannot_promote_an_untracked_positive():
     assert target.updates[-1].typing
     await relay.stop()
     assert not target.updates[-1].typing
+
+
+def _same_adapter_legs():
+    """Expand the operator-authorized room-to-room grant on one adapter."""
+    return expand_route_config(
+        RouteConfig.from_dict(
+            "typing_bridge",
+            dict(
+                source_adapters=["medre"],
+                dest_adapters=["medre"],
+                source_room="room-a",
+                dest_channel="room-b",
+                directionality="bidirectional",
+                forward_typing=True,
+                typing_only=True,
+            ),
+        )
+    )
+
+
+class _ContentEvent:
+    """Minimal canonical-event shape the router matcher reads."""
+
+    def __init__(self, adapter, kind="message.created", channel=None):
+        self.source_adapter = adapter
+        self.event_kind = kind
+        self.source_channel_id = channel
+
+
+def test_same_adapter_typing_only_grant_is_content_inert():
+    """The exempted self-route carries typing only and matches no canonical event."""
+    legs = _same_adapter_legs()
+    assert len(legs) == 2
+    assert all(leg.route.forward_typing and leg.route.typing_only for leg in legs)
+    router = Router([leg.route for leg in legs])
+    assert router.match(_ContentEvent("medre", channel="room-a")) == []
+    assert router.match(_ContentEvent("medre", channel="room-b")) == []
+    forward_ids = [leg.route.id for leg in legs if leg.route.source.channel == "room-a"]
+    assert router.typing_routes("medre", "room-a") and all(
+        grant.id in forward_ids for grant in router.typing_routes("medre", "room-a")
+    )
+    assert router.typing_routes("medre", "room-b")
+
+
+async def test_bidirectional_same_adapter_pair_targets_only_the_other_room():
+    """A signal from either room reaches exactly the opposite room, never itself."""
+    port = Port()
+    legs = _same_adapter_legs()
+    relay = TypingRelay(Router([leg.route for leg in legs]), {"medre": port})
+    relay.start(frozenset({"medre"}))
+    try:
+        assert await relay.publisher("medre")(TypingActivity("room-a", "alice", True))
+        assert await wait_until(lambda: bool(port.updates))
+        assert port.updates[-1].target.channel_id == "room-b"
+        assert await relay.publisher("medre")(TypingActivity("room-b", "bob", True))
+        assert await wait_until(
+            lambda: any(u.target.channel_id == "room-a" for u in port.updates)
+        )
+        assert not any(u.target.channel_id == "room-a" for u in port.updates[:1])
+    finally:
+        await relay.stop()
+    assert not port.updates[-1].typing
+
+
+def test_content_loop_diagnostics_skip_typing_only_routes():
+    """The exempted self-route contributes no content-loop edge."""
+    from medre.runtime.route_engine import check_route_loops
+
+    legs = _same_adapter_legs()
+    assert check_route_loops([leg.route for leg in legs]) == []

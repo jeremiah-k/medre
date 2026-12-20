@@ -63,6 +63,7 @@ def test_current_runtime_schema_adds_the_optional_ceiling_sweep() -> None:
         CEILING_SWEEP_MAX_LIMIT,
         CeilingSweepConfig,
     )
+    from medre.config.routes import RouteConfig
 
     current = json.loads(
         (_SCHEMAS_DIR / "current" / _SCHEMA_PATH.name).read_text(encoding="utf-8")
@@ -119,6 +120,21 @@ def test_current_runtime_schema_adds_the_optional_ceiling_sweep() -> None:
     logging_props["format"].pop("enum")
     logging_props["format"]["pattern"] = "^(?:[tT][eE][xX][tT]|[jJ][sS][oO][nN])$"
     logging_props["overrides"]["propertyNames"] = {"minLength": 1}
+
+    # typing_only joined the RouteEntry surface after the 0.1.0 release: the
+    # current document carries it and the released root schema stays unchanged.
+    typing_only = current["$defs"]["RouteEntry"]["properties"]["typing_only"]
+    assert typing_only == {
+        "type": "boolean",
+        "default": RouteConfig.__dataclass_fields__["typing_only"].default,
+        "description": (
+            "Content-free typing grant: the route never matches canonical"
+            " events, never joins exclusive-overlap validation, and is the only"
+            " form allowed to name the same adapter on both sides (distinct"
+            " source and destination channels required)."
+        ),
+    }
+    expected["$defs"]["RouteEntry"]["properties"]["typing_only"] = typing_only
 
     context_map = expected["$defs"]["RouteEntry"]["allOf"][0]["then"]["anyOf"][1][
         "properties"

@@ -113,8 +113,16 @@ def find_route_conflicts(routes: Iterable[Route]) -> list[tuple[str, str]]:
     when two enabled routes both declare ``ownership="exclusive"`` and their
     source specifications can match the same canonical event.
     """
+    # ``typing_only`` routes match no canonical events, so their source match
+    # domain is empty and they cannot conflict with any exclusive route.
     exclusive = sorted(
-        (route for route in routes if route.enabled and route.ownership == "exclusive"),
+        (
+            route
+            for route in routes
+            if route.enabled
+            and route.ownership == "exclusive"
+            and not route.typing_only
+        ),
         key=lambda route: route.id,
     )
     conflicts: list[tuple[str, str]] = []
@@ -240,7 +248,12 @@ class Router:
             for route in self._routes.values()
             if route.enabled and _source_matches(route.source, event)
         ]
-        return sorted(matched, key=lambda route: (route.priority, route.id))
+        # ``typing_only`` routes carry no content authority: they never match
+        # canonical events and surface only through ``typing_routes``.
+        return sorted(
+            (route for route in matched if not route.typing_only),
+            key=lambda route: (route.priority, route.id),
+        )
 
     def resolve_targets(
         self,
