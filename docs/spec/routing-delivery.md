@@ -117,6 +117,7 @@ class Route:
     enabled: bool = True
     policy: RoutePolicy | None = None
     forward_typing: bool = False
+    typing_only: bool = False
 ```
 
 - `id` MUST be unique across the expanded runtime route set. Duplicate expanded IDs are a startup/preflight error.
@@ -126,6 +127,7 @@ class Route:
 - `ownership` is `"shared"` by default. Shared routes MAY overlap. Two enabled `"exclusive"` routes MUST NOT have source specifications that can match the same canonical event; offline planning and runtime startup reject such overlap before transport I/O.
 - `enabled: false` means the route never matches and does not participate in exclusive-overlap validation.
 - `forward_typing` defaults to false and grants only explicitly scoped [transient activity](transient-typing.md), independently of canonical event-kind filters.
+- `typing_only` defaults to false and strips the route of content authority: a typing-only route never matches canonical events, never participates in exclusive-overlap validation, and contributes no content-loop edge. It requires `forward_typing: true` and concrete distinct source/destination channels, and rejects `context_map`. Because it carries no content, it is the only route form allowed to name the same adapter on both sides — an operator-authorized room-to-room typing relay on one transport. Its loop safety is the adapters' own relay-user echo suppression ([transient typing §4](transient-typing.md)), the same mechanism already load-bearing for cross-adapter bidirectional typing grants.
 - `policy` is the compiled static route allowlist. MEDRE does not currently expose a separate generic route `filters` mapping.
 
 ### 2.6 Configuration Representation
@@ -1463,7 +1465,7 @@ When the runtime loads route configuration:
 
 1. Config route IDs MUST be unique, and expansion MUST produce unique runtime route IDs.
 2. Every enabled route's `source_adapters` and `dest_adapters` references MUST resolve to an adapter ID in the assembled runtime configuration.
-3. Both adapter sides MUST be non-empty and MUST NOT overlap within a single config route.
+3. Both adapter sides MUST be non-empty and MUST NOT overlap within a single config route. The sole exception is a `typing_only` route, which carries no content authority (it matches no canonical events) and MAY overlap adapters when its concrete source and destination channels differ.
 4. `BridgePolicy.allowed_event_types` MAY be empty; empty compiles to an empty `RouteSource.event_kinds` tuple and therefore means "match any event kind". A non-empty tuple restricts source matching to those event kinds.
 5. Every expanded runtime route MUST have at least one target.
 6. `channel` and `destination` on the same `RouteTarget` MUST NOT both be set when `destination.kind` is `"channel"` or `"matrix_room"`.

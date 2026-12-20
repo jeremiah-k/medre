@@ -1046,6 +1046,7 @@ _ROUTE_KNOWN_FIELDS: frozenset[str] = frozenset(
         "priority",
         "ownership",
         "forward_typing",
+        "typing_only",
         "enabled",
         "source_channel",
         "dest_channel",
@@ -1121,6 +1122,17 @@ class RouteConfig:
     forward_typing:
         Explicitly permit transient typing on concrete channel mappings.
         Defaults to False; static sender/channel allowlists still apply.
+    typing_only:
+        Strip this route of content authority: the route exists solely as
+        a typing grant and never matches canonical events, never joins
+        exclusive-overlap validation, and never enters content loop
+        diagnostics.  Requires ``forward_typing`` (the grant it scopes)
+        and concrete distinct source/destination channels; rejects
+        ``context_map``.  This is also the only form permitted to name
+        the same adapter on both sides — an operator-authorized
+        room-to-room typing relay on one transport — because a
+        content-capable self-route remains rejected unconditionally.
+        Defaults to False.
     source_origin_label:
         Optional source-side human-readable label used for the forward
         leg of this route (source→dest).  When set, it is threaded into
@@ -1154,6 +1166,7 @@ class RouteConfig:
     dest_origin_label: str | None = None
     ownership: str = "shared"
     forward_typing: bool = False
+    typing_only: bool = False
 
     def __post_init__(self) -> None:
         """Normalize enum-typed fields and the ``context_map`` shape.
@@ -1171,6 +1184,10 @@ class RouteConfig:
         if type(self.forward_typing) is not bool:
             raise ConfigValidationError(
                 "forward_typing must be a boolean", section_path=section
+            )
+        if type(self.typing_only) is not bool:
+            raise ConfigValidationError(
+                "typing_only must be a boolean", section_path=section
             )
         _validate_route_id(self.route_id, section_path=section)
         if type(self.enabled) is not bool:
@@ -1262,6 +1279,28 @@ class RouteConfig:
                     "forward_typing requires concrete source and destination channels",
                     section_path=section,
                 )
+        if self.typing_only:
+            if not self.forward_typing:
+                raise ConfigValidationError(
+                    "typing_only requires forward_typing: a content-free route "
+                    "must still name the typing grant it carries",
+                    section_path=section,
+                )
+            if self.context_map is not None:
+                raise ConfigValidationError(
+                    "typing_only rejects context_map: mapped legs would need "
+                    "per-leg channel-distinctness validation that a concrete "
+                    "channel pair expresses directly",
+                    section_path=section,
+                )
+            if set(self.source_adapters) & set(self.dest_adapters):
+                if self.source_channel == self.dest_channel:
+                    raise ConfigValidationError(
+                        f"Route {self.route_id!r}: a same-adapter typing_only "
+                        f"route must name distinct source and destination "
+                        f"channels, got {self.source_channel!r} on both sides",
+                        section_path=section,
+                    )
 
     @classmethod
     def from_dict(cls, route_id: str, data: dict[str, Any]) -> Self:
@@ -1570,6 +1609,7 @@ class RouteConfig:
             )
 
         forward_typing = data.pop("forward_typing", False)
+        typing_only = data.pop("typing_only", False)
 
         # --- unknown key rejection ---
         # After every known field has been popped, any remaining keys are
@@ -1594,10 +1634,17 @@ class RouteConfig:
             raise ConfigValidationError(msg, section_path=section_path)
 
         # --- self-route check ---
+        # A content-capable route must not bridge an adapter to itself: the
+        # runtime would hand the adapter its own traffic back (echo, and a
+        # direct content loop under bidirectionality).  A ``typing_only``
+        # route carries no content authority at all — ``Router.match``
+        # excludes it — so its overlap is a deliberate room-to-room typing
+        # relay on one transport; ``__post_init__`` still requires distinct
+        # source/destination channels for that form.
         sources_set = set(source_adapters)
         dests_set = set(dest_adapters)
         overlap = sources_set & dests_set
-        if overlap:
+        if overlap and not typing_only:
             raise ConfigValidationError(
                 f"Route {route_id!r}: source and destination adapters overlap: "
                 f"{sorted(overlap)}. A route must not bridge an adapter "
@@ -1625,6 +1672,7 @@ class RouteConfig:
             priority=priority,
             ownership=ownership,
             forward_typing=forward_typing,
+            typing_only=typing_only,
             enabled=enabled,
             source_channel=source_channel,
             dest_channel=dest_channel,
