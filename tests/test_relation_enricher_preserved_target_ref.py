@@ -23,9 +23,7 @@ from medre.core.events.canonical import (
     CanonicalEvent,
     EventRelation,
     NativeMessageRef,
-    NativeRef,
 )
-from medre.core.events.metadata import EventMetadata
 from medre.core.planning.relation_enricher import RelationEnricher
 from tests.helpers.content_reads import CannedContentReads, inspection_rows
 from tests.helpers.relation_events import (
@@ -85,9 +83,7 @@ def _storage_with_radio_and_destination_target() -> PreservedRefStorage:
     )
 
 
-async def _enriched(
-    storage: Any, relation: EventRelation
-) -> CanonicalEvent:
+async def _enriched(storage: Any, relation: EventRelation) -> CanonicalEvent:
     enricher = RelationEnricher(
         storage=storage, logger=logging.getLogger("test.preserved_ref")
     )
@@ -241,7 +237,4 @@ async def test_reply_and_reaction_relations_preserve_the_packet_ref(
     rel = result.relations[0]
     assert rel.relation_type == expected_relation
     assert rel.target_native_ref.native_message_id == "dst-1"
-    assert (
-        rel.metadata[RELATION_SOURCE_TARGET_REF_KEY]["native_message_id"]
-        == "pkt-42"
-    )
+    assert rel.metadata[RELATION_SOURCE_TARGET_REF_KEY]["native_message_id"] == "pkt-42"
