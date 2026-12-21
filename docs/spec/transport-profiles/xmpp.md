@@ -123,9 +123,12 @@ evidence requirements that apply to every MEDRE deployment of the XMPP adapter.
 - Every admitted event MUST be a live `jabber:client` message stanza with a
   `type` of `chat`, `normal`, or `groupchat` that carries one readable text
   body or exactly one bounded out-of-band HTTP(S) file reference. Error and
-  headline stanzas, bodies carrying child elements, and ambiguous or
-  malformed references MUST NOT be admitted; a file reference's caption
-  body, when present, is never relayed as text.
+  headline stanzas MUST NOT be admitted. The body-child-element restriction
+  applies to text stanzas: a text stanza whose body carries child elements
+  MUST NOT be admitted, while an out-of-band file reference stanza needs no
+  body at all — the reference decides the event and any stanza body is
+  dropped. Ambiguous or malformed references MUST NOT be admitted; a file
+  reference's caption body, when present, is never relayed as text.
 - A groupchat sender MUST be an occupant of a configured room: its bare JID
   MUST equal a configured room JID and its nickname MUST be non-empty and
   different from the adapter's own nickname. A direct sender's bare JID MUST
