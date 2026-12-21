@@ -111,6 +111,21 @@ def test_current_schema_contains_only_reviewed_changes():
         expected_arm = next(x for x in expected["anyOf"] if x["title"] == title)
         assert expected_arm["description"] != description
         expected_arm["description"] = description
+    # One reviewed current-only field: the pinned XMPP adapter declares
+    # allowed_attachment_hosts for its attachment leg; the field object
+    # mirrors the adapter's own exported config schema verbatim, and the
+    # frozen baseline keeps the pre-attachment XMPP arm unchanged.
+    xmpp_arm = next(x for x in expected["anyOf"] if x["title"] == "XMPPConfig")
+    assert "allowed_attachment_hosts" not in xmpp_arm["properties"]
+    xmpp_arm["properties"]["allowed_attachment_hosts"] = {
+        "type": "array",
+        "items": {"type": "string"},
+        "default": [],
+        "description": (
+            "Exact lowercase hosts allowed to serve inbound attachment"
+            " references; empty keeps public hosts only."
+        ),
+    }
     # Description-only rewordings of copied frozen fields: the matrix and
     # meshtastic renderers compose the default relay prefix from the
     # shared origin-code variables, while the frozen baseline text names
@@ -743,6 +758,33 @@ def test_current_schema_rejects_invalid_drain_values(window):
             "startup_packet_drain_seconds": window,
         }
     )
+
+
+@pytest.mark.parametrize(
+    "hosts",
+    [
+        [],
+        ["upload.example.org"],
+        ["files.example.net", "media.example.org"],
+    ],
+)
+def test_current_schema_accepts_xmpp_attachment_hosts_without_changing_baseline(hosts):
+    config = {"adapter_id": "xmpp-bridge"}
+    assert Draft202012Validator(schema()).is_valid(config)
+    assert Draft202012Validator(schema(True)).is_valid(config)
+    config["allowed_attachment_hosts"] = hosts
+    assert not Draft202012Validator(schema()).is_valid(config)
+    assert Draft202012Validator(schema(True)).is_valid(config)
+
+
+def test_current_schema_xmpp_attachment_hosts_default_matches_provider():
+    from medre.adapters.xmpp.config import XMPPConfig
+
+    released_arm = next(x for x in schema()["anyOf"] if x["title"] == "XMPPConfig")
+    current_arm = next(x for x in schema(True)["anyOf"] if x["title"] == "XMPPConfig")
+    assert "allowed_attachment_hosts" not in released_arm["properties"]
+    assert current_arm["properties"]["allowed_attachment_hosts"]["default"] == []
+    assert XMPPConfig(adapter_id="relay").allowed_attachment_hosts == ()
 
 
 @pytest.mark.parametrize(
