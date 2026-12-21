@@ -47,6 +47,7 @@ from medre.core.contracts.adapter import (
     AdapterPermanentError,
 )
 from medre.core.rendering.renderer import RenderingResult
+from medre.core.supervision.diagnostic_contract import PENDING_DELIVERY_COUNT
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -591,27 +592,29 @@ async def test_meshcore_deliver_empty_payload_returns_result():
 async def test_lxmf_deliver_empty_payload_rejected_without_recording():
     """LxmfAdapter: deliver with no content and no title is rejected, records nothing.
 
-    FakeLxmfAdapter mirrors the native empty-payload guard in
-    LxmfAdapter.deliver(): a payload carrying neither content nor title
-    raises AdapterPermanentError and must not append a delivered payload
-    or record a client send.
+    The empty-payload guard in LxmfAdapter.deliver() raises
+    AdapterPermanentError before the session send, so the built-in fake
+    session must end with no pending outbound delivery.
     """
-    adapter = FakeLxmfAdapter()
+    config = LxmfConfig(adapter_id=_unique_id("lx"), connection_type="fake")
+    adapter = LxmfAdapter(config)
     ctx = _make_context(adapter_id=adapter.adapter_id)
     await adapter.start(ctx)
-
-    with pytest.raises(AdapterPermanentError, match="empty title/content"):
-        await adapter.deliver(
-            _make_rendering_result(
-                adapter_id=adapter.adapter_id,
-                payload={"destination_hash": "ab" * 16},
+    try:
+        with pytest.raises(AdapterPermanentError, match="empty title/content"):
+            await adapter.deliver(
+                _make_rendering_result(
+                    adapter_id=adapter.adapter_id,
+                    payload={"destination_hash": "ab" * 16},
+                )
             )
-        )
 
-    assert adapter.delivered_payloads == []
-    assert adapter.fake_client.sent_count == 0
-
-    await adapter.stop()
+        session_diag = adapter.diagnostics()["session"]
+        assert (
+            session_diag[PENDING_DELIVERY_COUNT] == 0
+        ), "LXMF: rejected empty payload must not be recorded for delivery"
+    finally:
+        await adapter.stop()
 
 
 # ---------------------------------------------------------------------------
