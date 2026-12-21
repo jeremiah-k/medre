@@ -20,6 +20,13 @@ import asyncio
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+
+pytest.importorskip(
+    "medre.adapters.fakes.meshcore",
+    reason="requires the medre-adapter-meshcore distribution",
+)
+
 from medre.adapters.lxmf.session import (
     LxmfDeliveryState,
     LxmfSession,

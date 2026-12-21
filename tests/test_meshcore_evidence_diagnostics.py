@@ -19,6 +19,13 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pytest
+
+pytest.importorskip(
+    "medre.adapters.fakes.meshcore",
+    reason="requires the medre-adapter-meshcore distribution",
+)
+
 from medre.runtime.evidence._bundle import collect_evidence_bundle
 from tests.helpers.native_metadata import meshcore_native_data
 

@@ -25,10 +25,18 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
+import pytest
+
+pytest.importorskip(
+    "medre.adapters.fakes.meshcore",
+    reason="requires the medre-adapter-meshcore distribution",
+)
+
 from medre.adapters.fakes.lxmf import FakeLxmfAdapter
 from medre.adapters.fakes.matrix import FakeMatrixAdapter
 from medre.adapters.fakes.meshcore import FakeMeshCoreAdapter
 from medre.adapters.fakes.meshtastic import FakeMeshtasticAdapter
+from medre.adapters.lxmf.renderer import LxmfRenderer
 from medre.config.adapters.lxmf import LxmfConfig
 from medre.config.adapters.meshcore import MeshCoreConfig
 from medre.config.adapters.meshtastic import MeshtasticConfig
@@ -142,6 +150,7 @@ async def _build(storage: SQLiteStorage) -> _S:
     )
 
     rp = RenderingPipeline()
+    rp.register(LxmfRenderer(), priority=40)
     rp.register(TextRenderer(), priority=100)
     acct = RuntimeAccounting()
     rstats = RouteStats()
@@ -407,6 +416,7 @@ async def _run_batch(
     )
 
     rp = RenderingPipeline()
+    rp.register(LxmfRenderer(), priority=40)
     rp.register(TextRenderer(), priority=100)
     acct = RuntimeAccounting()
     rstats = RouteStats()
