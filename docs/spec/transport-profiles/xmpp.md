@@ -69,7 +69,7 @@ Machine-readable capability declaration: [`xmpp-capabilities.json`](xmpp-capabil
 | reactions           | `"unsupported"`                                                                            |
 | edits               | `"unsupported"`                                                                            |
 | deletes             | `"unsupported"`                                                                            |
-| attachments         | `False`                                                                                    |
+| attachments         | `True`                                                                                     |
 | metadata_fields     | `True`                                                                                     |
 | store_and_forward   | `False`                                                                                    |
 | direct_messages     | `True`                                                                                     |
@@ -99,9 +99,19 @@ XEP-0085 chat states are treated as ephemeral activity rather than durable messa
 Typing forwarding is explicitly opt-in through the bounded [transient activity
 contract](../transient-typing.md), with negotiated direct peers and configured rooms. It
 does not confer full presence or delivery evidence. The adapter does not forward read
-receipts, attachments, OMEMO content, native edits or deletes, archives, or puppeting;
+receipts, OMEMO content, native edits or deletes, archives, or puppeting;
 each of those requires its own negotiation, expiry, evidence and ownership decisions and
 is out of scope for the text bridge.
+
+Attachments ride bounded HTTP(S) transfers only. Inbound media is one
+XEP-0066 out-of-band reference whose bytes fetch under the runtime
+attachment budgets
+([configuration.md §2.6](../configuration.md#26-attachmentconfig),
+[event-model.md §5.5](../event-model.md#55-messagefile-attachment-descriptor)),
+and outbound retained bytes upload through the XEP-0363 HTTP upload service
+with the URL referenced out of band — recipient retrieval stays unconfirmed.
+The URL is the only XMPP-visible handle, so the server's storage limits stay
+outside MEDRE's transfer budgets.
 
 ## Contract floor
 
@@ -112,8 +122,10 @@ evidence requirements that apply to every MEDRE deployment of the XMPP adapter.
 
 - Every admitted event MUST be a live `jabber:client` message stanza with a
   `type` of `chat`, `normal`, or `groupchat` that carries one readable text
-  body. Error and headline stanzas, and bodies carrying child elements, MUST
-  NOT be admitted.
+  body or exactly one bounded out-of-band HTTP(S) file reference. Error and
+  headline stanzas, bodies carrying child elements, and ambiguous or
+  malformed references MUST NOT be admitted; a file reference's caption
+  body, when present, is never relayed as text.
 - A groupchat sender MUST be an occupant of a configured room: its bare JID
   MUST equal a configured room JID and its nickname MUST be non-empty and
   different from the adapter's own nickname. A direct sender's bare JID MUST
@@ -166,8 +178,11 @@ evidence requirements that apply to every MEDRE deployment of the XMPP adapter.
   be admitted. The bridge MUST NOT reconstruct a trusted reply target from
   visible quote text.
 - Replies are the only native relation; threads use readable text fallback;
-  reactions, edits, deletes, and attachments stay unsupported and MUST NOT be
-  promoted from stanza compatibility syntax.
+  reactions, edits, and deletes stay unsupported and MUST NOT be promoted
+  from stanza compatibility syntax. An attachment is one bounded
+  out-of-band reference fetched under the runtime budgets: bytes that
+  cannot be obtained admit with the matching honest descriptor
+  (`oversized` or `fetch_exhausted`), never fabricated content.
 
 ### Cancellation, retry, and uncertain outcomes
 

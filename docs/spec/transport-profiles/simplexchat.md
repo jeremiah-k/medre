@@ -24,7 +24,7 @@ The values below bind directly to the [machine-readable capability declaration](
 | reactions           | `"unsupported"` |
 | edits               | `"unsupported"` |
 | deletes             | `"unsupported"` |
-| attachments         | `False`         |
+| attachments         | `True`          |
 | metadata_fields     | `False`         |
 | store_and_forward   | `True`          |
 | direct_messages     | `True`          |
@@ -42,10 +42,21 @@ The values below bind directly to the [machine-readable capability declaration](
 The [machine-readable declaration](simplexchat-capabilities.json) is checked
 against the real adapter and SDK-free fake. Ordinary text, groups, direct
 conversations, native quote replies with thread text fallbacks, encrypted
-identities, and native store-and-forward are declared. Attachments, edits,
-deletions, reactions, typing, presence, and puppeting are unsupported. Private
-group support chats and live partial messages do not enter fresh-message
-admission.
+identities, and native store-and-forward are declared. Edits, deletions,
+reactions, typing, presence, and puppeting are unsupported. Private group
+support chats and live partial messages do not enter fresh-message admission.
+
+`attachments: True` means SimpleX Chat participates in the generic durable
+attachment relay
+([configuration.md §2.6](../configuration.md#26-attachmentconfig),
+[event-model.md §5.5](../event-model.md#55-messagefile-attachment-descriptor)).
+A live file invitation decides once: a policy-disabled or over-budget
+invitation admits descriptor-only with the stable reason, and an accepted
+transfer admits its verified decrypted bytes when it completes under the
+runtime attachment budgets. A transient transfer failure defers through a
+bounded budget and past it admits with the honest `fetch_exhausted`
+descriptor. Outbound media stages its retained bytes for the native send,
+and the staged copy never outlives the handoff.
 
 The compatibility renderer applies source attribution to plain text. It uses
 [composed source attribution](../routing-delivery.md#1754-renderer-lookup)
@@ -95,12 +106,14 @@ SimpleX Chat adapter.
 
 ### Native admission
 
-- Every admitted event MUST be an ordinary received text chat item
-  (`rcvMsgContent` with a `text` payload and no file) in an allowlisted
-  profile-local conversation. Live items MUST additionally come from the main
-  group scope, an unblocked member with messages shown, and a `groupRcv` or
-  `directRcv` direction; edited items, deleted items, live partial messages,
-  and attachments MUST NOT enter fresh-message admission.
+- Every admitted event MUST be an ordinary received chat item in an
+  allowlisted profile-local conversation: a text item (`rcvMsgContent` with
+  a `text` payload and no file) or a received file carrier decoded as a
+  `message.file` event — a completed transfer, or an invitation admitting
+  descriptor-only under the transfer policy. Live items MUST additionally
+  come from the main group scope, an unblocked member with messages shown,
+  and a `groupRcv` or `directRcv` direction; edited items, deleted items,
+  and live partial messages MUST NOT enter fresh-message admission.
 - Identity is profile-local end to end: the conversation is a `group:ID` or
   `contact:ID` channel of the configured allowlist, the native reference is
   `<profile>:user:<user_id>:<channel>:item:<item_id>`, and the sender is the

@@ -7,7 +7,7 @@
     "reactions": "unsupported",
     "edits": "unsupported",
     "deletes": "unsupported",
-    "attachments": false,
+    "attachments": true,
     "metadata_fields": false,
     "store_and_forward": true,
     "direct_messages": true,

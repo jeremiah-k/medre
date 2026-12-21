@@ -24,7 +24,7 @@ The values below bind directly to the [machine-readable capability declaration](
 | reactions           | `"native"`      |
 | edits               | `"native"`      |
 | deletes             | `"native"`      |
-| attachments         | `False`         |
+| attachments         | `True`          |
 | metadata_fields     | `False`         |
 | store_and_forward   | `False`         |
 | direct_messages     | `False`         |
@@ -42,10 +42,22 @@ The values below bind directly to the [machine-readable capability declaration](
 The [machine-readable declaration](discord-capabilities.json) is checked
 against the real adapter and SDK-free fake. Plain text in allowed guild
 channels is supported. Replies, reactions, edits, and deletes relay natively
-and the typing sink relays transient activity; direct messages, attachments,
-presence, and store-and-forward are unsupported.
+and the typing sink relays transient activity; direct messages, presence,
+and store-and-forward are unsupported.
 Discord's documented 2,000-character message budget is enforced before native
-submission.
+submission, and an attachment caption is budgeted the same way.
+
+`attachments: True` means Discord participates in the generic durable
+attachment relay: a gateway message's attachments decode as a `message.file`
+event — the first attachment is primary and the total count rides native
+metadata — and the CDN bytes of that primary attachment fetch under the
+runtime attachment budgets
+([configuration.md §2.6](../configuration.md#26-attachmentconfig),
+[event-model.md §5.5](../event-model.md#55-messagefile-attachment-descriptor)).
+An outbound media event uploads its retained bytes as one multipart file
+named by the descriptor's filename, never a name derived from the source
+URL. With the feature disabled, media carries honest unavailable descriptors
+and no bytes are fetched or sent.
 
 The renderer uses [composed source attribution](../routing-delivery.md#1754-renderer-lookup)
 when `relay_prefix` is unset. An empty string disables the prefix, and a
@@ -57,11 +69,12 @@ correlation references rather than being inferred from visible text.
 
 ## Admission, recovery, and evidence
 
-Fresh ordinary text messages pass through canonical admission; embeds,
-attachments, and non-message gateway events do not masquerade as text. The
-gateway reconnect resumes pending work and deduplicates inbound events by
-native identity. Delivery feedback reports native send acceptance or failure
-with the original attempt identity.
+Fresh ordinary text and media messages pass through canonical admission;
+embeds and non-message gateway events do not masquerade as either. A message
+carrying attachments admits as a `message.file` event with its caption text
+and declared descriptor. The gateway reconnect resumes pending work and
+deduplicates inbound events by native identity. Delivery feedback reports
+native send acceptance or failure with the original attempt identity.
 
 `identity_encryption` is false; Discord's native transport does not expose a
 MEDRE-verified peer identity. Native acceptance MUST NOT be promoted into
@@ -81,11 +94,14 @@ adapter implements it.
 
 ### Native admission
 
-- Ingress accepts only fresh ordinary text `GuildMessageCreateEvent`
-  facts. An event is built only when the gateway is ready, the message's
-  channel is an allowlisted guild channel, the author is neither a bot nor
-  a webhook, and the message content is present; embeds, attachments, and
-  non-message gateway events do not masquerade as text.
+- Ingress accepts only fresh ordinary `GuildMessageCreateEvent` facts. An
+  event is built only when the gateway is ready, the message's channel is
+  an allowlisted guild channel, the author is neither a bot nor a webhook,
+  and the message content or at least one attachment is present; embeds
+  and non-message gateway events do not masquerade as either. A message
+  with attachments admits as a `message.file` event: the first attachment
+  is primary, the total count rides native metadata, and the CDN bytes
+  are fetched only while the runtime attachment policy is enabled.
 - An event whose timestamp predates the adapter's start is dropped at
   ingress and never admitted.
 - Admission is durable through a bounded ingress queue: the adapter
@@ -120,8 +136,8 @@ adapter implements it.
   message ID with no thread identity; the adapter never reconstructs a
   destination from visible text, mention metadata, or member names.
 - Replies, reactions, edits, and deletes are admitted as canonical
-  relations with their native targets; attachments stay capability-gated
-  off (`false`).
+  relations with their native targets; a message carrying attachments
+  admits as a `message.file` event instead of a text event.
 - The typing sink relays transient chat actions (`typing` is `true`).
 
 ### Cancellation, retry, and uncertain outcomes

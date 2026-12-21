@@ -284,9 +284,9 @@ table and SDK pins.
   regressions and two-account Docker Prosody test cover those local boundaries,
   not recipient reading or external-network reliability.
 
-- The adapter bridges live text only. XHTML, attachments, presence, read
-  receipts, native mutations (edits/retracts/reactions), OMEMO, and
-  puppeting are not implemented or advertised; unsupported
+- The adapter bridges live text and bounded HTTP(S) file transfers. XHTML,
+  presence, read receipts, native mutations (edits/retracts/reactions),
+  OMEMO, and puppeting are not implemented or advertised; unsupported
   edit/retract/reaction compatibility bodies are excluded from ingress
   (`medre-adapter-xmpp` README at the inspected pin).
 - The live bridge does not recover offline messages or room archives: MUC
@@ -309,10 +309,13 @@ table and SDK pins.
 
 - The native core owns SMTP/IMAP, cryptography, protocol retries, and
   account storage (the `deltachat-rpc-client` /
-  `deltachat-rpc-server` SDK pair pinned). Attachments, native
+  `deltachat-rpc-server` SDK pair pinned). Native
   edits/deletes/reactions, forwarded read receipts, typing notifications,
   and puppeting are not advertised (`medre-adapter-chatmail` README at
-  the inspected pin).
+  the inspected pin). Media relays through the durable attachment seam:
+  the adapter admits downloaded media snapshots and reads their native
+  blobs under the runtime budgets, and declares the capability in its
+  `adapter.py` at the inspected pin.
 - Outbound success means admission to the adapter's local queue; SMTP
   acceptance is reported only after the native core reports its sent
   state, and neither claims recipient delivery or reading.
@@ -344,13 +347,17 @@ table and SDK pins.
   adapter's code is MIT (`medre-adapter-simplexchat` README at the
   inspected pin).
 - Text is rendered with relay attribution, and replies carry native quotes
-  against retained parents with inline fallback text otherwise. Attachments,
-  edits, deletions, reactions, typing, and puppeting are not advertised:
-  thread fallbacks are plain text
+  against retained parents with inline fallback text otherwise. Edits,
+  deletions, reactions, typing, and puppeting are not advertised: thread
+  fallbacks are plain text
   (`medre-adapter-simplexchat/docs/qualification/native-quoted-replies.md`).
-- Received control items, sent echoes, blocked members, file captions,
-  live partial messages, and private support chats are excluded from
-  ingress.
+  Files relay through the durable attachment seam: an accepted invitation's
+  verified decrypted bytes admit when the transfer completes, and the
+  capability is declared in the adapter's `adapter.py` at the inspected
+  pin.
+- Received control items, sent echoes, blocked members, live partial
+  messages, and private support chats are excluded from ingress; a
+  completed file's caption is the text of its `message.file` event.
 - The first successful scan baselines history without replaying it.
   Restart recovery walks retained native history pages against a local
   processed-ID ledger; group history is timestamp-ordered, so late
@@ -402,10 +409,11 @@ table and SDK pins.
   routable, and bot creation, Message Content Intent, and channel permissions
   are explicit operator actions that startup does not perform (transport
   profile at the manifest pin).
-- Plain text only: replies, reactions, edits, deletes, attachments, typing,
-  presence, and store-and-forward are unsupported, and Discord's documented
-  2,000-character message budget is enforced before native submission
-  (transport profile).
+- Replies, reactions, edits, and deletes relay natively, and attachments
+  relay through the durable attachment seam under the runtime budgets;
+  typing, presence, direct messages, and store-and-forward are
+  unsupported, and Discord's documented 2,000-character message budget is
+  enforced before native submission (transport profile).
 - Delivery feedback reports native send acceptance or failure; native
   acceptance MUST NOT be promoted into remote recipient delivery or read
   confirmation (transport profile).
@@ -443,10 +451,11 @@ table and SDK pins.
 - Routes address exact allowlisted chat IDs, or `CHAT_ID/TOPIC_ID` for a
   forum topic; a group migration to a supergroup requires replacing the
   address before further sends (transport profile at the manifest pin).
-- Plain text only: replies, reactions, edits, deletes, attachments, typing,
-  presence, and store-and-forward are unsupported, and Telegram's documented
-  4,096-character message budget is enforced before native submission
-  (transport profile).
+- Replies and reactions relay natively, edits relay as inline fallback,
+  and attachments relay through the durable attachment seam under the
+  runtime budgets; deletes, presence, and store-and-forward are
+  unsupported, and Telegram's documented 4,096-character message budget is
+  enforced before native submission (transport profile).
 - Telegram retains pending updates for up to 24 hours, so a restart receives
   retained updates again and deduplicates them by native identity (transport
   profile).
