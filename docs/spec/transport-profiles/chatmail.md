@@ -111,14 +111,19 @@ Chatmail adapter.
 - Every admitted event MUST be an ordinary received snapshot of a configured
   chat: an integer native message ID above the special-ID range, a `chatId`
   present in the configured chat allowlist, a `viewType` of `Text` or a
-  downloaded media view type, `downloadState` `Done`, `isInfo` and `isEdited`
-  false, and an unblocked sender. A text snapshot carries non-blank text
-  within the configured budget; a media snapshot admits as a `message.file`
+  media view type, `isInfo` and `isEdited` false, and an unblocked sender. A
+  text snapshot carries non-blank text within the configured budget. The
+  `downloadState` `Done` clause scopes byte-carrying media admission: a
+  media snapshot whose native download completed admits as a `message.file`
   event whose blob is read only while the runtime attachment policy is
-  enabled. Control messages, partial or undownloaded media, and unsupported
-  view types MUST NOT masquerade as either. Configured chats MUST be
-  accepted groups or direct conversations with at least one other contact;
-  contact requests, device chats, and self-talk are refused at startup.
+  enabled. The clause does not exclude the snapshot from admission — a media
+  download that exhausts its runtime budget terminates descriptor-only with
+  the terminal `content_missing` fact, and the durable checkpoint advances
+  past it. Control messages, in-progress or undownloaded media that has not
+  exhausted its budget, and unsupported view types MUST NOT masquerade as
+  either. Configured chats MUST be accepted groups or direct conversations
+  with at least one other contact; contact requests, device chats, and
+  self-talk are refused at startup.
 - Conversation identity is the dedicated native profile plus the native chat
   ID. The native message reference MUST be `<profile>:<message_id>`, because
   local message IDs belong to a persistent profile namespace. Sender identity
