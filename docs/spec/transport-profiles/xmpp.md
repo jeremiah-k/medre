@@ -111,7 +111,10 @@ attachment budgets
 and outbound retained bytes upload through the XEP-0363 HTTP upload service
 with the URL referenced out of band — recipient retrieval stays unconfirmed.
 The URL is the only XMPP-visible handle, so the server's storage limits stay
-outside MEDRE's transfer budgets.
+outside MEDRE's transfer budgets. The file-message scope is deliberately
+minimal: an outbound file message carries no caption or reply markup, and an
+inbound attachment stanza's own body is dropped — the reference alone
+decides the event.
 
 ## Contract floor
 
