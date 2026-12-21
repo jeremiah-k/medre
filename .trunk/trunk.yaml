@@ -3,39 +3,39 @@
 # pinact 5 uses long flags; the pinned plugin still supplies v4 flags.
 version: 0.1
 cli:
-  version: 1.29.0 # renovate: datasource=custom.trunk-cli depName=trunk-cli
+  version: 1.31.0 # renovate: datasource=custom.trunk-cli depName=trunk-cli
 plugins:
   sources:
     - id: trunk
-      ref: v1.11.0 # renovate: datasource=github-tags depName=trunk-io/plugins
+      ref: v1.12.0 # renovate: datasource=github-tags depName=trunk-io/plugins
       uri: https://github.com/trunk-io/plugins
 runtimes:
   enabled:
     - go@1.21.0
-    - node@22.16.0
+    - node@22.18.0
     - python@3.14.4
 lint:
   # Type checking needs installed dependencies, outside the Trunk sandbox.
   disabled:
     - mypy
   enabled:
-    - hadolint@2.15.1 # renovate: datasource=github-releases depName=hadolint/hadolint
+    - hadolint@2.17.0 # renovate: datasource=github-releases depName=hadolint/hadolint
     - pinact@5.0.2 # renovate: datasource=github-releases depName=suzuki-shunsuke/pinact
-    - actionlint@1.7.12 # renovate: datasource=github-releases depName=rhysd/actionlint
+    - actionlint@1.17.1 # renovate: datasource=github-releases depName=rhysd/actionlint
     - bandit@1.9.4 # renovate: datasource=pypi depName=bandit
-    - black@26.10.1 # renovate: datasource=pypi depName=black
-    - checkov@3.4.14 # renovate: datasource=pypi depName=checkov
+    - black@26.12.0 # renovate: datasource=pypi depName=black
+    - checkov@3.4.15 # renovate: datasource=pypi depName=checkov
     - isort@9.0.2 # renovate: datasource=pypi depName=isort
-    - renovate@45.16.0 # renovate: datasource=npm depName=renovate
-    - ruff@0.17.6 # renovate: datasource=pypi depName=ruff
+    - renovate@45.44.5 # renovate: datasource=npm depName=renovate
+    - ruff@0.17.8 # renovate: datasource=pypi depName=ruff
     - shellcheck@0.12.0 # renovate: datasource=github-releases depName=koalaman/shellcheck
     - shfmt@3.15.0 # renovate: datasource=github-releases depName=mvdan/sh
     - taplo@0.10.0 # renovate: datasource=github-releases depName=tamasfe/taplo
     - yamllint@1.38.0 # renovate: datasource=pypi depName=yamllint
     - git-diff-check
     - markdownlint@0.50.1 # renovate: datasource=npm depName=markdownlint-cli
-    - prettier@3.10.2 # renovate: datasource=npm depName=prettier
-    - trufflehog@3.100.1 # renovate: datasource=github-releases depName=trufflesecurity/trufflehog
+    - prettier@3.10.3 # renovate: datasource=npm depName=prettier
+    - trufflehog@3.100.2 # renovate: datasource=github-releases depName=trufflesecurity/trufflehog
   definitions:
     - name: black
       direct_configs:

@@ -119,10 +119,11 @@ worked end to end: see
   simulated adapters; its `sent` receipts prove local pipeline handoff and
   never touch a transport. Receipts from a live route describe the actual
   adapter handoff.
-- Retention and the hard content ceiling are off by default. Read
-  [privacy and message storage](message-storage.md) before bridging
-  sensitive conversations, and
-  [the ceiling audit](content-ceiling-audit.md) before enabling a ceiling.
+- By default, MEDRE stops reading admitted message content after 24 hours.
+  Expiry does not delete stored rows. The SQLite purge sweep and relay-only
+  retention are opt-in. Read [privacy and message storage](message-storage.md)
+  and [the ceiling audit](content-ceiling-audit.md) before bridging sensitive
+  conversations.
 - Keeping the bridge running, backups, and updates continue in
   [operator workflows](operator-workflows.md) and
   [running MEDRE](running-medre.md).
