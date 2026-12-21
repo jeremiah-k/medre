@@ -801,6 +801,14 @@
           "type": "boolean",
           "default": true,
           "description": "Embed bounded shared source claims independently of the visible prefix."
+        },
+        "allowed_attachment_hosts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Exact lowercase hosts allowed to serve inbound attachment references; empty keeps public hosts only."
         }
       },
       "required": [

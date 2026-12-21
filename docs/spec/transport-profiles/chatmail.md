@@ -24,7 +24,7 @@ The values below bind directly to the [machine-readable capability declaration](
 | reactions           | `"unsupported"` |
 | edits               | `"unsupported"` |
 | deletes             | `"unsupported"` |
-| attachments         | `False`         |
+| attachments         | `True`          |
 | metadata_fields     | `False`         |
 | store_and_forward   | `True`          |
 | direct_messages     | `True`          |
@@ -43,9 +43,21 @@ The [machine-readable declaration](chatmail-capabilities.json) is checked
 against the real adapter and SDK-free fake. Text, groups, direct conversations,
 destination-scoped native replies with readable fallback, thread text fallbacks,
 and native store-and-forward are supported.
-Attachments, reactions, native edits/deletes, typing, presence, and forwarded
-read receipts are unsupported. The configured text limit defaults to 16,384
-UTF-8 bytes; it is enforced before native submission.
+Reactions, native edits/deletes, typing, presence, and forwarded read receipts
+are unsupported. The configured text limit defaults to 16,384 UTF-8 bytes; it
+is enforced before native submission.
+
+`attachments: True` means Chatmail participates in the generic durable
+attachment relay: a media snapshot the native core has already downloaded
+admits as a `message.file` event, and its native blob is read under the
+runtime attachment budgets
+([configuration.md §2.6](../configuration.md#26-attachmentconfig),
+[event-model.md §5.5](../event-model.md#55-messagefile-attachment-descriptor)).
+A blob that cannot be read admits with the honest `content_missing`
+descriptor. An outbound media event stages its retained bytes to a private
+scratch file for the native send, and the copy never outlives that send.
+With the feature disabled, media carries honest unavailable descriptors and
+no bytes move.
 
 The renderer uses [composed source attribution](../routing-delivery.md#1754-renderer-lookup)
 when `relay_prefix` is unset. An empty string disables the prefix, and a
@@ -58,11 +70,11 @@ visible text.
 
 ## Admission, recovery, and evidence
 
-Fresh ordinary text messages and native quote references pass through canonical
-admission. Control messages and unsupported media do not masquerade as text.
-RPC reconnect and polling recover pending work; persistent checkpoints advance
-only after admission succeeds. Profiles and journal state require private
-storage and exclusive ownership.
+Fresh ordinary text messages, downloaded media, and native quote references
+pass through canonical admission. Control messages do not masquerade as
+either. RPC reconnect and polling recover pending work; persistent checkpoints
+advance only after admission succeeds. Profiles and journal state require
+private storage and exclusive ownership.
 
 Outbound work is deferred while the native SMTP operation is pending. Feedback
 reports native transport acceptance or failure with the original attempt
@@ -84,8 +96,8 @@ stopped-state restoration. The separate 2.65.0 campaign remains historical
 evidence for that SDK pair.
 
 The local GreenMail SMTP/IMAP fixture does not qualify deployment of the official
-Chatmail Docker service. Attachments, additional relation features and sustained
-load remain separate evidence tiers. A native quote observed by that peer does
+Chatmail Docker service. Additional relation features and sustained load remain
+separate evidence tiers. A native quote observed by that peer does
 not promote SMTP handoff into a general recipient-delivery or read guarantee.
 
 ## Contract floor
@@ -96,13 +108,20 @@ Chatmail adapter.
 
 ### Native admission
 
-- Every admitted event MUST be an ordinary received text snapshot of a
-  configured chat: an integer native message ID above the special-ID range, a
-  `chatId` present in the configured chat allowlist, `viewType` `Text`,
-  `downloadState` `Done`, `isInfo` and `isEdited` false, and an unblocked
-  sender with non-blank text within the configured budget. Control messages,
-  partial or undownloaded media, and unsupported view types MUST NOT masquerade
-  as text. Configured chats MUST be accepted groups or direct conversations
+- Every admitted event MUST be an ordinary received snapshot of a configured
+  chat: an integer native message ID above the special-ID range, a `chatId`
+  present in the configured chat allowlist, a `viewType` of `Text` or a
+  media view type, `isInfo` and `isEdited` false, and an unblocked sender. A
+  text snapshot carries non-blank text within the configured budget. The
+  `downloadState` `Done` clause scopes byte-carrying media admission: a
+  media snapshot whose native download completed admits as a `message.file`
+  event whose blob is read only while the runtime attachment policy is
+  enabled. The clause does not exclude the snapshot from admission — a media
+  download that exhausts its runtime budget terminates descriptor-only with
+  the terminal `content_missing` fact, and the durable checkpoint advances
+  past it. Control messages, in-progress or undownloaded media that has not
+  exhausted its budget, and unsupported view types MUST NOT masquerade as
+  either. Configured chats MUST be accepted groups or direct conversations
   with at least one other contact; contact requests, device chats, and
   self-talk are refused at startup.
 - Conversation identity is the dedicated native profile plus the native chat

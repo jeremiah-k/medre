@@ -15,6 +15,7 @@ from medre.adapter_registry import get_adapter_spec
 from medre.config.loader import parse_runtime_config
 from medre.config.paths import resolve
 from medre.core.events import EventKind, EventRelation
+from medre.core.planning.delivery_plan import DeliveryFailureKind
 from medre.runtime.app import MedreApp
 from medre.runtime.builder import RuntimeBuilder
 from medre.runtime.smoke_ingress import make_smoke_event
@@ -198,17 +199,68 @@ async def test_simplex_origin_survives_runtime_registration_and_delivery(
         assert stored.source_transport_id == event.source_transport_id
 
 
-@pytest.mark.parametrize("target", ["telegram", "discord"])
-@pytest.mark.parametrize("kind", [EventKind.SYSTEM_AUDIT, EventKind.MESSAGE_FILE])
-async def test_explicit_route_cannot_send_ineligible_event(target, kind, tmp_path):
-    app = _runtime_for(tmp_path, target, event_kind=kind)
+# Pinned providers whose installed capability profile declares no attachment
+# capability.  The list is pinned on purpose: providers gain the capability
+# over time (chatmail already did), and each case asserts the declaration
+# below so a flip fails loudly here instead of quietly retiring the only
+# message.file ineligibility coverage at this seam.
+ATTACHMENT_INELIGIBLE_TARGETS = ("bitchat", "irc", "lxmf", "meshcore", "meshtastic")
+
+
+@pytest.mark.parametrize("target", ATTACHMENT_INELIGIBLE_TARGETS)
+async def test_explicit_route_cannot_deliver_file_events_to_attachment_ineligible_target(
+    target, tmp_path
+):
+    app = _runtime_for(tmp_path, target, event_kind=EventKind.MESSAGE_FILE)
+    # The negative only demonstrates capability ineligibility while the built
+    # target declares no attachment capability; a provider that gains the
+    # capability must leave the list rather than keep a gate test green.
+    assert app.adapters["target"]._capabilities.attachments is False
     async with _observe_delivery(app) as deliver:
         text = make_smoke_event(
             app.adapters["source"], BODY, source_context=SOURCE_CHANNEL
         )
-        event = replace(text, event_kind=kind)
-        await app.pipeline_runner.handle_ingress(event)
+        event = replace(text, event_kind=EventKind.MESSAGE_FILE)
+        outcomes = await app.pipeline_runner.handle_ingress(event)
+
         deliver.assert_not_awaited()
+        # The plan-level skip fires before rendering, so the refusal evidence
+        # must be the capability suppression itself, not a renderer accident.
+        assert len(outcomes) == 1
+        outcome = outcomes[0]
+        assert outcome.status == "skipped"
+        assert outcome.failure_kind is DeliveryFailureKind.CAPABILITY_SUPPRESSED
+        receipt = outcome.receipt
+        assert receipt is not None
+        assert receipt.status == "suppressed"
+        assert receipt.failure_kind == "capability_suppressed"
+        assert receipt.capability_field == "attachments"
+        assert receipt.capability_level == "unsupported"
+
+
+@pytest.mark.parametrize("target", ["telegram", "discord"])
+async def test_explicit_route_cannot_deliver_system_audit_events(target, tmp_path):
+    app = _runtime_for(tmp_path, target, event_kind=EventKind.SYSTEM_AUDIT)
+    async with _observe_delivery(app) as deliver:
+        text = make_smoke_event(
+            app.adapters["source"], BODY, source_context=SOURCE_CHANNEL
+        )
+        event = replace(text, event_kind=EventKind.SYSTEM_AUDIT)
+        outcomes = await app.pipeline_runner.handle_ingress(event)
+
+        deliver.assert_not_awaited()
+        # system.audit passes the capability gate as a passthrough kind, so
+        # this refusal is not capability suppression: no renderer covers
+        # system kinds, and the pipeline records a permanent renderer failure
+        # before any adapter hand-off.
+        assert len(outcomes) == 1
+        outcome = outcomes[0]
+        assert outcome.status == "permanent_failure"
+        assert outcome.failure_kind is DeliveryFailureKind.RENDERER_FAILURE
+        receipt = outcome.receipt
+        assert receipt is not None
+        assert receipt.status == "failed"
+        assert receipt.failure_kind == "renderer_failure"
 
 
 async def test_unresolved_reply_keeps_attribution_in_text_fallback(tmp_path):
