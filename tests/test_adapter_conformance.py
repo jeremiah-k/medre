@@ -35,6 +35,11 @@ from typing import Any
 
 import pytest
 
+pytest.importorskip(
+    "medre.adapters.fakes.meshcore",
+    reason="requires the medre-adapter-meshcore distribution",
+)
+
 from medre.adapters.fakes.lxmf import FakeLxmfAdapter
 from medre.adapters.fakes.matrix import FakeMatrixAdapter
 from medre.adapters.fakes.meshcore import FakeMeshCoreAdapter

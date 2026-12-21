@@ -6,6 +6,13 @@ from __future__ import annotations
 import sys
 import types
 
+import pytest
+
+pytest.importorskip(
+    "medre.adapters.fakes.meshcore",
+    reason="requires the medre-adapter-meshcore distribution",
+)
+
 from medre.adapters.meshcore.session import MeshCoreSession
 from medre.adapters.meshtastic.session import MeshtasticSession
 from medre.config.adapters.meshcore import MeshCoreConfig

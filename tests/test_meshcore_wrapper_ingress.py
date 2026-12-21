@@ -11,6 +11,13 @@ No Docker, no live transports, no SDK dependencies required.
 
 from __future__ import annotations
 
+import pytest
+
+pytest.importorskip(
+    "medre.adapters.fakes.meshcore",
+    reason="requires the medre-adapter-meshcore distribution",
+)
+
 from medre.adapters.fakes.matrix import FakeMatrixAdapter
 from medre.adapters.meshcore.adapter import MeshCoreAdapter
 from medre.adapters.meshcore.identity import derive_message_identity

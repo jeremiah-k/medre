@@ -29,6 +29,11 @@ from datetime import datetime, timezone
 
 import pytest
 
+pytest.importorskip(
+    "medre.adapters.fakes.meshcore",
+    reason="requires the medre-adapter-meshcore distribution",
+)
+
 from medre.adapters.bitchat.codec import BitchatCodec
 from medre.adapters.bitchat.protocol import parse_line
 from medre.adapters.lxmf.codec import LxmfCodec
