@@ -29,6 +29,8 @@ from datetime import datetime, timezone
 from types import MappingProxyType
 from typing import Any
 
+import pytest
+
 from medre.adapters.fakes.lxmf import FakeLxmfAdapter
 from medre.adapters.fakes.meshcore import FakeMeshCoreAdapter
 from medre.adapters.lxmf.adapter import LxmfAdapter
@@ -37,6 +39,7 @@ from medre.config.adapters.lxmf import LxmfConfig
 from medre.config.adapters.meshcore import MeshCoreConfig
 from medre.core.contracts.adapter import (
     AdapterContext,
+    AdapterPermanentError,
 )
 from medre.core.rendering.renderer import RenderingResult
 
@@ -580,22 +583,28 @@ async def test_meshcore_deliver_empty_payload_returns_result():
     await adapter.stop()
 
 
-async def test_lxmf_deliver_empty_payload_returns_result():
-    """LxmfAdapter: deliver with no content and no title returns a result (documents fake behavior)."""
+async def test_lxmf_deliver_empty_payload_rejected_without_recording():
+    """LxmfAdapter: deliver with no content and no title is rejected, records nothing.
+
+    FakeLxmfAdapter mirrors the native empty-payload guard in
+    LxmfAdapter.deliver(): a payload carrying neither content nor title
+    raises AdapterPermanentError and must not append a delivered payload
+    or record a client send.
+    """
     adapter = FakeLxmfAdapter()
     ctx = _make_context(adapter_id=adapter.adapter_id)
     await adapter.start(ctx)
 
-    result = await adapter.deliver(
-        _make_rendering_result(
-            adapter_id=adapter.adapter_id,
-            payload={"destination_hash": "ab" * 16},
+    with pytest.raises(AdapterPermanentError, match="empty title/content"):
+        await adapter.deliver(
+            _make_rendering_result(
+                adapter_id=adapter.adapter_id,
+                payload={"destination_hash": "ab" * 16},
+            )
         )
-    )
 
-    # FakeLxmfAdapter doesn't have the not content and not title guard
-    # that real LxmfAdapter has, so it returns a result rather than None.
-    assert result is not None  # FakeLxmfAdapter lacks the empty-content guard
+    assert adapter.delivered_payloads == []
+    assert adapter.fake_client.sent_count == 0
 
     await adapter.stop()
 
