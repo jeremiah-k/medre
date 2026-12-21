@@ -53,10 +53,12 @@ attachment relay
 A live file invitation decides once: a policy-disabled or over-budget
 invitation admits descriptor-only with the stable reason, and an accepted
 transfer admits its verified decrypted bytes when it completes under the
-runtime attachment budgets. A transient transfer failure defers through a
-bounded budget and past it admits with the honest `fetch_exhausted`
-descriptor. Outbound media stages its retained bytes for the native send,
-and the staged copy never outlives the handoff.
+runtime attachment budgets. On a completed-transfer read a transient failure
+defers through a bounded budget, and past it the record admits with the
+honest `fetch_exhausted` descriptor. Outbound media stages its retained
+bytes for the native send; the staged copy outlives the handoff until a
+bounded sweep proves native ownership passed, and only that sweep reclaims
+it.
 
 The compatibility renderer applies source attribution to plain text. It uses
 [composed source attribution](../routing-delivery.md#1754-renderer-lookup)
