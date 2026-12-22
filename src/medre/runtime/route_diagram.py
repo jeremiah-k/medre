@@ -321,6 +321,102 @@ def render_mermaid(
     return "\n".join(lines) + "\n"
 
 
+def _split_group_sources(source: str) -> list[str]:
+    """Split a contexts-view Mermaid source into per-group render sources.
+
+    One source per connected component, plus one for the preamble's
+    standalone nodes (``issues``/``empty``) when present. Returns an empty
+    list when the source carries no route-group subgraphs, leaving the
+    caller to render the whole source as one drawing.
+    """
+    import re
+
+    block_start = re.compile(r"^    subgraph g\d+ \[Connected route group \d+\]$")
+    member_decl = re.compile(r"^        (\w+)\[")
+    standalone_decl = re.compile(r"^    (\w+)\[")
+    edge_decl = re.compile(r"^    (\w+) (<-->|-->) (\w+)$")
+    preamble: list[str] = []
+    blocks: list[list[str]] = []
+    block_of_node: dict[str, int] = {}
+    edges: list[tuple[str, str, str]] = []
+    current: list[str] | None = None
+    for line in source.split("\n"):
+        if current is not None:
+            current.append(line)
+            if line == "    end":
+                blocks.append(current)
+                current = None
+            else:
+                member = member_decl.match(line)
+                if member:
+                    block_of_node[member.group(1)] = len(blocks)
+        elif block_start.match(line):
+            current = [line]
+        else:
+            match = edge_decl.match(line)
+            if match:
+                edges.append((match.group(1), match.group(3), line))
+            else:
+                preamble.append(line)
+    if not blocks:
+        return []
+    sources: list[str] = []
+    if any(standalone_decl.match(line) for line in preamble):
+        sources.append("\n".join(preamble))
+    edges_by_block: dict[int, list[str]] = defaultdict(list)
+    for source_id, _target_id, edge_line in edges:
+        edges_by_block[block_of_node[source_id]].append(edge_line)
+    for index, block in enumerate(blocks):
+        # The whole-chart render runs TB and termaid ignores each subgraph's
+        # direction override there; a split block is a single-subgraph chart
+        # where termaid honors it, so drop the override to keep the same
+        # top-to-bottom flow inside every group box.
+        members = [line for line in block if line != "        direction LR"]
+        sources.append("\n".join(["flowchart TB", *members, *edges_by_block[index]]))
+    return sources
+
+
+def _pack_box_rows(boxes: list[str], columns: int, gap: int = 2) -> list[str]:
+    """Pack rendered group boxes left to right, wrapping rows at *columns*.
+
+    Rows fill greedily in group order; a box that cannot share the terminal
+    width stands alone and overflows its row rather than being clipped.
+    Padding and row width are display widths, so double-width and
+    zero-width characters in labels keep boxes aligned.
+    """
+    from termaid.utils import display_width, max_line_width
+
+    box_lines = [box.split("\n") for box in boxes]
+    widths = [max_line_width(box) for box in boxes]
+    rows: list[list[int]] = []
+    row_widths: list[int] = []
+    for index, width in enumerate(widths):
+        if not rows or row_widths[-1] + gap + width > columns:
+            rows.append([])
+            row_widths.append(0)
+        if rows[-1]:
+            row_widths[-1] += gap
+        rows[-1].append(index)
+        row_widths[-1] += width
+    packed: list[str] = []
+    for number, row in enumerate(rows):
+        height = max(len(box_lines[index]) for index in row)
+        for line_index in range(height):
+            parts = []
+            for index in row:
+                box_line = (
+                    box_lines[index][line_index]
+                    if line_index < len(box_lines[index])
+                    else ""
+                )
+                pad = widths[index] - display_width(box_line)
+                parts.append(box_line + " " * pad)
+            packed.append((" " * gap).join(parts).rstrip())
+        if number != len(rows) - 1:
+            packed.append("")
+    return packed
+
+
 def render_terminal_diagram(
     diagram: RouteDiagram,
     *,
@@ -330,8 +426,9 @@ def render_terminal_diagram(
 ) -> str:
     """Render the configured graph locally with Termaid (no SDK or remote service).
 
-    The terminal gets a top-to-bottom layout to avoid an excessively wide
-    left-to-right chain of independent components. Mermaid exports retain
+    The terminal packs connected route group boxes left to right, wrapping
+    them to the terminal width so independent groups stay visible together;
+    each group keeps its own top-to-bottom flow. Mermaid exports retain
     their original LR layout and syntax. Termaid 0.10 expects a space between
     a subgraph ID and its label; only our generated subgraph declarations are
     rewritten, not user-provided identifiers or arbitrary Mermaid source.
@@ -363,19 +460,30 @@ def render_terminal_diagram(
         source,
     )
     columns = shutil.get_terminal_size(fallback=(100, 24)).columns
-    result = render(
-        source,
-        use_ascii=ascii_only,
-        padding_x=1,
-        padding_y=0,
-        gap=4,
-        max_label_width=max(12, min(28, columns // 4)),
-    )
-    if ascii_only:
-        result = result.encode("ascii", "backslashreplace").decode("ascii")
+    label_width = max(12, min(28, columns // 4))
+
+    def _render_source(block: str) -> str:
+        result = render(
+            block,
+            use_ascii=ascii_only,
+            padding_x=1,
+            padding_y=0,
+            gap=4,
+            max_label_width=label_width,
+        )
+        if ascii_only:
+            result = result.encode("ascii", "backslashreplace").decode("ascii")
+        return result.rstrip("\n")
+
+    sources = _split_group_sources(source) if view == "contexts" else []
+    boxes = [_render_source(block) for block in sources]
+    if boxes:
+        packed = "\n".join(_pack_box_rows(boxes, columns))
+    else:
+        packed = _render_source(source)
     return (
         "Configured routes (offline; not current connectivity)\n"
-        + result.rstrip("\n")
+        + packed.rstrip("\n")
         + "\n"
     )
 
