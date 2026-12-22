@@ -396,14 +396,18 @@ sqlite3 {state}/medre.sqlite "
 ### Replay Is Not Gated by Live Source Connectivity
 
 Replay routes a stored canonical event by the event's recorded source
-adapter; it does not need the old INPUT radio to be online. A replay
-execution starts the runtime in the replay scope, where a degraded start
-(for example, the source adapter's radio being offline) never removes
+adapter; it does not need the old INPUT radio to be online.
+
+A replay execution starts the runtime in the replay scope, where a degraded
+start (for example, the source adapter's radio being offline) never removes
 routes from the router: the selected event still routes to surviving
-targets, and the delivery records honest `replay` lineage. If a route's
-targets are genuinely unavailable, the replay result reports the per-target
-delivery failure — it is never silently collapsed into a `no routes
-matched` outcome. `dry_run` and other read-only modes are unaffected.
+targets, and the delivery records honest `replay` lineage.
+
+If a route's targets are genuinely unavailable, the replay result reports
+the per-target delivery failure — it is never silently collapsed into a
+`no routes matched` outcome.
+
+`dry_run` and other read-only modes are unaffected.
 
 The same boundary applies to the live runtime's already-admitted durable
 ingress: a source adapter that fails to start on a restart does not erase
@@ -457,7 +461,7 @@ Always run `dry_run` or `re_route` first. Only use `best_effort` when you have v
 
 ### Capability Filtering During Replay
 
-`BEST_EFFORT` replay applies capability filtering before delivery, using the same `CapabilityDecisionResolver` as live delivery. Plans targeting adapters that lack capability for the event's kind or relation types are filtered out.
+`best_effort` replay applies capability filtering before delivery, using the same `CapabilityDecisionResolver` as live delivery. Plans targeting adapters that lack capability for the event's kind or relation types are filtered out.
 
 When `_filter_plans_by_capability` suppresses all plans for an event, the `ReplayResult` includes enriched output:
 
@@ -482,7 +486,7 @@ When `_filter_plans_by_capability` suppresses all plans for an event, the `Repla
 }
 ```
 
-This pre-filter output is carried only in the in-memory `ReplayResult`; no delivery target reaches outbox admission, so there is no durable target claim or receipt. If the process crashes before you inspect this output, this evidence is lost. Once a named `BEST_EFFORT` target is admitted for dispatch, its `replay_run_id` is persisted on the normal delivery outbox before transport execution.
+This pre-filter output is carried only in the in-memory `ReplayResult`; no delivery target reaches outbox admission, so there is no durable target claim or receipt. If the process crashes before you inspect this output, this evidence is lost. Once a named `best_effort` target is admitted for dispatch, its `replay_run_id` is persisted on the normal delivery outbox before transport execution.
 
 #### Capability Re-evaluation at Replay Time
 
@@ -528,7 +532,7 @@ Additional flags:
 
 | Code | Meaning                                                        |
 | ---- | -------------------------------------------------------------- |
-| 0    | Replay completed (may include partial failures in BEST_EFFORT) |
+| 0    | Replay completed (may include partial failures in best_effort) |
 | 2    | Config error, no SQLite backend, or database not found         |
 
 ## Replay Result Interpretation

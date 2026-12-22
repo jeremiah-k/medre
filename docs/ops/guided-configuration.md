@@ -41,14 +41,20 @@ Press Ctrl+C at any prompt to cancel without saving.
 3. Enter the room ID, channel index, topic, or other conversation identifier
    for each side. The prompts call these source and destination contexts.
    They remain strings, including numeric channels.
+
    Each prompt shows the adapter's declared example address in parentheses;
-   the example is a format reference, not a required value. Each pair is
-   validated as soon as it is entered: a rejected address — for example a
-   room the adapter's allowlist omits, a duplicate source context, or a pair
-   an existing route already connects — reports the reason and prompts again
-   for the source context instead of aborting after all prompts. Enter
-   additional pairs as needed, then leave the next source context blank. An
-   empty first source context prompts again instead of ending setup.
+   the example is a format reference, not a required value.
+
+   Each pair is validated as soon as it is entered: a rejected address — for
+   example a room the adapter's allowlist omits, a duplicate source context,
+   or a pair an existing route already connects — reports the reason and
+   prompts again for the source context instead of aborting after all
+   prompts.
+
+   Enter additional pairs as needed, then leave the next source context
+   blank. An empty first source context prompts again instead of ending
+   setup.
+
 4. Optionally name each side for attribution. Blank interactive answers keep
    the adapter's label; an explicitly empty `--source-label` or `--dest-label`
    suppresses that label.

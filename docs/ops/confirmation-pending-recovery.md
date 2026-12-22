@@ -1,14 +1,18 @@
 # Resolve one confirmation-pending delivery locally
 
 This action is for an operator with exclusive administrative authority over a
-private MEDRE SQLite state file. When a delivery is handed to an adapter-local
-queue, the `queued` receipt records only that local acceptance — it never
-proves the message was sent. The outbox row therefore rests in the durable
-confirmation-pending disposition: it is never claimed, never re-dispatched,
-and never counted as delivery success or failure. It leaves `queued` only
-through evidence (a deferred-completion callback proving transport hand-off,
-a provenance-matched `sent` receipt, or deferred terminal failure feedback)
-or through this explicit resolution.
+private MEDRE SQLite state file.
+
+When a delivery is handed to an adapter-local queue, the `queued` receipt
+records only that local acceptance — it never proves the message was sent.
+
+The outbox row therefore rests in the durable confirmation-pending
+disposition: it is never claimed, never re-dispatched, and never counted as
+delivery success or failure.
+
+It leaves `queued` only through evidence (a deferred-completion callback
+proving transport hand-off, a provenance-matched `sent` receipt, or deferred
+terminal failure feedback) or through this explicit resolution.
 
 The database must be an owner-only regular file (mode `0600`), inside an
 owner-only directory (mode `0700`), with no symlink components. The command

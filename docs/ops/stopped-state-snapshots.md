@@ -1,21 +1,27 @@
 # Coherent stopped-installation snapshots
 
 `medre.maintenance.stopped_snapshot` provides an opt-in maintenance API for a
-**stopped** single-host installation. It is not a live backup tool and cannot
-stop the runtime, close SDK profiles, attest native process death, or decide
-whether retained radio packets may be retransmitted. The caller must stop
-MEDRE and every native profile owner first, and must enumerate every state file
-needed to restore that particular installation.
+**stopped** single-host installation.
+
+It is not a live backup tool and cannot stop the runtime, close SDK profiles,
+attest native process death, or decide whether retained radio packets may be
+retransmitted.
+
+The caller must stop MEDRE and every native profile owner first, and must
+enumerate every state file needed to restore that particular installation.
 
 The operator supplies an installation root and explicit `SnapshotEntry` paths:
 one `core_sqlite`, plus the relevant `adapter_ledger` and `native_identity`
 files. Each entry also requires an explicit `format`: `sqlite` for a plaintext
 SQLite database or `opaque` for a self-contained transport export or key file.
+
 For example, `SnapshotEntry("state/medre.sqlite", "core_sqlite", "sqlite")`
-selects the database backup protocol. Role labels never choose a capture format.
-Omission is not detected by SDK introspection. Treat secret native
-identity material as sensitive; the snapshot is not encrypted. Store it on a
-restricted volume and transfer it only through trusted channels.
+selects the database backup protocol. Role labels never choose a capture
+format. Omission is not detected by SDK introspection.
+
+Treat secret native identity material as sensitive; the snapshot is not
+encrypted. Store it on a restricted volume and transfer it only through
+trusted channels.
 
 An online copy of the core database alone is `medre storage backup`: a
 database-consistent backup through SQLite's backup API. It is not a
@@ -28,11 +34,16 @@ workflow.
 `create_stopped_snapshot(root, output, entries, runtime_stopped=True)` uses
 SQLite's backup API for every selected plaintext SQLite file, including adapter
 ledgers and native profiles, to retain committed WAL content in each standalone
-database. It includes named opaque native files, hashes all selected bytes, and publishes a
-complete directory only after verification. Source symlinks, noncanonical
-paths, duplicate names, invalid database integrity, and existing destinations
-are rejected. The stopped-runtime flag is an explicit operator assertion,
-**not proof** that a native process is absent.
+database.
+
+It includes named opaque native files, hashes all selected bytes, and publishes
+a complete directory only after verification.
+
+Source symlinks, noncanonical paths, duplicate names, invalid database
+integrity, and existing destinations are rejected.
+
+The stopped-runtime flag is an explicit operator assertion, **not proof** that
+a native process is absent.
 
 ## `verify_stopped_snapshot(output)`
 

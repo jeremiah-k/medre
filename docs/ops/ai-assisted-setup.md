@@ -2,14 +2,77 @@
 
 We're working to make MEDRE configuration easier. Start with the
 [guided configuration](guided-configuration.md) commands to build and preview
-a route. If you use an agent, it can help you choose settings for your first
-route or reason through a change involving several conversations.
+a route. If you use an agent, it can help you build a configuration from any
+starting point — an empty directory, a list of services, or a file that fails
+checks — or reason through a change involving several conversations.
 
 Give the agent the MEDRE version you run, the corresponding guide, and just
 enough detail to describe the route. Use consistent stand-ins for private
 room IDs, hostnames, and adapter names. Keep credentials, identity files, and
 databases local. Run checks against your real configuration on your own machine
 and share only the relevant sanitized output.
+
+## Build a configuration from nothing
+
+```text
+I installed MEDRE <version> and have no configuration files yet. I have
+a Matrix account and a Meshtastic radio I can reach over serial, and I
+want one Matrix room bridged both ways with radio channel 0.
+
+Interview me one question at a time until you can write my
+configuration. Use MEDRE's guided configuration and transport setup
+guides for my version. Give me the exact `medre config native` command
+for each connection, explain what each wizard prompt means and which
+answers stay private, and finish with a first route the wizard saves
+as a draft, plus the output I should review from `medre config check`,
+`medre routes plan`, and `medre config preview-message` on that saved
+draft before I adopt anything into my real setup. Use
+placeholders for anything I haven't supplied, and leave the commands
+and the saving to me.
+```
+
+## Write a configuration from my services
+
+```text
+Here is everything I want connected, in plain terms: a Matrix account on
+<homeserver stand-in> with room <room stand-in>, a Telegram bot whose
+token stays on my machine, and a Meshtastic node on channel 2, with radio
+traffic flowing into the Matrix room but nothing sent back to the radio.
+
+Turn this into a working configuration using MEDRE's configuration
+reference for <version>: the connection instances with private fields
+marked, then the route with explicit directionality. Use stand-ins for
+every private value. Show me the draft files and the output I should
+expect from `medre config check` and `medre routes plan` before I adapt
+anything to my real setup.
+```
+
+## Repair a failing configuration
+
+```text
+`medre config check` exits 2 on my machine. Here is the sanitized error
+output, with stand-ins for every private value: <paste the output>.
+
+Point at the key that is wrong in my file's own vocabulary, explain what
+the checker expected instead, and propose the smallest edit that makes
+the file pass. Do not ask me to paste credentials or the whole file. I
+run the checks locally and share only the relevant output.
+```
+
+## Extend a working bridge
+
+```text
+My bridge works and passes `medre config check`. I want to add a second
+leg: a new Meshtastic channel 3 flowing one way into the same Matrix
+room, without touching the existing route.
+
+Use MEDRE's guided configuration flow for <version>: `--config` on my
+current file, `--output` to a draft next to it, and `--map-one-way`
+naming the one-way leg, with the direction made explicit in the
+`medre routes plan` output. Preserve the existing routes, and show me
+the before and after plans so I can see exactly what the new leg
+changes before I decide.
+```
 
 ## Set up a first route
 
