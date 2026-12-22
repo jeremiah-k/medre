@@ -246,6 +246,44 @@ storage:
 
 MEDRE uses a single configured storage backend holding canonical events, delivery receipts, native references, replay state, and cross-adapter relationships. There is no per-adapter database. Transport-owned local files (Matrix crypto stores, LXMF identities) live under adapter state roots.
 
+### `attachments`
+
+Generic durable-attachment relay policy. **Disabled by default**; enabling it
+is an explicit operator decision.
+
+```yaml
+attachments:
+  enabled: false # master switch for retaining and transferring attachment bytes
+  max_attachment_bytes: 10485760 # 10 MiB per primary attachment
+  max_retained_bytes: 268435456 # 256 MiB total retained bytes
+  max_concurrent_transfers: 2 # downloads and uploads combined
+  transfer_timeout_seconds: 60.0 # deadline for one binary transfer
+```
+
+| Field                      | Type   | Default    | Description                                                                                                      |
+| -------------------------- | ------ | ---------- | ---------------------------------------------------------------------------------------------------------------- |
+| `enabled`                  | bool   | `false`    | Master switch for retaining and transferring attachment bytes.                                                   |
+| `max_attachment_bytes`     | int    | `10485760` | Maximum measured size of one primary attachment (10 MiB); must not exceed `max_retained_bytes`.                  |
+| `max_retained_bytes`       | int    | `268435456`| Maximum total of unique retained attachment bytes (256 MiB); reaching the quota rejects new content, no eviction. |
+| `max_concurrent_transfers` | int    | `2`        | Maximum concurrent binary transfers (downloads and uploads combined), runtime-wide.                              |
+| `transfer_timeout_seconds` | number | `60.0`     | Deadline in seconds for one binary transfer.                                                                     |
+
+While `enabled` is `false`, no attachment bytes are fetched, stored, or
+delivered, previously retained bytes are not transferred either, and media
+events carry honest unavailable descriptors instead of bytes. Telegram,
+Discord, Chatmail, XMPP, SimpleX Chat, Matrix, and — when the backend
+advertises a file limit — Bitchat relay media while this policy is enabled;
+per-platform ceilings and descriptors are recorded in each
+[transport profile](../spec/transport-profiles/README.md). Invalid
+combinations fail validation: booleans are never accepted where a number is
+required, and `max_attachment_bytes` must not exceed `max_retained_bytes`.
+Use the `MEDRE_ATTACHMENTS__*` variables from the
+[core environment variables](#core-environment-variables) table to override
+the policy per deployment. See the
+[configuration contract](../spec/configuration.md#26-attachmentconfig) for the
+full validation rules and [message storage](message-storage.md) for what
+enabling retention writes to disk.
+
 ### Adapter Identifiers
 
 Every adapter instance has an identifier: the mapping key under
@@ -1041,6 +1079,11 @@ Three categories:
 | `MEDRE_CONFIG`                                   | Config file path                          | _(not set)_            |
 | `MEDRE_DB_PATH`                                  | `storage.path`                            | `{state}/medre.sqlite` |
 | `MEDRE_LOG_LEVEL`                                | `logging.level`                           | `INFO`                 |
+| `MEDRE_ATTACHMENTS__ENABLED`                     | `attachments.enabled`                     | `false`                |
+| `MEDRE_ATTACHMENTS__MAX_ATTACHMENT_BYTES`        | `attachments.max_attachment_bytes`        | `10485760`             |
+| `MEDRE_ATTACHMENTS__MAX_RETAINED_BYTES`          | `attachments.max_retained_bytes`          | `268435456`            |
+| `MEDRE_ATTACHMENTS__MAX_CONCURRENT_TRANSFERS`    | `attachments.max_concurrent_transfers`    | `2`                    |
+| `MEDRE_ATTACHMENTS__TRANSFER_TIMEOUT_SECONDS`    | `attachments.transfer_timeout_seconds`    | `60.0`                 |
 | `MEDRE_RUNTIME_MAX_INFLIGHT_DELIVERIES`          | `limits.max_inflight_deliveries`          | _(YAML default)_       |
 | `MEDRE_RUNTIME_MAX_INFLIGHT_REPLAY_EVENTS`       | `limits.max_inflight_replay_events`       | _(YAML default)_       |
 | `MEDRE_RUNTIME_ADAPTER_START_TIMEOUT_SECONDS`    | `runtime.adapter_start_timeout_seconds`   | `60`                   |

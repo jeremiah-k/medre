@@ -29,6 +29,7 @@ suppresses cancellation.
 | `password`                | `str`            | `""`         | Account password; sensitive — never exposed in diagnostics/logs/errors      |
 | `rooms`                   | `tuple[str,...]` | `()`         | Bare JIDs of multi-user chat rooms to join and relay                        |
 | `peers`                   | `tuple[str,...]` | `()`         | Bare JIDs of direct conversations allowed to relay                          |
+| `allowed_attachment_hosts` | `tuple[str,...]` | `()`         | Exact lowercase hosts allowed to serve inbound attachment references; empty keeps public hosts only |
 | `nickname`                | `str`            | `"medre"`    | Room nickname used when joining                                             |
 | `host`                    | `str \| None`    | `None`       | Server host override; supply `port` together with it, omit both for DNS SRV |
 | `port`                    | `int \| None`    | `None`       | Server port for the host override                                           |
@@ -107,8 +108,12 @@ Attachments ride bounded HTTP(S) transfers only. Inbound media is one
 XEP-0066 out-of-band reference whose bytes fetch under the runtime
 attachment budgets
 ([configuration.md §2.6](../configuration.md#26-attachmentconfig),
-[event-model.md §5.5](../event-model.md#55-messagefile-attachment-descriptor)),
-and outbound retained bytes upload through the XEP-0363 HTTP upload service
+[event-model.md §5.5](../event-model.md#55-messagefile-attachment-descriptor)).
+The reference's host must not be a forbidden-range IP literal, and an
+`allowed_attachment_hosts` allowlist restricts it further to exact lowercase
+hosts (empty keeps public hosts only, with bare hostnames resolved under the
+same guard at fetch time); outbound retained bytes upload through the
+XEP-0363 HTTP upload service
 with the URL referenced out of band — recipient retrieval stays unconfirmed.
 The URL is the only XMPP-visible handle, so the server's storage limits stay
 outside MEDRE's transfer budgets. The file-message scope is deliberately
