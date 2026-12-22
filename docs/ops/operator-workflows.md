@@ -524,7 +524,7 @@ The recommended operator loop:
 2. **Optional smoke**: `medre smoke --config sample.yaml --storage-path smoke.sqlite3 --json`
 3. **Inspect-first**: `medre inspect event` and `medre inspect receipts`
 4. **Deeper investigation**: `--timeline`, `--evidence`, `--recovery` flags on inspect
-5. **Replay only when needed**: `DRY_RUN` first, then `BEST_EFFORT`
+5. **Replay only when needed**: `dry_run` first, then `best_effort`
 
 > Replay is operator-initiated and one-shot. It does not continuously tail the event log. Each replay invocation processes stored events once and exits. Replay requires `--config`, not `--storage-path`.
 
@@ -850,18 +850,20 @@ Replay is a lower-level tool for recovery and verification, not part of daily op
 
 ### Replay Modes
 
-| Mode          | Delivers? | Side effects  | Use case                     |
-| ------------- | --------- | ------------- | ---------------------------- |
-| `DRY_RUN`     | No        | None          | Preview                      |
-| `RE_ROUTE`    | No        | None          | Re-evaluate route matching   |
-| `BEST_EFFORT` | Yes       | Real delivery | Re-deliver historical events |
+| Mode          | Delivers? | Side effects  | Use case                             |
+| ------------- | --------- | ------------- | ------------------------------------ |
+| `strict`      | No        | None          | Verify event existence and integrity |
+| `re_render`   | No        | None          | Re-run transforms and rendering      |
+| `re_route`    | No        | None          | Re-evaluate route matching           |
+| `best_effort` | Yes       | Real delivery | Re-deliver historical events         |
+| `dry_run`     | No        | None          | Preview                              |
 
 ### Procedure
 
 1. Dry run first:
 
    ```bash
-   medre replay --mode DRY_RUN --config bridge.yaml --event <event_id> --json
+   medre replay --mode dry_run --config bridge.yaml --event <event_id> --json
    ```
 
 2. Review output — check which routes match and which events would be re-delivered.
@@ -869,7 +871,7 @@ Replay is a lower-level tool for recovery and verification, not part of daily op
 3. If preview is correct, best-effort replay:
 
    ```bash
-   medre replay --mode BEST_EFFORT --config bridge.yaml --event <event_id> --json
+   medre replay --mode best_effort --config bridge.yaml --event <event_id> --json
    ```
 
 4. Trace the replayed events:
@@ -880,11 +882,11 @@ Replay is a lower-level tool for recovery and verification, not part of daily op
 
 5. Check that replay-origin receipts have the expected `replay_run_id`; the initial dispatch uses `source='replay'` and any later RetryWorker attempts use `source='retry'`.
 
-Replay requires a config file with declared routes and adapters. It is config-required and duplicate-risky — always run `DRY_RUN` first.
+Replay requires a config file with declared routes and adapters. It is config-required and duplicate-risky — always run `dry_run` first.
 
 ### Replay and Retry Interaction
 
-`BEST_EFFORT` replay through a route with retry enabled creates an initial failure receipt with `source='replay'` and `replay_run_id`. The `medre replay` command does not start the RetryWorker. If the runtime is later started with `retry.enabled: true`, the worker discovers the durable outbox row and emits subsequent attempts with `source='retry'` while preserving the same `replay_run_id`.
+`best_effort` replay through a route with retry enabled creates an initial failure receipt with `source='replay'` and `replay_run_id`. The `medre replay` command does not start the RetryWorker. If the runtime is later started with `retry.enabled: true`, the worker discovers the durable outbox row and emits subsequent attempts with `source='retry'` while preserving the same `replay_run_id`.
 
 ## Specific Investigation Workflows
 
@@ -920,7 +922,7 @@ Five types:
 medre inspect event <event_id> --recovery --storage-path /path/to/medre.db
 ```
 
-Look for `status: "dead_lettered"`. Trace `parent_receipt_id` back to the original failure. The event has exhausted its retry budget. Use `medre replay --mode BEST_EFFORT` if the underlying condition has resolved.
+Look for `status: "dead_lettered"`. Trace `parent_receipt_id` back to the original failure. The event has exhausted its retry budget. Use `medre replay --mode best_effort` if the underlying condition has resolved.
 
 ### "Queued locally but not RF-confirmed" (Meshtastic)
 
@@ -1299,8 +1301,8 @@ medre evidence --storage-path /tmp/medre.db --json
 medre trace event <event_id> --storage-path /tmp/medre.db --json
 
 # Replay (recovery only)
-medre replay --mode DRY_RUN --config config.yaml --event <event_id> --json
-medre replay --mode BEST_EFFORT --config config.yaml --event <event_id> --json
+medre replay --mode dry_run --config config.yaml --event <event_id> --json
+medre replay --mode best_effort --config config.yaml --event <event_id> --json
 
 # Diagnostics
 medre diagnostics

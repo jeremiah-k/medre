@@ -457,7 +457,7 @@ Always run `dry_run` or `re_route` first. Only use `best_effort` when you have v
 
 ### Capability Filtering During Replay
 
-`BEST_EFFORT` replay applies capability filtering before delivery, using the same `CapabilityDecisionResolver` as live delivery. Plans targeting adapters that lack capability for the event's kind or relation types are filtered out.
+`best_effort` replay applies capability filtering before delivery, using the same `CapabilityDecisionResolver` as live delivery. Plans targeting adapters that lack capability for the event's kind or relation types are filtered out.
 
 When `_filter_plans_by_capability` suppresses all plans for an event, the `ReplayResult` includes enriched output:
 
@@ -482,7 +482,7 @@ When `_filter_plans_by_capability` suppresses all plans for an event, the `Repla
 }
 ```
 
-This pre-filter output is carried only in the in-memory `ReplayResult`; no delivery target reaches outbox admission, so there is no durable target claim or receipt. If the process crashes before you inspect this output, this evidence is lost. Once a named `BEST_EFFORT` target is admitted for dispatch, its `replay_run_id` is persisted on the normal delivery outbox before transport execution.
+This pre-filter output is carried only in the in-memory `ReplayResult`; no delivery target reaches outbox admission, so there is no durable target claim or receipt. If the process crashes before you inspect this output, this evidence is lost. Once a named `best_effort` target is admitted for dispatch, its `replay_run_id` is persisted on the normal delivery outbox before transport execution.
 
 #### Capability Re-evaluation at Replay Time
 
@@ -528,7 +528,7 @@ Additional flags:
 
 | Code | Meaning                                                        |
 | ---- | -------------------------------------------------------------- |
-| 0    | Replay completed (may include partial failures in BEST_EFFORT) |
+| 0    | Replay completed (may include partial failures in best_effort) |
 | 2    | Config error, no SQLite backend, or database not found         |
 
 ## Replay Result Interpretation

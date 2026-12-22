@@ -358,7 +358,7 @@ the JSON snapshot schema.
 | `receipts` — status, failure_kind, attempt_number, parent_receipt_id | Full delivery lifecycle. `attempt_number > 1` with `parent_receipt_id` chain indicates retry.                                                  |
 | `receipts` — route_id                                                | Which route triggered the delivery                                                                                                             |
 | `native-ref` — native_message_id, resolves_to                        | Maps transport-native IDs to canonical events                                                                                                  |
-| `receipts --replay-run` — replay_run_id                              | Groups one replay-origin lineage, including later `source="retry"` attempts. Different run IDs identify distinct named BEST_EFFORT executions. |
+| `receipts --replay-run` — replay_run_id                              | Groups one replay-origin lineage, including later `source="retry"` attempts. Different run IDs identify distinct named best_effort executions. |
 
 ## Fake Bridge Smoke: Running the Tests
 
@@ -570,7 +570,7 @@ In addition to unidirectional criteria for each direction:
 | `adapter_transient_failure` | Transient error triggers retry with `ADAPTER_TRANSIENT` receipt chain                                                                  |
 | `capacity_rejection`        | Delivery capacity exhaustion produces `delivery_capacity_exceeded`                                                                     |
 | `shutdown_rejection`        | In-flight deliveries during shutdown produce `shutdown_rejection` with either `shutdown_drain_timeout` or `delivery_rejected_shutdown` |
-| `replay_duplicate_risk`     | BEST_EFFORT replay produces duplicate receipts per run                                                                                 |
+| `replay_duplicate_risk`     | best_effort replay produces duplicate receipts per run                                                                                 |
 | `degraded_live_health`      | Adapters can report degraded/failed health without runtime exit                                                                        |
 
 ### Pre-Runtime Drills
