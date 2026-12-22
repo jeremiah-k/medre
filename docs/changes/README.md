@@ -6,6 +6,7 @@ Update the relevant specification, schema and operator documentation alongside
 the implementation.
 
 - [Unreleased operator notes](unreleased.md): concise summaries only when useful.
+- [0.4.1 release notes](0.4.1.md): the attachment publication release for five chat adapters.
 - [0.4.0 release notes](0.4.0.md): routing, delivery and the coordinated adapter upgrade.
 - [0.3.11 preparation notes](0.3.11.md): the intermediate adapter snapshot included in 0.4.0, not a separate publication.
 - [0.3.10 release notes](0.3.10.md): the 0.3.10 documentation, CLI, typing, and adapter-snapshot release's summary.
