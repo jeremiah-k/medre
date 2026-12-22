@@ -53,6 +53,43 @@ def test_terminal_renders_actual_connected_graph_not_mermaid_source() -> None:
     assert render_mermaid(diagram).startswith("flowchart LR")
 
 
+def _packed_graph() -> RouteDiagram:
+    """Four disconnected matrix<->FXLF pairs: four independent route groups."""
+    connections = []
+    for n in range(4):
+        room = Endpoint("matrix", f"!group{n}:server")
+        radio = Endpoint("FXLF", str(n))
+        connections.append(Connection(room, radio, "r"))
+        connections.append(Connection(radio, room, "r"))
+    return RouteDiagram(
+        adapters=(("matrix", "fake", True), ("FXLF", "fake", True)),
+        connections=tuple(connections),
+        disabled_routes=(),
+        errors=(),
+    )
+
+
+def test_terminal_packs_route_groups_left_to_right_and_wraps_to_width(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    diagram = _packed_graph()
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("LINES", "60")
+    wide = render_terminal_diagram(diagram)
+    assert all(f"Connected route group {i}" in wide for i in (1, 2, 3, 4))
+    assert any(
+        "Connected route group 1" in line and "Connected route group 2" in line
+        for line in wide.splitlines()
+    )
+    monkeypatch.setenv("COLUMNS", "20")
+    narrow = render_terminal_diagram(diagram)
+    assert all(f"Connected route group {i}" in narrow for i in (1, 2, 3, 4))
+    assert not any(
+        "Connected route group 1" in line and "Connected route group 2" in line
+        for line in narrow.splitlines()
+    )
+
+
 def test_ascii_terminal_and_empty_graph() -> None:
     ascii_graph = render_terminal_diagram(_graph(), ascii_only=True)
     assert "FXLF" in ascii_graph and "matrix" in ascii_graph
@@ -69,9 +106,15 @@ def test_incomplete_terminal_exposes_warning_in_graph() -> None:
     assert "Incomplete preview" in result
 
 
-def test_cli_default_is_terminal_and_text_still_available(tmp_path: Path) -> None:
+def test_cli_default_is_terminal_and_text_still_available(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     config = tmp_path / "bridge.yaml"
     config.write_text(_CONFIG)
+    # 25 columns stacks the packed boxes one per row, so the region below is
+    # group 2's box alone and the arrow pair must come from that one group.
+    monkeypatch.setenv("COLUMNS", "25")
+    monkeypatch.setenv("LINES", "24")
     out, err, code = _run_cli_raw("routes", "diagram", str(config))
     assert code == 0, err
     assert "FXLF" in out and "matrix" in out

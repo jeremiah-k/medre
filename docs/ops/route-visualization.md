@@ -26,10 +26,10 @@ The default terminal view **draws a Unicode graph in terminal cells** using
 [Termaid](https://github.com/fasouto/termaid), included in MEDRE's base
 dependencies. It works offline in local terminals and SSH sessions; it needs no
 browser, external executable, terminal image protocol, or network renderer. The
-terminal layout flows top-to-bottom to make connected groups more readable at
-ordinary terminal widths. Use `--ascii` for terminals without box-drawing
-glyphs, and `--view adapters` for a smaller overview that hides individual
-channels.
+terminal layout packs connected route groups left to right and wraps them at
+the terminal width, so several groups stay visible together without scrolling
+one group per screen. Use `--ascii` for terminals without box-drawing glyphs,
+and `--view adapters` for a smaller overview that hides individual channels.
 
 `--format text` instead lists each adapter's incoming and outgoing legs with
 source/destination contexts. These views come from the _same_ offline route
