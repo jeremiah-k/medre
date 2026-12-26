@@ -58,6 +58,22 @@ def test_current_schema_contains_only_reviewed_changes():
             "Path to a custom CA certificate bundle for wss:// WebSocket connections."
         ),
     }
+    # One reviewed current-only field: the pinned Meshtastic adapter declares
+    # connect_attempt_timeout_seconds for its construction watchdog. Null
+    # keeps the dynamic floor derived from the sync budget, so no static
+    # bound is declared; the frozen released baseline stays unchanged.
+    assert "connect_attempt_timeout_seconds" not in arm["properties"]
+    arm["properties"]["connect_attempt_timeout_seconds"] = {
+        "type": ["number", "null"],
+        "default": None,
+        "description": (
+            "Watchdog in seconds for one native construction attempt, including"
+            " every reconnect retry; the deadline is created once per attempt at"
+            " its actual launch. Null selects max(60, sync_timeout_ms / 1000 +"
+            " 20). An explicit value must be a finite number strictly greater"
+            " than the sync budget in seconds."
+        ),
+    }
     matrix_arm = next(x for x in expected["anyOf"] if x["title"] == "MatrixConfig")
     matrix_arm["properties"]["encryption_mode"]["default"] = "e2ee_required"
     matrix_arm["properties"]["encryption_mode"]["description"] = (

@@ -37,7 +37,7 @@ for coordinated bench setup.
 ## Adapter-free and compatibility ownership
 
 `uv run --no-sync pytest tests/ --core-only -q` runs all adapter-free modules.
-CI uses a core-only environment for this tier on Linux, macOS, and Windows.
+CI uses a core-only environment for this tier on Linux and Windows.
 There is no positive file allowlist: new modules belong to this tier by default.
 A module requiring installed adapters declares
 `# medre-test-tier: compatibility` within its first ten lines. A containing
@@ -56,7 +56,7 @@ removed from that job.
 ### Core-only CI sharding
 
 The Windows core-only job uses eight independent, zero-based test shards; Linux
-and macOS run one complete shard. The tests themselves are unchanged. Each job
+runs one complete shard. The tests themselves are unchanged. Each job
 collects the adapter-free tier normally and then assigns complete test modules
 using largest-first balancing by collected test count. Tests are never selected
 by a hardcoded allowlist, and each collected test is assigned to exactly one
@@ -1090,7 +1090,7 @@ Do not mask these with longer timeouts, `filterwarnings` suppressions, or
 Single-transport protocol tests, pinned SDK contracts, and deterministic local
 integration live in their owning adapter repositories. MEDRE retains the
 cross-adapter compatibility suite. The adapter-free core job runs separately
-on Linux, macOS, and Windows. The compatibility manifest and resolved CI
+on Linux and Windows. The compatibility manifest and resolved CI
 snapshot are documented in [external adapters](external-adapters.md).
 
 ## Multi-source fake smoke coverage
