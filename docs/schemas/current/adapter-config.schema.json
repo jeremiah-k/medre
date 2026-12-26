@@ -399,6 +399,14 @@
           "maximum": 1.7976931348623157e+308,
           "default": 15.0,
           "description": "Initial receive-ready relay packet drain in seconds, including fresh arrivals. Zero disables the drain. Later transparent reconnects do not re-arm it."
+        },
+        "connect_attempt_timeout_seconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "default": null,
+          "description": "Watchdog in seconds for one native construction attempt, including every reconnect retry; the deadline is created once per attempt at its actual launch. Null selects max(60, sync_timeout_ms / 1000 + 20). An explicit value must be a finite number strictly greater than the sync budget in seconds."
         }
       },
       "required": [
