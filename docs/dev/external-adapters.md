@@ -35,7 +35,7 @@ MEDRE's documentation describe first-party examples, not an installation list.
 1. **Core independence:** the CI core job installs zero adapter distributions
    and exercises generic event/routing/fake contracts, configuration, discovery,
    a metadata-backed community adapter, and installed core-wheel behavior.
-   It runs on Linux, macOS, and Windows independently of adapter availability,
+   It runs on Linux and Windows independently of adapter availability,
    selecting every module without a compatibility declaration through
    `pytest tests/ --core-only`. Import dependency guards reject undeclared
    coupling, including compatibility helpers.
