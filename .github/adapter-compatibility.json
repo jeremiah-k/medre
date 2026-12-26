@@ -11,7 +11,7 @@
   {
     "transport": "meshtastic",
     "repository": "jeremiah-k/medre-adapter-meshtastic",
-    "ref": "2c8963815c4d0f3553f4cc19902025d56d506d4b",
+    "ref": "8579d7e4a008c4263979cb593301859ccd96fa85",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-meshtastic"
