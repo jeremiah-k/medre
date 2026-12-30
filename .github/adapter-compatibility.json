@@ -2,7 +2,7 @@
   {
     "transport": "matrix",
     "repository": "jeremiah-k/medre-adapter-matrix",
-    "ref": "81921e1a5aef6f88bd0d170431defbe7a8860000",
+    "ref": "cdeca0bf8702372fb9fb0b446c8a069be9223c72",
     "extras": "e2e",
     "local_integration": false,
     "distribution": "medre-adapter-matrix",
@@ -52,7 +52,7 @@
   {
     "transport": "simplexchat",
     "repository": "jeremiah-k/medre-adapter-simplexchat",
-    "ref": "a1b2d977381dafca34eb43bc2fe10597cdaacc25",
+    "ref": "7780a52bec6b0debb50804d73f3662de6b8c81f6",
     "extras": "",
     "local_integration": false,
     "distribution": "medre-adapter-simplexchat"
