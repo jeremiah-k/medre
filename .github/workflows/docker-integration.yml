@@ -33,7 +33,7 @@ jobs:
       # bumping versions — verify with:
       #   docker pull matrixdotorg/synapse:v1.167.1 && docker image inspect --format='{{index .RepoDigests 0}}' matrixdotorg/synapse:v1.167.1
       MEDRE_SYNAPSE_IMAGE: matrixdotorg/synapse:v1.167.1@sha256:7349ce7195d8154b9aa1ba683cbae695d94b8eae172819bd3b372b94f2eb0550
-      MEDRE_MESHTASTICD_IMAGE: meshtastic/meshtasticd:2.7.26@sha256:23e92b1331a3a471eaef0c63cbca4365ca40b3111a9781cfdbe5a5114e5773d4
+      MEDRE_MESHTASTICD_IMAGE: meshtastic/meshtasticd:2.8.4@sha256:e4273e60c60df668b7e371f6d1e91663f0852570e83b93f896963f83fb708f39
       MEDRE_CI_ARTIFACT_DIR: ${{ github.workspace }}/.ci-artifacts/docker-integration
       # Step-level `if` cannot reference the secrets context (actionlint);
       # surface credential presence through job env instead.
