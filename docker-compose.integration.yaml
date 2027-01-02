@@ -55,7 +55,7 @@ services:
 
   # === meshtasticd (simulated Meshtastic node) ===
   meshtasticd:
-    image: meshtastic/meshtasticd:2.7.26@sha256:23e92b1331a3a471eaef0c63cbca4365ca40b3111a9781cfdbe5a5114e5773d4
+    image: meshtastic/meshtasticd:2.8.4@sha256:e4273e60c60df668b7e371f6d1e91663f0852570e83b93f896963f83fb708f39
     container_name: medre-integration-meshtasticd
     network_mode: host
     # Simulated-node state is disposable; the tmpfs is created with the
